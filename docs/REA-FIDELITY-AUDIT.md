@@ -463,3 +463,158 @@ starts in warm and cold baseline replays. The candidate started one
 request was held until 0.8 seconds of playback. A touch restart started one
 new buffer. A paused seek to zero with a pending decode stayed silent after
 resume, as did playback with Sound effects muted after reload.
+
+## Milestone 2 UI/UX alignment (portraits, transitions, tactical panels)
+
+Milestone 2 closed the next tier of HUD, info-panel, battle-transition, and
+replay-transport alignment gaps against the pinned `18.400.21` client without
+breaking existing layout or asset contracts:
+
+- **Native portraits and resource-collection presentation**: Wall HUD portraits
+  (levels 1–19) now resolve to the packaged `/assets/catalog-native/wall/`
+  exports via `buildingPortrait()`, while Hero Hall roster cards for Archer
+  Queen, Minion Prince, Grand Warden, Royal Champion, and Dragon Duke use their
+  packaged `/assets/catalog-native/roster/hero-*.png` icons (preserving the
+  Barbarian King portrait contract). Resource HUD icons received beveled
+  coin/droplet/gem facet styling, and collection flights in
+  `src/ui/resource-flight.ts` follow curved parabolic trajectories while
+  preserving exact start and counter-center landing endpoints.
+- **Cloud-parting transitions and live star celebrations**: Switching between
+  Home Village, Scouting/Battle, and Replay now triggers a non-blocking
+  (`pointer-events: none`) billowing cloud veil (`src/ui/cloud-transition.ts`),
+  and earning stars mid-battle triggers a centered `#star-callout` celebration
+  (`VICTORY!`, `2 STARS!`, `3 STARS!`). Both respect `prefers-reduced-motion`
+  and `.reduce-motion`.
+- **Context dock, placement confirm, and tap feedback**: The placement banner
+  adds a green confirm button (`Confirm placement`) wired to
+  `VillageScene.confirmGhostPlacement()` alongside Cancel, building selection
+  emits a 280 ms golden isometric tile ripple, and `.building-context` uses
+  medallion portrait framing.
+- **Info stat bars, deployed-army results, and replay timeline markers**:
+  Troop Info, Spell Info, and Hero Hall stat panels render Clash two-tone
+  `.stat-bar` progress bars; battle results include a compact `.result-army`
+  deployed-unit summary (collapsing to a single scrollable strip on short
+  landscape viewports such as `568×320`); and `#replay-progress` renders
+  color-coded troop, spell, hero, and ability ticks inside `.replay-track-wrap`
+  while preserving `44×44` touch targets and narrow-viewport grid spans.
+- **Loading splash and onboarding polish**: `#loading` uses a sunlit crest
+  medallion and magenta-violet Elixir progress bar, and `.coach-banner` cards
+  use elevated Clash parchment framing.
+
+Verified in Vitest (613 suites, 9,256 tests), strict TypeScript + production
+build, and Chromium E2E specs (`tests/browser/rea-milestone2.spec.ts`,
+`native-hud.spec.ts`, `hud-layout.spec.ts`, `campaign-row-layout.spec.ts`,
+`battle-toast-layout.spec.ts`, `placement-preview.spec.ts`, `camp-art.spec.ts`,
+and `replay-tools.spec.ts`). Original-client transition timings, result layout
+proportions, and cloud textures remain web presentation pending matched
+captures.
+
+## Milestone 3 UI/UX alignment (sculpted emblems, diegetic canvas UX, audio, Edit Mode, Battle & Campaign)
+
+Milestone 3 closed the next major tier of visual emblem fidelity, on-canvas
+diegetic interaction, native audio coverage, Village Edit Mode usability, and
+battle/campaign polish against the pinned `18.400.21` client without breaking
+existing layout, accessibility, or asset contracts:
+
+- **Sculpted vector Clash emblems (`src/ui/clash-emblems.ts`)**: Replaced plain
+  geometric circles, text stars, and generic icons across the Home and Battle
+  HUD with beveled Clash emblems — cobalt 5-point XP star (`xpStarSvg`),
+  tier-colored League shield crests (`leagueCrestSvg`), gold/elixir/dark/gem
+  resource emblems (`resourceEmblemSvg` wired through `src/ui/icons.ts`),
+  Builder hammer badge (`builderHammerSvg`), village protection shield
+  (`shieldCrestSvg`), and 3-tier golden/metallic Battle & Campaign stars
+  (`clashStarsMarkup`).
+- **Diegetic on-canvas UX (`src/game/scene.ts`, `src/ui/hud.ts`)**: Added a
+  floating world-space building nameplate (`Name` + `Level N`) above the
+  selected building; animated curved golden/red corner move arrows around
+  draggable/moving footprints; floating on-canvas green check / red X placement
+  buttons (`#canvas-place-actions`, synced to the footprint screen anchor)
+  complementing the placement banner; animated pulsing crimson no-deploy
+  perimeter hatching in scouting/battle (`deploymentBoundary`); and animated
+  collector readiness halos + floating coin/elixir/dark loot bubbles above
+  damaged storages during raids.
+- **Native sound bank expansion (`src/game/audio.ts`)**: Wired 10 already
+  packaged original `.ogg` village/UI cues (`EXTRA_NATIVE_SOUNDS`) with
+  per-building category selection cues (`buildingAudioCue`), distinct UI
+  card/upgrade/star/invalid-action/cloud-sweep/countdown-tick sound effects,
+  and full respect for sound mute settings without modifying
+  `reference/village-sounds/sounds.json`.
+- **Village Edit Mode upgrades (`src/game/model.ts`, `src/ui/hud.ts`)**: Added
+  Drag-to-Swap for equal-footprint buildings (with full undo support), **Scout
+  View** (hides traps/hidden Teslas so players can inspect defender visibility),
+  and **Photo Mode** (hides HUD chrome with a minimal floating `Exit photo`
+  pill for unobstructed village screenshots).
+- **Battle HUD, Army drawer, Blacksmith, and Campaign polish**: Added a
+  Clash-authentic orange **Next** matchmaking button during Ladder scouting
+  (`nextLadderMatch()`), floating hero ability-ready pills (`.hero-ability-pill`)
+  and non-shifting glow hints (`.troop-card.ready-next`), a sticky live
+  **Current Army** overview bar with 1-tap troop/spell removal chips inside
+  `.army-head` (with responsive `<= 700px` grid row placement and compact
+  short-landscape sizing), two-tone Blacksmith equipment `.stat-bar` meters,
+  4-layer volumetric cloud transitions with radial sunburst in
+  `src/ui/cloud-transition.ts`, and a List / **Goblin Trail Map** toggle in the
+  Campaign modal.
+
+Verified in Vitest (`tests/rea-milestone3.test.ts` plus full suite: 614 suites,
+9,261 tests), strict TypeScript (`npm run typecheck` and `npm run
+typecheck:tests`), production build (`npm run build`), and Chromium E2E specs
+(`tests/browser/rea-milestone3.spec.ts`, `rea-milestone2.spec.ts`,
+`hud-layout.spec.ts`, `native-hud.spec.ts`, `native-campaign.spec.ts`,
+`camp-art.spec.ts`, and `siege-manual-release.spec.ts`). Original-client cloud
+textures, nameplate typography proportions, and Goblin Trail Map map-art
+illustrations remain web presentation pending matched captures.
+
+### Milestone 4 — Dynamic Audio Mixing, Live Canvas Feedback, and Battle/Replay/Campaign Clarity
+
+Implemented the next web-verifiable Clash of Clans `18.400.21` fidelity wave
+across P3 audio dynamics, P2 live battlefield/village world feedback, and P1
+HUD/campaign/replay ergonomics:
+
+- **P3 Dynamic Audio Mixing & Additional Native OGG Cues (`src/game/music.ts`, `src/game/audio.ts`, `src/ui/hud.ts`)**:
+  - Added smooth Web Audio gain-ramp track fade-ins and temporary music ducking
+    (`Music.duck(factor, holdMs, releaseMs)`, `isDucked`) during celebratory
+    chimes (victory stars and Home upgrade completions) without modifying
+    `reference/village-sounds/sounds.json`.
+  - Wired 4 additional already-packaged `18.400.21` native `.ogg` cues into
+    `EXTRA_NATIVE_SOUNDS` (`native-invalid`, `native-mode-toggle`,
+    `native-star-chime`, `native-spell-revive`), connecting `playInvalid()`,
+    `playModeToggle()` across defense mode/rotation controls, and the 3-star
+    celebration chime.
+- **P2 Live Canvas Celebrations & Construction Life (`src/game/model.ts`, `src/game/scene.ts`)**:
+  - Added enemy Town Hall destruction shockwave, gold ember burst, brief camera
+    shake, and floating world banner (`TOWN HALL DESTROYED!`) via
+    `showTownHallDestroyed()`.
+  - Extended building upgrade completions in `finishedAt()` with `sourceId` so
+    Home village upgrades, research, and hero completions emit rising world
+    badges (`LEVEL N!`, `BUILT!`, `RESEARCH READY!`, `HERO READY!`) paired with
+    subtle music ducking.
+  - Added subtle construction hammer sparks on active Home upgrade sites at
+    full detail (`detailLevel === 0`).
+- **P1 Battle HUD, Replay Ergonomics, Shop, & Campaign Trail (`src/ui/rea-helpers.ts`, `src/ui/hud.ts`, `src/ui/rea-fidelity.css`)**:
+  - Added live battle star milestone pills (`★ 50%`, `★ Town Hall`, `★ 100%`)
+    that highlight in real time, a pre-deploy scouting countdown bar
+    (`#battle-prep-bar`), a full-width non-shifting `.deploy-label.spell-armed`
+    highlight, and a Battle Result star-condition breakdown (`.result-milestones`,
+    hidden on `568×320` short landscape so all 4 Practice buttons remain
+    unclipped).
+  - Enhanced Replay controls with interactive `Next event` jumping
+    (`nextReplayEventTime()`), per-marker tooltips (`title`), and a single-row
+    responsive shortcut grid preserving `>= 44×44` touch targets at `320×740`
+    and `568×320`.
+  - Added biome-grouped Goblin Trail Map zone headers (`campaignBiome()`) with
+    per-biome star tallies and a `NEXT FRONTIER` beacon, Shop `"NEW"` corner
+    badges on unlocked unbuilt tiles, and fixed a Milestone 3 `clashStarsMarkup`
+    argument-order regression across all 6 HUD call sites so star ribbons
+    always render 3 sculpted SVG stars.
+
+Verified in Vitest (`tests/rea-milestone4.test.ts` + `tests/rea-fidelity.test.ts`
+and full 615-suite run: 9,268 tests passing), strict TypeScript
+(`npm run typecheck` and `npm run typecheck:tests`), Vite production build
+(`npx vite build`), and Chromium E2E specs
+(`tests/browser/rea-milestone4.spec.ts` 4/4, `replay-tools.spec.ts` viewport
+layout, `hud-layout.spec.ts` 8/8, `practice-mode.spec.ts` 28/28,
+`rea-milestone2.spec.ts` 3/3, `rea-milestone3.spec.ts` 4/4). Matched live
+`18.400.21` client captures and ARM64 Android native binary instrumentation
+remain external follow-up outside this x86_64 Linux workspace.
+
+

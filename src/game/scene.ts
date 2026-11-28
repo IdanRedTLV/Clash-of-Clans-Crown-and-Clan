@@ -235,7 +235,7 @@ import {
   walkAsset,
   type BuildingKind,
 } from './data';
-import { GameModel, makeBuilding, type Battle, type Building, type FX } from './model';
+import { GameModel, formatTime, makeBuilding, type Battle, type Building, type FX } from './model';
 import { cueAudible, registerCachedSample, type SampleCue } from './sample-audio';
 import { ShapeAtlas, ShapePool, applyShape, type BakedShape } from './shape-atlas';
 import { RenderInterpolation } from './render-interpolation';
@@ -789,6 +789,29 @@ export class VillageScene extends Phaser.Scene {
   onSelect = () => {};
   /** A tap on the Trader's camp or the Super Troop building, for the HUD to open what it opens. */
   onVillageObject: (opens: VillageObjectDef['opens']) => void = () => {};
+  /** Notifies the HUD when the placement ghost's viewport anchor changes. */
+  onGhostScreen: (point: { x: number; y: number; valid: boolean } | null) => void = () => {};
+  /** Pooled world-space nameplate centered above the selected building. */
+  private nameplate?: Phaser.GameObjects.Text;
+  private nameplateText = '';
+  /** Pooled world-space upgrade countdown labels keyed by building id. */
+  private upgradeTimers = new Map<number, Phaser.GameObjects.Text>();
+  /** Recent invalid-deploy world tap marker + timestamp for red X & border flash. */
+  private invalidDrop?: { x: number; y: number; at: number };
+  /** Short-lived expanding deploy chevrons/ripples on troop/hero drop. */
+  private deployRipples: { x: number; y: number; at: number; color: number }[] = [];
+  /** Last reported floating placement button screen coordinates (throttled). */
+  private lastGhostScreen?: { x: number; y: number; valid: boolean } | null;
+  /** Per-battle loot delta tracker for floating combat loot popups. */
+  private battleLootSeen?: {
+    battle: Battle;
+    gold: number;
+    elixir: number;
+    dark: number;
+    lastAt: number;
+  };
+  /** Cached home-village Scout View no-deploy boundary. */
+  private scoutBoundary = { signature: NaN, edges: [] as number[][] };
   /** Callbacks waiting for Phaser to inject `events` (the HUD is built before the game boots). */
   private bootWaiters: (() => void)[] = [];
   /** Attribute boot errors to their family; release File references once the scene is created. */
@@ -1429,6 +1452,8 @@ export class VillageScene extends Phaser.Scene {
         this.model.beginDrag();
         this.model.selected = held.id;
         this.model.changed();
+        const dragged = this.model.buildings.find((v) => v.id === held.id);
+        if (dragged) this.audio.playBuilding(dragged.kind, 'pickup');
       }
     };
     this.input.on('pointerdown', onPointerDown);
@@ -1510,7 +1535,13 @@ export class VillageScene extends Phaser.Scene {
           t: performance.now(),
         };
       } else this.fling.stop();
+      const draggedId = down?.building?.id;
+      const hadSwap = this.model.dragSwapTarget !== null;
       this.model.endDrag(cancelled || !droppedOnMap);
+      if (draggedId && !cancelled && droppedOnMap && (this.dragged || hadSwap)) {
+        const placed = this.model.buildings.find((v) => v.id === draggedId);
+        if (placed) this.audio.playBuilding(placed.kind, 'place');
+      }
       if (cancelled || !droppedOnMap) return;
       // A new Practice objective can select a different unit while this pointer is down.
       if (down.guideStep !== this.model.guideStep) {
@@ -2875,6 +2906,7 @@ export class VillageScene extends Phaser.Scene {
     if (this.model.deploy(grid.x, grid.y)) {
       this.lastDeploy = { x: grid.x, y: grid.y };
       this.model.selected = null;
+      this.recordDeployRipple(grid.x, grid.y);
       this.deployFeedback();
     }
   }
@@ -2885,6 +2917,7 @@ export class VillageScene extends Phaser.Scene {
     if (this.model.deployBlocked(grid.x, grid.y)) return;
     if (this.model.deploy(grid.x, grid.y)) {
       this.lastDeploy = { x: grid.x, y: grid.y };
+      this.recordDeployRipple(grid.x, grid.y);
       this.deployFeedback();
     }
   }
@@ -2968,7 +3001,11 @@ export class VillageScene extends Phaser.Scene {
       if (placed) {
         this.model.selected = null;
         this.lastTap = kind ? { kind, x: grid.x, y: grid.y, t: now } : undefined;
+        this.recordDeployRipple(grid.x, grid.y);
         this.deployFeedback();
+      } else if (this.model.deployBlocked(grid.x, grid.y)) {
+        this.invalidDrop = { x: grid.x, y: grid.y, at: now };
+        this.audio.playInvalid();
       }
       return;
     }
@@ -3011,7 +3048,8 @@ export class VillageScene extends Phaser.Scene {
     else this.model.selected = hit?.id ?? (obstacle ? -obstacle[0] : null);
     this.model.changed();
     this.onSelect();
-    if (hit || decoration) this.audio.play('click');
+    if (hit) this.audio.playBuilding(hit.kind, 'pickup');
+    else if (decoration) this.audio.play('click');
   }
   gridAtPointer(p: { x: number; y: number }) {
     const world = this.cameras.main.getWorldPoint(p.x, p.y);
@@ -3054,7 +3092,8 @@ export class VillageScene extends Phaser.Scene {
       kind !== 'xbow' &&
       kind !== 'wizardtower'
     )
-      this.audio.play('build');
+      if (kind) this.audio.playBuilding(kind, 'place');
+      else this.audio.play('build');
     return true;
   }
   /** Drives the placement ghost from a DOM drag that Phaser never sees. */
@@ -3066,8 +3105,36 @@ export class VillageScene extends Phaser.Scene {
     this.ghostPoint = undefined;
   }
   private ghostPoint?: { x: number; y: number };
+  private lastGhostTile?: { x: number; y: number; size: number; valid: boolean };
+  private lastSelectedId: number | null = null;
+  private selectAt = 0;
   private pointerScreen(): { x: number; y: number } {
     return this.ghostPoint ?? this.input.activePointer;
+  }
+  /** Confirms placement at the last valid ghost tile on the map (touch/banner ✓ button). */
+  confirmGhostPlacement() {
+    const candidate = this.lastGhostTile?.valid
+      ? this.lastGhostTile
+      : this.updateGhost(this.pointerScreen());
+    if (!candidate?.valid) return false;
+    if (this.model.placement) {
+      const ok = this.placeBuilding(candidate.x, candidate.y);
+      if (ok) this.lastGhostTile = undefined;
+      return ok;
+    }
+    if (this.model.decorationPlacement) {
+      if (!this.model.placeDecoration(candidate.x, candidate.y)) return false;
+      this.lastGhostTile = undefined;
+      this.audio.play('click');
+      return true;
+    }
+    if (this.model.movingObstacle !== null) {
+      if (!this.model.placeObstacle(candidate.x, candidate.y)) return false;
+      this.lastGhostTile = undefined;
+      this.audio.play('click');
+      return true;
+    }
+    return false;
   }
   /**
    * The outline of the structure exclusion zone. Cached until a structure falls or reveals.
@@ -3760,22 +3827,55 @@ export class VillageScene extends Phaser.Scene {
     if (shouldBubble && !this.bubbles.has(b.id)) {
       const c = this.add.container(p.x, p.y - im.displayHeight * 0.86 - 13).setDepth(p.y + 300);
       const bg = this.add.graphics();
-      bg.fillStyle(0xfff6d7, 1);
-      bg.lineStyle(2, 0x846743, 1);
-      bg.fillRoundedRect(-17, -15, 34, 28, 8);
-      bg.strokeRoundedRect(-17, -15, 34, 28, 8);
-      bg.fillTriangle(-5, 12, 5, 12, 0, 19);
-      const icon = this.add
-        .text(0, -2, b.kind === 'goldmine' ? '●' : '♦', {
-          fontFamily: 'Arial',
-          fontSize: '24px',
-          color: b.kind === 'goldmine' ? '#efaa10' : b.kind === 'darkdrill' ? '#514076' : '#c449e2',
-          stroke:
-            b.kind === 'goldmine' ? '#b87516' : b.kind === 'darkdrill' ? '#291d3e' : '#823b9c',
-          strokeThickness: 1,
-        })
-        .setOrigin(0.5);
-      c.add([bg, icon]);
+      // Soft ground-facing shadow behind the speech plaque
+      bg.fillStyle(0x162112, 0.34);
+      bg.fillRoundedRect(-17, -13, 34, 28, 9);
+      bg.fillTriangle(-5, 13, 5, 13, 0, 21);
+      // Warm Clash parchment speech plaque with bronze border
+      bg.fillStyle(0xfff9e4, 1);
+      bg.lineStyle(2, 0x6b5230, 1);
+      bg.fillRoundedRect(-18, -16, 36, 29, 9);
+      bg.strokeRoundedRect(-18, -16, 36, 29, 9);
+      bg.fillStyle(0xfff9e4, 1);
+      bg.fillTriangle(-6, 12, 6, 12, 0, 19);
+      bg.lineStyle(2, 0x6b5230, 1);
+      bg.beginPath();
+      bg.moveTo(-6, 13);
+      bg.lineTo(0, 19);
+      bg.lineTo(6, 13);
+      bg.strokePath();
+      // Glossy Clash resource emblem (Gold coin / Elixir droplet / Dark Elixir droplet)
+      if (b.kind === 'goldmine') {
+        bg.fillStyle(0xb56d09, 1);
+        bg.fillCircle(1, -1, 10);
+        bg.fillStyle(0xf5b91d, 1);
+        bg.fillCircle(0, -2, 10);
+        bg.lineStyle(1.5, 0xffe875, 1);
+        bg.strokeCircle(0, -2, 8.5);
+        bg.fillStyle(0xfff8c4, 0.85);
+        bg.fillEllipse(-3, -5.5, 6, 3.5);
+        bg.fillStyle(0xc2770c, 0.85);
+        bg.fillCircle(0, -2, 3);
+      } else if (b.kind === 'darkdrill') {
+        bg.fillStyle(0x190d2b, 1);
+        bg.fillCircle(0, 1, 8.5);
+        bg.fillTriangle(-7.5, -1, 7.5, -1, 0, -12);
+        bg.fillStyle(0x4b3173, 1);
+        bg.fillCircle(0, 1, 7);
+        bg.fillTriangle(-6, -1, 6, -1, 0, -10);
+        bg.fillStyle(0xd9c7f7, 0.85);
+        bg.fillEllipse(-2.5, -2.5, 3.5, 5);
+      } else {
+        bg.fillStyle(0x781794, 1);
+        bg.fillCircle(0, 1, 8.5);
+        bg.fillTriangle(-7.5, -1, 7.5, -1, 0, -12);
+        bg.fillStyle(0xe354f2, 1);
+        bg.fillCircle(0, 1, 7);
+        bg.fillTriangle(-6, -1, 6, -1, 0, -10);
+        bg.fillStyle(0xffe6ff, 0.9);
+        bg.fillEllipse(-2.5, -2.5, 3.5, 5);
+      }
+      c.add([bg]);
       c.setSize(38, 40).setInteractive();
       c.on('pointerup', () => {
         if (this.dragged || this.uiBlocked || this.model.placement) return;
@@ -5581,8 +5681,33 @@ export class VillageScene extends Phaser.Scene {
     if (decoration)
       this.diamond(g, decoration.x, decoration.y, DECORATIONS[decoration.kind].size, 0xffe8a0);
     if (b && !this.model.wallMove && b.hp > 0 && this.model.visibleBuilding(b)) {
+      const now = performance.now();
+      if (b.id !== this.lastSelectedId) {
+        this.lastSelectedId = b.id;
+        this.selectAt = this.model.reducedMotion ? 0 : now;
+      }
       const d = BUILDINGS[b.kind];
-      this.diamond(g, b.x, b.y, d.size, 0xffe8a0);
+      const pulse = this.model.reducedMotion ? 0.18 : 0.14 + Math.sin(now / 220) * 0.06;
+      this.diamond(g, b.x, b.y, d.size, 0xffe8a0, pulse);
+      // Soft outer gold halo for authentic Clash selection emphasis.
+      g.lineStyle(4, 0xffd654, 0.28);
+      g.strokePoints(this.diamondPoints, true);
+      g.lineStyle(2, 0xfff7c7, 0.94);
+      g.strokePoints(this.diamondPoints, true);
+      if (this.selectAt > 0 && !this.model.reducedMotion) {
+        const t = (now - this.selectAt) / 280;
+        if (t >= 0 && t < 1) {
+          const pad = t * 0.22 * d.size;
+          const ring = [
+            iso(b.x - pad, b.y - pad),
+            iso(b.x + d.size + pad, b.y - pad),
+            iso(b.x + d.size + pad, b.y + d.size + pad),
+            iso(b.x - pad, b.y + d.size + pad),
+          ];
+          g.lineStyle(3 * (1 - t * 0.5), 0xfff08a, 0.85 * (1 - t));
+          g.strokePoints(ring, true);
+        }
+      }
       const range = d.trap?.trigger ?? buildingRange(b);
       if (range) {
         const p = iso(b.x + d.size / 2, b.y + d.size / 2);
@@ -5610,12 +5735,22 @@ export class VillageScene extends Phaser.Scene {
           g.lineStyle(2, 0xe1fbff, 0.8).strokePoints(points, true);
           const arrow = iso(x + Math.cos(angle) * 3, y + Math.sin(angle) * 3);
           g.lineStyle(3, 0xffffff, 0.9).lineBetween(p.x, p.y, arrow.x, arrow.y);
-        } else g.strokeEllipse(p.x, p.y, range * 64 * Math.SQRT2, range * 32 * Math.SQRT2);
+        } else {
+          g.fillStyle(0xffffff, 0.07);
+          g.fillEllipse(p.x, p.y, range * 64 * Math.SQRT2, range * 32 * Math.SQRT2);
+          g.lineStyle(2, 0xffffff, 0.78);
+          g.strokeEllipse(p.x, p.y, range * 64 * Math.SQRT2, range * 32 * Math.SQRT2);
+        }
         if (d.minRange) {
-          g.lineStyle(2, 0xffc56b, 0.75);
+          g.fillStyle(0xff9f40, 0.1);
+          g.fillEllipse(p.x, p.y, d.minRange * 64 * Math.SQRT2, d.minRange * 32 * Math.SQRT2);
+          g.lineStyle(2, 0xffc864, 0.85);
           g.strokeEllipse(p.x, p.y, d.minRange * 64 * Math.SQRT2, d.minRange * 32 * Math.SQRT2);
         }
       }
+    } else if (!b) {
+      this.lastSelectedId = null;
+      this.selectAt = 0;
     }
     const grid =
       !!this.model.wallMove ||
@@ -5636,16 +5771,52 @@ export class VillageScene extends Phaser.Scene {
     ) {
       // Camera motion and DOM drags can change the tile without a Phaser pointer event.
       // Resolve it once per frame for both the sprite and its placement footprint.
-      const preview = this.updateGhost(this.pointerScreen());
-      if (preview)
-        this.diamond(
-          g,
-          preview.x,
-          preview.y,
-          preview.size,
-          preview.valid ? 0x8fff73 : 0xff6464,
-          0.28,
-        );
+      const ptr = this.pointerScreen();
+      const preview = this.updateGhost(ptr);
+      if (preview) {
+        if (this.keyCursor || this.pointerOverCanvas(ptr)) this.lastGhostTile = preview;
+        const color = preview.valid ? 0x8fff73 : 0xff6464;
+        this.diamond(g, preview.x, preview.y, preview.size, color, 0.28);
+        this.drawPlacementArrows(g, preview.x, preview.y, preview.size, color);
+      }
+      this.notifyGhostScreen();
+    } else {
+      this.lastGhostTile = undefined;
+      this.notifyGhostScreen();
+    }
+    this.drawDragSwapHighlight(g);
+    this.drawInvalidDrop(g);
+    this.drawDeployRipples(g);
+    this.drawSpellTargetPreview(g);
+    this.syncSelectedNameplate(b);
+  }
+  /** Classic Clash 4-edge directional placement arrowheads around a building footprint. */
+  private drawPlacementArrows(
+    g: Phaser.GameObjects.Graphics,
+    x: number,
+    y: number,
+    s: number,
+    color: number,
+  ) {
+    const mid = s / 2;
+    const edges: [number, number, number, number][] = [
+      [x + mid, y, 0, -1],
+      [x + s, y + mid, 1, 0],
+      [x + mid, y + s, 0, 1],
+      [x, y + mid, -1, 0],
+    ];
+    for (const [ex, ey, dx, dy] of edges) {
+      const base = iso(ex + dx * 0.14, ey + dy * 0.14);
+      const tip = iso(ex + dx * 0.62, ey + dy * 0.62);
+      const left = iso(ex + dx * 0.14 - dy * 0.24, ey + dy * 0.14 + dx * 0.24);
+      const right = iso(ex + dx * 0.14 + dy * 0.24, ey + dy * 0.14 - dx * 0.24);
+      g.fillStyle(0x162211, 0.65);
+      g.fillTriangle(tip.x, tip.y + 2, left.x, left.y + 2, right.x, right.y + 2);
+      g.fillStyle(color, 0.96);
+      g.fillTriangle(tip.x, tip.y, left.x, left.y, right.x, right.y);
+      g.lineStyle(1.5, 0xffffff, 0.85);
+      g.strokeTriangle(tip.x, tip.y, left.x, left.y, right.x, right.y);
+      void base;
     }
   }
   private selectionArc = Array.from({ length: 98 }, () => new Phaser.Math.Vector2());
@@ -5679,13 +5850,32 @@ export class VillageScene extends Phaser.Scene {
    */
   private drawGroundMarks(battle: GameModel['battle']) {
     const active = battle && !battle.finished;
-    const edges = active ? this.battleBoundary() : undefined;
-    const signature = edges ? this.boundary.signature : NaN;
+    const scoutEdit = !battle && this.model.editing && this.model.editScoutView;
+    const edges = active
+      ? this.battleBoundary()
+      : scoutEdit
+        ? this.homeScoutBoundary()
+        : undefined;
+    const signature = active
+      ? this.boundary.signature
+      : scoutEdit
+        ? this.scoutBoundary.signature
+        : NaN;
     if (!Object.is(signature, this.boundarySignature)) {
       this.boundarySignature = signature;
       const g = this.groundMarks.clear();
       if (edges) {
-        g.lineStyle(2.5, 0xff4d42, 0.92);
+        // Clash translucent red danger band beneath a crisp red perimeter line.
+        g.lineStyle(8, 0xff362e, 0.24);
+        for (const [x0, y0, x1, y1] of edges) {
+          g.lineBetween(
+            WORLD.ox + (x0 - y0) * 32,
+            WORLD.oy + (x0 + y0) * 16,
+            WORLD.ox + (x1 - y1) * 32,
+            WORLD.oy + (x1 + y1) * 16,
+          );
+        }
+        g.lineStyle(2.5, 0xff5247, 0.96);
         for (const [x0, y0, x1, y1] of edges) {
           g.lineBetween(
             WORLD.ox + (x0 - y0) * 32,
@@ -5695,6 +5885,13 @@ export class VillageScene extends Phaser.Scene {
           );
         }
       }
+    }
+    if (active && this.invalidDrop) {
+      const age = performance.now() - this.invalidDrop.at;
+      const flash = age < 420 && !this.model.reducedMotion ? 1 + Math.sin((age / 420) * Math.PI) * 0.4 : 1;
+      this.groundMarks.setAlpha(Math.min(1, 0.85 * flash + 0.15));
+    } else if (this.groundMarks.alpha !== 1) {
+      this.groundMarks.setAlpha(1);
     }
     this.drawAuras(active ? battle : null);
   }
@@ -5910,39 +6107,61 @@ export class VillageScene extends Phaser.Scene {
       if (v.upgradeEnd) {
         const start = v.upgradeStart ?? v.upgradeEnd - 15000,
           duration = Math.max(1, v.upgradeEnd - start),
-          progress = (this.model.clock - start) / duration;
-        this.bar(
-          im.x,
-          nativeBounds
+          progress = (this.model.clock - start) / duration,
+          barY = nativeBounds
             ? im.y + nativeBounds[1] - 6
             : im.y -
-                im.displayHeight *
-                  (['camp', 'xbow', 'darkstorage'].includes(v.kind) ? im.originY : 0.87),
-          54,
-          progress,
-          0x82d745,
-        );
+              im.displayHeight *
+                (['camp', 'xbow', 'darkstorage'].includes(v.kind) ? im.originY : 0.87);
+        this.bar(im.x, barY, 56, progress, 0x46d8ff);
+        if (!battle && !this.model.editPhotoMode) {
+          const left = Math.max(0, Math.ceil((v.upgradeEnd - this.model.clock) / 1000));
+          this.syncUpgradeTimer(v.id, im.x, barY - 12, formatTime(left));
+          if (!reduced && this.detailLevel === 0) {
+            // Subtle warm wooden-gold builder hammer sparks pulsing over active build sites.
+            const phase = ((performance.now() * 0.0024 + v.id * 0.37) % 1 + 1) % 1;
+            const sparkAlpha = Math.sin(phase * Math.PI) * 0.85;
+            if (sparkAlpha > 0.08) {
+              const drift = phase * 14;
+              const sx = im.x + Math.sin(v.id * 2.1 + phase * 3.1) * 10;
+              const sy = barY + 14 - drift;
+              this.detail.fillStyle(0xffe788, sparkAlpha);
+              this.detail.fillCircle(sx, sy, 2.4 * (1 - phase * 0.45));
+              this.detail.fillStyle(0xfff7d4, sparkAlpha * 0.8);
+              this.detail.fillCircle(sx - 5 + phase * 8, sy + 4, 1.7 * (1 - phase * 0.4));
+            }
+          }
+        }
         if (!nativeBounds) {
+          const s = BUILDINGS[v.kind].size;
+          this.diamond(this.detail, v.x, v.y, s, 0xe8b54f, 0.12);
           const p = iso(v.x, v.y);
-          this.detail.lineStyle(3, 0xe6b356, 0.7);
+          this.detail.lineStyle(3, 0x6f4318, 0.9);
+          this.detail.lineBetween(p.x - 13, p.y - 8, p.x - 13, p.y - 58);
+          this.detail.lineStyle(2.5, 0xf2c864, 0.95);
           this.detail.lineBetween(p.x - 12, p.y - 10, p.x - 12, p.y - 60);
           this.detail.lineBetween(p.x - 12, p.y - 50, p.x + 22, p.y - 65);
         }
-      } else
+      } else {
+        const ratio = v.hp / v.maxHp;
+        const hpColor = ratio >= 0.55 ? 0x6ce03b : ratio >= 0.25 ? 0xf5b82e : 0xea4e3d;
         this.bar(
           im.x,
           nativeBounds
             ? im.y + nativeBounds[1] - 6
             : im.y -
-                im.displayHeight *
-                  (['camp', 'xbow', 'darkstorage'].includes(v.kind) || isGoblinBuilding(v.npc)
-                    ? im.originY
-                    : 0.88),
-          42,
-          v.hp / v.maxHp,
-          0xea654d,
+              im.displayHeight *
+                (['camp', 'xbow', 'darkstorage'].includes(v.kind) || isGoblinBuilding(v.npc)
+                  ? im.originY
+                  : 0.88),
+          44,
+          ratio,
+          hpColor,
         );
+      }
     }
+    this.pruneUpgradeTimers(battle);
+    this.drawCombatLootPopups(battle, reduced);
     if (battle?.buildingEffects && !battle.finished)
       for (const v of this.model.buildings) {
         const e = battle.buildingEffects[v.id];
@@ -6555,10 +6774,23 @@ export class VillageScene extends Phaser.Scene {
   }
   bar(x: number, y: number, w: number, p: number, color: number, graphics = this.detail) {
     // Plain rects: rounded rects expand to arcs + earcut triangulation every frame.
-    graphics.fillStyle(0x292920, 0.8);
-    graphics.fillRect(x - w / 2 - 2, y - 2, w + 4, 7);
-    graphics.fillStyle(color);
-    graphics.fillRect(x - w / 2, y, Math.max(0, w * p), 3);
+    const fw = Math.max(0, w * Math.max(0, Math.min(1, p)));
+    // Soft Clash drop shadow + dark bevel rim.
+    graphics.fillStyle(0x000000, 0.45);
+    graphics.fillRect(x - w / 2 - 2, y - 1, w + 4, 10);
+    graphics.fillStyle(0x141710, 0.94);
+    graphics.fillRect(x - w / 2 - 2, y - 2, w + 4, 9);
+    graphics.fillStyle(0x2d2b22, 0.96);
+    graphics.fillRect(x - w / 2, y, w, 5);
+    if (fw > 0) {
+      graphics.fillStyle(color, 1);
+      graphics.fillRect(x - w / 2, y, fw, 5);
+      // Top glossy bevel highlight + bottom inner shade.
+      graphics.fillStyle(0xffffff, 0.42);
+      graphics.fillRect(x - w / 2, y, fw, 1.5);
+      graphics.fillStyle(0x000000, 0.22);
+      graphics.fillRect(x - w / 2, y + 3.5, fw, 1.5);
+    }
   }
   private animateEffect(config: EffectTween) {
     if (this.model.reducedMotion) {
@@ -6843,6 +7075,14 @@ export class VillageScene extends Phaser.Scene {
     }
     if (fx.type === 'destroy' && fx.sourceId !== undefined) {
       const source = this.fxBuildings.get(fx.sourceId);
+      if (
+        source &&
+        (source.kind === 'townhall' ||
+          source.npc === 'goblin-hall' ||
+          source.npc === 'goblin-townhall')
+      ) {
+        this.showTownHallDestroyed(iso(fx.x, fx.y));
+      }
       // Player Cannons draw their native destruction only once the deferred art is in.
       if (
         source &&
@@ -6899,18 +7139,49 @@ export class VillageScene extends Phaser.Scene {
       return;
     }
     if (fx.type === 'upgrade') {
-      this.sparks(p.x, p.y - 55, 0xd4f480, 18);
+      const reduced = this.model.reducedMotion;
+      this.sparks(p.x, p.y - 55, 0xd4f480, reduced ? 8 : 22);
       const ring = this.add
         .ellipse(p.x, p.y, 110, 55)
-        .setStrokeStyle(3, 0xe9ffb1, 0.8)
+        .setStrokeStyle(3.5, 0xffe885, 0.9)
         .setDepth(7000);
       this.animateEffect({
         targets: ring,
-        scale: 1.8,
+        scale: 1.9,
         alpha: 0,
-        duration: 750,
+        duration: 820,
         onComplete: () => ring.destroy(),
       });
+      if (fx.building || fx.finished) {
+        const done = fx.sourceId !== undefined ? this.fxBuildings.get(fx.sourceId) : undefined;
+        const badgeText =
+          fx.finished === 'research'
+            ? 'RESEARCH READY!'
+            : fx.finished === 'hero'
+              ? 'HERO READY!'
+              : done && done.level > 1
+                ? `LEVEL ${done.level}!`
+                : 'BUILT!';
+        const badge = this.add
+          .text(p.x, p.y - 64, badgeText, {
+            fontFamily: HEADING_FONT,
+            fontStyle: 'bold',
+            fontSize: fx.building === 'townhall' ? '26px' : '21px',
+            color: fx.building === 'townhall' ? '#ffe678' : '#e4ff9c',
+            stroke: '#271a08',
+            strokeThickness: 5,
+          })
+          .setOrigin(0.5)
+          .setDepth(8600);
+        this.animateEffect({
+          targets: badge,
+          y: p.y - (reduced ? 72 : 112),
+          alpha: 0,
+          duration: reduced ? 900 : 1250,
+          onComplete: () => badge.destroy(),
+        });
+        this.audio.duckMusic(fx.building === 'townhall' ? 0.3 : 0.45, 750, 550);
+      }
       // The client's own sounds: its Town Hall jingle, Building Ready, or the gem reward of
       // a cleared obstacle.
       if (fx.finished === 'research') this.audio.effect('Troop Upgrade Finished', 'build');
@@ -6937,8 +7208,8 @@ export class VillageScene extends Phaser.Scene {
           fontFamily: HEADING_FONT,
           fontStyle: 'bold',
           fontSize: '23px',
-          color: fx.color === 0xffd34b ? '#ffdc5c' : '#f7adff',
-          stroke: '#3b3524',
+          color: resource === 'gold' ? '#ffdf66' : resource === 'dark' ? '#cfa8ff' : '#ffb5ff',
+          stroke: resource === 'gold' ? '#3d2808' : resource === 'dark' ? '#231138' : '#42124d',
           strokeThickness: 4,
         })
         .setOrigin(0.5)
@@ -7204,8 +7475,23 @@ export class VillageScene extends Phaser.Scene {
         fx.abilityCastId,
         this.model.reducedMotion,
       )
-    )
+    ) {
       this.sparks(p.x, p.y - 8, fx.type === 'spawn' ? 0xefffc5 : 0xffe1a0, 5);
+      if (fx.type === 'spawn' && !this.model.reducedMotion) {
+        const ring = this.add
+          .ellipse(p.x, p.y, 26, 13)
+          .setStrokeStyle(2.5, 0xefffc5, 0.85)
+          .setDepth(7150);
+        this.animateEffect({
+          targets: ring,
+          scaleX: 2.35,
+          scaleY: 2.35,
+          alpha: 0,
+          duration: 280,
+          onComplete: () => ring.destroy(),
+        });
+      }
+    }
   }
   /**
    * Feedback shake. `intensity` keeps Phaser's `camera.shake` meaning on a 1x display at the
@@ -7608,6 +7894,362 @@ export class VillageScene extends Phaser.Scene {
     if (!battle && !this.model.reducedMotion) this.campTime += dt;
     this.drawCampUnits();
     this.present(time, true);
+  }
+  /** Current floating world-space building nameplate text (empty when hidden). */
+  get selectedNameplateText() {
+    return this.nameplate?.visible ? this.nameplateText : '';
+  }
+  /** Viewport screen coordinates directly below the active placement ghost footprint. */
+  ghostScreenPoint(): { x: number; y: number; valid: boolean } | null {
+    const ghost = this.lastGhostTile;
+    if (
+      !ghost ||
+      (!this.model.placement &&
+        !this.model.decorationPlacement &&
+        this.model.movingObstacle === null)
+    )
+      return null;
+    const pt = this.screenFor(ghost.x + ghost.size, ghost.y + ghost.size);
+    return { x: pt.x, y: pt.y, valid: ghost.valid };
+  }
+  private notifyGhostScreen() {
+    const next = this.ghostScreenPoint();
+    const prev = this.lastGhostScreen;
+    if (
+      prev === next ||
+      (prev &&
+        next &&
+        prev.valid === next.valid &&
+        Math.abs(prev.x - next.x) < 0.75 &&
+        Math.abs(prev.y - next.y) < 0.75)
+    )
+      return;
+    this.lastGhostScreen = next;
+    this.onGhostScreen(next);
+  }
+  private recordDeployRipple(x: number, y: number) {
+    if (this.model.reducedMotion) return;
+    const isHero = !!this.model.activeHero || !!this.model.activeHeroKind;
+    this.deployRipples.push({
+      x,
+      y,
+      at: performance.now(),
+      color: isHero ? 0xffd654 : 0x8fff73,
+    });
+    if (this.deployRipples.length > 14) this.deployRipples.shift();
+  }
+  /** Home village Edit Mode Scout View no-deploy outline (traps and Hidden Teslas excluded). */
+  private homeScoutBoundary() {
+    let signature = 0x5c07 ^ MAP_SIZE;
+    const footprints: { x: number; y: number; size: number }[] = [];
+    for (const v of this.model.buildings) {
+      if (v.hp <= 0 || v.kind === 'wall' || isTrap(v.kind) || v.kind === 'tesla') continue;
+      signature = ((signature * 31 + v.id * 17 + v.x * 3 + v.y) | 0) ^ (v.level << 2);
+      footprints.push({ x: v.x, y: v.y, size: BUILDINGS[v.kind].size });
+    }
+    if (signature === this.scoutBoundary.signature) return this.scoutBoundary.edges;
+    const edges = deploymentBoundary(footprints, MAP_SIZE, this.blockedGrid);
+    this.scoutBoundary = { signature, edges };
+    return edges;
+  }
+  private drawDragSwapHighlight(g: Phaser.GameObjects.Graphics) {
+    if (!this.model.editing || this.model.dragSwapTarget === null) return;
+    const byId = this.buildingMap(this.model.buildings);
+    const target = byId.get(this.model.dragSwapTarget);
+    const active = this.model.activeDragId !== null ? byId.get(this.model.activeDragId) : undefined;
+    const pulse = this.model.reducedMotion ? 0.24 : 0.18 + Math.sin(performance.now() / 160) * 0.08;
+    for (const v of [target, active]) {
+      if (!v) continue;
+      const s = BUILDINGS[v.kind].size;
+      this.diamond(g, v.x, v.y, s, 0x4ae8ff, pulse);
+      g.lineStyle(3, 0xa8f6ff, 0.96);
+      g.strokePoints(this.diamondPoints, true);
+    }
+  }
+  private drawInvalidDrop(g: Phaser.GameObjects.Graphics) {
+    const drop = this.invalidDrop;
+    if (!drop) return;
+    const age = performance.now() - drop.at;
+    if (age > 560) {
+      this.invalidDrop = undefined;
+      return;
+    }
+    const t = age / 560;
+    const alpha = 1 - t;
+    const p = iso(drop.x, drop.y);
+    const grow = this.model.reducedMotion ? 1 : 0.85 + t * 0.45;
+    g.lineStyle(3, 0xff4c42, 0.85 * alpha);
+    g.strokeEllipse(p.x, p.y, 44 * grow, 22 * grow);
+    const r = 10 * (this.model.reducedMotion ? 1 : 1 + t * 0.15);
+    g.lineStyle(5, 0x3b0907, 0.9 * alpha);
+    g.lineBetween(p.x - r, p.y - r, p.x + r, p.y + r);
+    g.lineBetween(p.x + r, p.y - r, p.x - r, p.y + r);
+    g.lineStyle(3, 0xff6259, alpha);
+    g.lineBetween(p.x - r, p.y - r, p.x + r, p.y + r);
+    g.lineBetween(p.x + r, p.y - r, p.x - r, p.y + r);
+  }
+  private drawDeployRipples(g: Phaser.GameObjects.Graphics) {
+    if (!this.deployRipples.length) return;
+    const now = performance.now();
+    let keep = 0;
+    for (let i = 0; i < this.deployRipples.length; i++) {
+      const r = this.deployRipples[i];
+      const age = now - r.at;
+      if (age > 340) continue;
+      this.deployRipples[keep++] = r;
+      const t = age / 340;
+      const alpha = 1 - t;
+      const p = iso(r.x, r.y);
+      const scale = 0.55 + t * 1.15;
+      g.lineStyle(2.5, r.color, 0.88 * alpha);
+      g.strokeEllipse(p.x, p.y, 38 * scale, 19 * scale);
+      const lift = 6 + t * 14;
+      g.lineStyle(2.5, 0xffffff, 0.8 * alpha);
+      g.lineBetween(p.x - 6, p.y - lift + 4, p.x, p.y - lift);
+      g.lineBetween(p.x, p.y - lift, p.x + 6, p.y - lift + 4);
+    }
+    this.deployRipples.length = keep;
+  }
+  private drawSpellTargetPreview(g: Phaser.GameObjects.Graphics) {
+    const battle = this.model.battle;
+    const spell = this.model.activeSpell;
+    if (!battle || battle.finished || this.model.replay || !spell) return;
+    if ((battle.spells[spell] ?? 0) <= 0) return;
+    const ptr = this.pointerScreen();
+    if (!this.keyCursor && !this.pointerOverCanvas(ptr)) return;
+    const grid = this.keyCursor
+      ? { x: this.keyCursor.x + 0.5, y: this.keyCursor.y + 0.5 }
+      : this.gridAtPointer(ptr);
+    const maxCoord = battleMapSize(battle);
+    if (grid.x < 0 || grid.y < 0 || grid.x > maxCoord || grid.y > maxCoord) return;
+    const source = SPELL_SOURCE[spell];
+    const row = source ? nativeRow('spells', source, this.model.spellLevel(spell)) : undefined;
+    const radius =
+      (row ? nativeTiles(row, 'Radius') || nativeTiles(row, 'TargetingRadius') : 0) ||
+      SPELLS[spell]?.radius ||
+      3.5;
+    const color =
+      (source ? NATIVE_SPELL_COLOR[source] : undefined) ?? SPELL_COLOR[spell] ?? 0x9fe3ff;
+    const p = iso(grid.x, grid.y);
+    const pulse = this.model.reducedMotion ? 1 : 1 + Math.sin(performance.now() / 190) * 0.03;
+    const w = radius * 64 * Math.SQRT2 * pulse;
+    const h = radius * 32 * Math.SQRT2 * pulse;
+    g.fillStyle(color, 0.12);
+    g.fillEllipse(p.x, p.y, w, h);
+    g.lineStyle(2.5, color, 0.9);
+    g.strokeEllipse(p.x, p.y, w, h);
+    g.lineStyle(1.5, 0xffffff, 0.82);
+    g.lineBetween(p.x - 8, p.y, p.x + 8, p.y);
+    g.lineBetween(p.x, p.y - 4, p.x, p.y + 4);
+  }
+  private syncSelectedNameplate(b: Building | undefined) {
+    const hide =
+      !b ||
+      b.hp <= 0 ||
+      !this.model.visibleBuilding(b) ||
+      this.model.wallMove ||
+      this.model.hasBuildingDrag ||
+      this.model.editPhotoMode;
+    if (hide) {
+      if (this.nameplate?.visible) this.nameplate.setVisible(false);
+      return;
+    }
+    const im = this.sprites.get(b.id);
+    if (!im || !im.visible) {
+      if (this.nameplate?.visible) this.nameplate.setVisible(false);
+      return;
+    }
+    const def = BUILDINGS[b.kind];
+    const text = `${def.name} (Level ${b.level})`;
+    if (!this.nameplate) {
+      this.nameplate = this.add
+        .text(0, 0, text, {
+          fontFamily: HEADING_FONT,
+          fontSize: '15px',
+          fontStyle: 'bold',
+          color: '#fff8dc',
+          stroke: '#241406',
+          strokeThickness: 4,
+          shadow: { offsetX: 0, offsetY: 2, color: '#000000', blur: 2, fill: true, stroke: true },
+        })
+        .setOrigin(0.5, 1)
+        .setDepth(9100);
+      this.nameplateText = text;
+    } else if (this.nameplateText !== text) {
+      this.nameplate.setText(text);
+      this.nameplateText = text;
+    }
+    const nativeBounds = this.nativeBuildingBounds(b);
+    const topY = nativeBounds
+      ? im.y + nativeBounds[1] - 10
+      : im.y - im.displayHeight * (['camp', 'xbow', 'darkstorage'].includes(b.kind) ? im.originY : 0.88) - 8;
+    const bounce =
+      this.selectAt > 0 && !this.model.reducedMotion
+        ? Math.sin(Math.min(1, (performance.now() - this.selectAt) / 180) * Math.PI) * 7
+        : 0;
+    this.nameplate.setPosition(im.x, topY - bounce - (b.upgradeEnd ? 18 : 0)).setVisible(true);
+  }
+  private syncUpgradeTimer(id: number, x: number, y: number, label: string) {
+    let text = this.upgradeTimers.get(id);
+    if (!text) {
+      text = this.add
+        .text(x, y, label, {
+          fontFamily: HEADING_FONT,
+          fontSize: '13px',
+          fontStyle: 'bold',
+          color: '#e6f9ff',
+          stroke: '#0d2638',
+          strokeThickness: 4,
+        })
+        .setOrigin(0.5, 1)
+        .setDepth(8950);
+      this.upgradeTimers.set(id, text);
+    } else {
+      if (text.text !== label) text.setText(label);
+      text.setPosition(x, y).setVisible(true);
+    }
+  }
+  /** Dramatic golden-crimson shockwave & world banner when the enemy Town Hall falls. */
+  private showTownHallDestroyed(p: { x: number; y: number }) {
+    const reduced = this.model.reducedMotion;
+    this.audio.duckMusic(0.32, 950, 600);
+    if (!reduced) {
+      this.cameras.main.shake(220, 0.0045);
+      this.sparks(p.x, p.y - 36, 0xffd654, 24);
+      const outer = this.add
+        .ellipse(p.x, p.y, 130, 65)
+        .setStrokeStyle(5, 0xffd654, 0.95)
+        .setDepth(8400);
+      this.animateEffect({
+        targets: outer,
+        scale: 2.35,
+        alpha: 0,
+        duration: 720,
+        onComplete: () => outer.destroy(),
+      });
+      const inner = this.add
+        .ellipse(p.x, p.y, 88, 44)
+        .setStrokeStyle(4, 0xff5a3d, 0.9)
+        .setDepth(8401);
+      this.animateEffect({
+        targets: inner,
+        scale: 1.9,
+        alpha: 0,
+        duration: 540,
+        onComplete: () => inner.destroy(),
+      });
+    }
+    const callout = this.add
+      .text(p.x, p.y - 78, 'TOWN HALL DESTROYED!', {
+        fontFamily: HEADING_FONT,
+        fontStyle: 'bold',
+        fontSize: '22px',
+        color: '#ffe878',
+        stroke: '#3d1408',
+        strokeThickness: 6,
+      })
+      .setOrigin(0.5)
+      .setDepth(8800);
+    this.animateEffect({
+      targets: callout,
+      y: p.y - (reduced ? 84 : 124),
+      alpha: 0,
+      duration: reduced ? 1050 : 1450,
+      onComplete: () => callout.destroy(),
+    });
+  }
+  private pruneUpgradeTimers(battle: GameModel['battle']) {
+    if (!this.upgradeTimers.size) return;
+    const active = new Set<number>();
+    if (!battle && !this.model.editPhotoMode) {
+      for (const v of this.model.buildings) if (v.upgradeEnd && v.hp > 0) active.add(v.id);
+    }
+    for (const [id, text] of this.upgradeTimers) {
+      if (!active.has(id)) {
+        text.destroy();
+        this.upgradeTimers.delete(id);
+      }
+    }
+  }
+  private drawCombatLootPopups(battle: GameModel['battle'], reduced: boolean) {
+    const loot = battle?.lootTaken;
+    if (!battle || battle.finished || battle.practice || !loot) {
+      if (this.battleLootSeen && this.battleLootSeen.battle !== battle)
+        this.battleLootSeen = undefined;
+      return;
+    }
+    const curDark = loot.dark ?? 0;
+    const seen = this.battleLootSeen;
+    if (!seen || seen.battle !== battle) {
+      this.battleLootSeen = {
+        battle,
+        gold: loot.gold,
+        elixir: loot.elixir,
+        dark: curDark,
+        lastAt: performance.now(),
+      };
+      return;
+    }
+    const now = performance.now();
+    if (now - seen.lastAt < 240) return;
+    const dGold = loot.gold - seen.gold;
+    const dElixir = loot.elixir - seen.elixir;
+    const dDark = curDark - seen.dark;
+    if (dGold <= 0 && dElixir <= 0 && dDark <= 0) return;
+    seen.gold = loot.gold;
+    seen.elixir = loot.elixir;
+    seen.dark = curDark;
+    seen.lastAt = now;
+
+    const findAnchor = (kinds: BuildingKind[]) => {
+      let best: Building | undefined;
+      for (const v of battle.buildings) {
+        if (v.hp >= v.maxHp) continue;
+        if (kinds.includes(v.kind) && (!best || v.hp / v.maxHp < best.hp / best.maxHp)) best = v;
+      }
+      if (!best) {
+        for (const v of battle.buildings) {
+          if (v.hp < v.maxHp) {
+            best = v;
+            break;
+          }
+        }
+      }
+      return best;
+    };
+    const emit = (
+      delta: number,
+      resource: 'gold' | 'elixir' | 'dark',
+      kinds: BuildingKind[],
+      yOffset: number,
+    ) => {
+      if (delta <= 0) return;
+      const target = findAnchor(kinds);
+      if (!target) return;
+      const s = BUILDINGS[target.kind].size;
+      const p = iso(target.x + s / 2, target.y + s / 2);
+      const text = this.add
+        .text(p.x, p.y - 54 - yOffset, `+${delta.toLocaleString()}`, {
+          fontFamily: HEADING_FONT,
+          fontStyle: 'bold',
+          fontSize: '18px',
+          color: resource === 'gold' ? '#ffdf66' : resource === 'dark' ? '#cfa8ff' : '#ffb5ff',
+          stroke: resource === 'gold' ? '#3d2808' : resource === 'dark' ? '#231138' : '#42124d',
+          strokeThickness: 4,
+        })
+        .setOrigin(0.5)
+        .setDepth(9020);
+      this.animateEffect({
+        targets: text,
+        y: p.y - (reduced ? 54 + yOffset : 112 + yOffset),
+        alpha: 0,
+        duration: 950,
+        onComplete: () => text.destroy(),
+      });
+    };
+    emit(dGold, 'gold', ['goldstorage', 'goldmine', 'townhall'], 0);
+    emit(dElixir, 'elixir', ['elixirstorage', 'collector', 'townhall'], dGold > 0 ? 20 : 0);
+    emit(dDark, 'dark', ['darkstorage', 'darkdrill', 'townhall'], (dGold > 0 ? 20 : 0) + (dElixir > 0 ? 20 : 0));
   }
   screenFor(x: number, y: number) {
     const p = iso(x, y),
