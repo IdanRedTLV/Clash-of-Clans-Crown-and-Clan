@@ -41,7 +41,7 @@ unverified native screen is described as an exact match.
 | 22 | Hero Equipment / Blacksmith | Complete |
 | 23 | Pet House | Complete |
 | 24 | Hero's Journey | Complete |
-| 25 | Helper Hut | Pending |
+| 25 | Helper Hut | Complete |
 | 26 | Crafting Station | Pending |
 | 27 | Magic items | Pending |
 | 28 | Weekly Deals | Pending |
@@ -1350,3 +1350,58 @@ visual and text parity remains unverified; the production build was not rerun.
 Commit: `Refine Hero’s Journey milestones, reward previews and quest readiness`.
 
 **Next:** 25 — Helper Hut.
+
+
+### 25 — Helper Hut
+
+The review covers the three implemented helpers, all 27 individual purchases,
+Town Hall and gem gates, maximum levels, ready/no-job, working, resting,
+recurring and stopped assignments, all construction/upgrade/research targets,
+and the six directions of resource conversion. The retained
+[Helper Hut catalog](../reference/helpers/README.md) and
+[helper mechanics](HELPERS.md), including the additive potion timing audit,
+provide the level, gate, cost, work and conversion inputs. The catalog's
+Prospector is not a playable feature in this version.
+
+- The locked, missing and constructing facility states have their actual
+  Town Hall progression, Shop and Locate routes. A helper index shows the
+  hired count and real gem balance and jumps directly to each card. The
+  Close button meets the 44-pixel target on all tested viewports.
+- Every level displays its next cost, Town Hall requirement and the specific
+  next rate or conversion limits. Locked cards identify these first-level
+  stats as previews. Gem shortfall, remaining balance, working restriction,
+  free hire and maximum-level states match the existing model checks; the
+  focus remains on the upgraded card when its buy action disappears.
+- Job rows identify duplicate buildings by position, distinguish ordinary
+  upgrades, construction, gear-up, supercharge, weapon, guardian and crafted
+  module work, and show hero/research level transitions. Live helper progress
+  previews split at potion expiry and cap at completion, and active work shows
+  the shorter projected session and the actual target's remaining upgrade time.
+  The saved-time counter and recurrence/stop state are kept current without
+  changing the assignment rules.
+- Alchemist source and destination choices exclude a same-resource exchange.
+  All seven levels' limits and bonus are shown; the range, available balance,
+  free destination room, generated output, amount actually stored and exact
+  overflow are calculated by the existing transaction formula. Selecting zero
+  or losing all available source resources now disables Convert immediately.
+  Balance and preview changes update the existing slider rather than remounting
+  it; changing source resets the quote, re-selecting the same source preserves
+  the amount. After conversion the resting timer replaces the actions.
+
+**Verified:** 116 states at five viewport sizes (580 before/after presentations)
+with 3,975 baseline and 5,685 final control observations; the baseline's 580
+undersized Close controls fell to zero, with no inaccessible controls or body
+overflow. The 71 focused unit tests include every helper level, all 42
+level/direction combinations under full/partial/open storage, and helper
+progress with and without overlapping potions. All eight focused browser cases
+exercise purchases, assignment controls, stopped recurrence, live time and gem
+updates, six conversion paths, the facility routes, narrow layouts and the
+existing Book/reload behavior. Typechecking and Markdown links passed. Screenshots
+and the control audit are in `output/ui-page-iterations/25-helper-hut/`.
+The original-client visual and full-text parity remain unverified; this pass
+retains the game's own authored visual design and does not add native assets.
+The production build was not rerun.
+
+Commit: `Refine Helper Hut assignments, level quotes and conversion receipts`.
+
+**Next:** 26 — Crafting Station.

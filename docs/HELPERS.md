@@ -65,7 +65,7 @@ replay rules, save schema and pinned data are unchanged.
 
 ## Interface
 
-The hut's building card has a **Helpers** button, with a badge when a rested helper has a job it could take. The panel shows each helper's status, its working time, cooldown, speed and total saved time, the jobs it can take with the time each would save, the recurrence toggle and the gem button for its next level. A disabled button says why. The Alchemist's card shows her caps and bonus, and once she is rested, the source and target resources, an amount slider that starts at the most she can take, the output and the storage warning. On phones the stats stay in one row and each control is at least 40 px tall. `tests/browser/helper-hut.spec.ts` unlocks and assigns the Apprentice at 390 px and 1440 px.
+The hut's building card has a **Helpers** button, with a badge when a rested helper has a job it could take. The panel shows each helper's status, its working time, cooldown, speed and total saved time, the jobs it can take with the time each would save, the recurrence toggle and the gem button for its next level. A disabled button says why. The Alchemist's card shows her caps and bonus, and once she is rested, the source and target resources, an amount slider that starts at the most she can take, the output and the storage warning. The stats adapt to the viewport and controls are at least 44 px tall. Each job includes its unique target and projected helper progress; conversion displays what actually fits in storage. The [Helper Hut UI iteration](UI-PAGE-ITERATIONS.md#25--helper-hut) records the five-size audit, all level purchases, assignment and conversion action sweeps. `tests/browser/helper-hut.spec.ts` unlocks and assigns the Apprentice at 390 px and 1440 px.
 
 ## Replays
 

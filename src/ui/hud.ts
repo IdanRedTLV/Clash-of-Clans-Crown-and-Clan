@@ -180,11 +180,16 @@ import {
 } from '../game/heroes-journey';
 import { MAGIC_ITEMS, MAGIC_ITEM_KINDS } from '../game/magic-items';
 import {
+  conversionQuote,
+  conversionResourceName,
+  helperSessionPreview,
+  helperTargetDetail,
+} from './helper-hut';
+import {
   HELPER_COOLDOWN_SECONDS,
   CONVERT_RESOURCES,
   HELPER_KINDS,
   alchemistCap,
-  alchemistOutput,
   helperInfo,
   helperLevel,
   helperMaxLevel,
@@ -527,8 +532,6 @@ const battleClockValue = (battle: Battle) =>
       ? clock(Math.ceil((battle.started ? BATTLE_SECONDS - battle.elapsed : battle.prep) - 1e-9))
       : '∞';
 /** 1.5M, 10K: an amount short enough for a stat box. */
-const short = (v: number) =>
-  v >= 1e6 ? `${+(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `${+(v / 1e3).toFixed(1)}K` : n(v);
 /** A helper job's id in actions: `b.<building>`, `h.<hero>` or `r.<research>`. */
 const helperJobId = (t: HelperTarget) =>
   'building' in t ? `b.${t.building}` : 'hero' in t ? `h.${t.hero}` : `r.${t.research}`;
@@ -1503,12 +1506,7 @@ export class HUD {
         }
         if (t.id === 'alchemy-amount') {
           this.alchemyAmount = Number(t.value);
-          const { take, out, lost } = this.alchemyPreview();
-          setText(this.root.querySelector<HTMLElement>('[data-alchemy-in]'), n(take));
-          setText(this.root.querySelector<HTMLElement>('[data-alchemy-out]'), n(out));
-          this.root
-            .querySelector<HTMLElement>('[data-alchemy-warn]')
-            ?.toggleAttribute('hidden', !lost);
+          this.patchAlchemy();
         }
         if (t.id === 'replay-progress' && this.model.replay) {
           // Keep the slider mounted while the pointer or keyboard changes its value.
@@ -2662,50 +2660,70 @@ export class HUD {
       case 'helpers':
         this.show('helpers');
         break;
-      case 'helper-buy':
-        if ((HELPER_KINDS as readonly string[]).includes(arg) && m.buyHelper(arg as HelperKind))
+      case 'helper-buy': {
+        const kind = arg as HelperKind;
+        if (HELPER_KINDS.includes(kind) && m.buyHelper(kind)) {
           this.audio.play('build');
+          this.render();
+          this.focusHelperCard(kind, `helper-buy:${kind}`);
+        }
         break;
+      }
       case 'helper-repeat':
-        if ((HELPER_KINDS as readonly string[]).includes(arg)) {
+        if (HELPER_KINDS.includes(arg as HelperKind)) {
           const kind = arg as HelperKind;
           this.helperRepeat[kind] = !this.helperRepeat[kind];
           this.render();
+          this.focusHelperCard(kind, `helper-repeat:${kind}`);
         }
         break;
       case 'alchemy-from':
       case 'alchemy-to':
-        if ((CONVERT_RESOURCES as readonly string[]).includes(arg)) {
+        if (CONVERT_RESOURCES.includes(arg as ConvertResource)) {
           const r = arg as ConvertResource;
-          if (verb === 'alchemy-from') {
+          if (verb === 'alchemy-from' && this.alchemyFrom !== r) {
             this.alchemyFrom = r;
             this.alchemyAmount = null;
             if (this.alchemyTo === r) this.alchemyTo = CONVERT_RESOURCES.find((v) => v !== r)!;
-          } else if (r !== this.alchemyFrom) this.alchemyTo = r;
+          } else if (verb === 'alchemy-to' && r !== this.alchemyFrom) this.alchemyTo = r;
           this.render();
+          this.focusHelperCard('alchemist', a);
         }
         break;
       case 'alchemy-convert':
         if (m.convertResources(this.alchemyFrom, this.alchemyTo, this.alchemyTake())) {
           this.alchemyAmount = null;
           this.audio.play('collect');
+          this.render();
+          this.focusHelperCard('alchemist');
         }
         break;
-      case 'helper-stop':
-        if ((HELPER_KINDS as readonly string[]).includes(arg))
-          m.stopHelperRepeat(arg as HelperKind);
-        break;
-      case 'helper-assign': {
-        const [kind, id] = [arg.slice(0, arg.indexOf('.')), arg.slice(arg.indexOf('.') + 1)];
-        if (!(HELPER_KINDS as readonly string[]).includes(kind)) break;
-        const job = m.helperJobs(kind as HelperKind).find((j) => helperJobId(j.target) === id);
-        if (
-          job &&
-          m.assignHelper(kind as HelperKind, job.target, this.helperRepeat[kind as HelperKind])
-        )
-          this.audio.play('build');
+      case 'helper-stop': {
+        const kind = arg as HelperKind;
+        if (HELPER_KINDS.includes(kind) && m.stopHelperRepeat(kind)) {
+          this.helperRepeat[kind] = false;
+          this.render();
+          this.focusHelperCard(kind);
+        }
         break;
       }
+      case 'helper-assign': {
+        const [kind, id] = [
+          arg.slice(0, arg.indexOf('.')) as HelperKind,
+          arg.slice(arg.indexOf('.') + 1),
+        ];
+        if (!HELPER_KINDS.includes(kind)) break;
+        const job = m.helperJobs(kind).find((j) => helperJobId(j.target) === id);
+        if (job && m.assignHelper(kind, job.target, this.helperRepeat[kind])) {
+          this.audio.play('build');
+          this.render();
+          this.focusHelperCard(kind);
+        }
+        break;
+      }
+      case 'helper-jump':
+        if (HELPER_KINDS.includes(arg as HelperKind)) this.focusHelperCard(arg as HelperKind);
+        break;
       case 'craft-choose':
         if (this.craftingStation !== null && validCraftedKind(arg))
           m.chooseCrafted(this.craftingStation, arg);
@@ -4958,99 +4976,178 @@ export class HUD {
   private alchemyFrom: ConvertResource = 'gold';
   private alchemyTo: ConvertResource = 'elixir';
   private alchemyAmount: number | null = null;
-  /** The most the Alchemist can take of the chosen resource now. */
-  private alchemyMax() {
-    const h = this.model.helper('alchemist');
-    if (!h) return 0;
-    return Math.max(
-      0,
-      Math.min(
-        alchemistCap(h.level, this.alchemyFrom),
-        Math.floor(this.model.state[this.alchemyFrom]),
-      ),
-    );
+  private alchemyPreview() {
+    return conversionQuote(this.model, this.alchemyFrom, this.alchemyTo, this.alchemyAmount);
   }
   private alchemyTake() {
-    const max = this.alchemyMax();
-    return Math.min(max, this.alchemyAmount ?? max);
+    return this.alchemyPreview().take;
   }
-  /** Conversion preview text: what goes in, what comes out, and whether storage overflows. */
-  private alchemyPreview() {
-    const m = this.model;
-    const h = m.helper('alchemist')!;
-    const take = this.alchemyTake();
-    const out = alchemistOutput(h.level, this.alchemyFrom, this.alchemyTo, take);
-    const room = Math.max(0, Math.floor(m.resourceCap(this.alchemyTo) - m.state[this.alchemyTo]));
-    return { take, out, lost: out > room };
+  private focusHelperCard(kind: HelperKind, preferredAction?: string) {
+    const card = this.modalEl.querySelector<HTMLElement>(`[data-helper="${kind}"]`);
+    const target =
+      (preferredAction &&
+        card?.querySelector<HTMLElement>(`[data-action="${preferredAction}"]:enabled`)) ||
+      card?.querySelector<HTMLElement>('h3');
+    target?.scrollIntoView({ block: preferredAction ? 'nearest' : 'start' });
+    target?.focus({ preventScroll: true });
   }
-  /** The Alchemist's controls: source, target, amount and the client's warnings. */
+  /** Keep the control and live quote in sync without remounting the slider. */
+  private patchAlchemy() {
+    const slider = this.modalEl.querySelector<HTMLInputElement>('#alchemy-amount');
+    if (!slider) return;
+    const q = this.alchemyPreview();
+    if (slider.max !== String(q.max)) slider.max = String(q.max);
+    if (slider.value !== String(q.take)) slider.value = String(q.take);
+    slider.disabled = q.max === 0;
+    slider.setAttribute(
+      'aria-valuetext',
+      `${n(q.take)} ${conversionResourceName(this.alchemyFrom)}`,
+    );
+    for (const [key, value] of Object.entries({
+      in: q.take,
+      out: q.out,
+      kept: q.kept,
+      lost: q.lost,
+      balance: q.balance,
+      room: q.room,
+      max: q.max,
+    }))
+      setText(this.modalEl.querySelector(`[data-alchemy-${key}]`), n(value));
+    this.modalEl.querySelector('[data-alchemy-warn]')?.toggleAttribute('hidden', q.lost === 0);
+    this.modalEl.querySelector('[data-alchemy-zero]')?.toggleAttribute('hidden', q.take > 0);
+    const convert = this.modalEl.querySelector<HTMLButtonElement>(
+      '[data-action="alchemy-convert"]',
+    );
+    if (convert) convert.disabled = q.take === 0;
+  }
   private alchemy() {
-    const name = (r: ConvertResource) =>
-      r === 'dark' ? 'Dark Elixir' : r === 'gold' ? 'Gold' : 'Elixir';
+    const name = conversionResourceName;
     const choice = (verb: string, r: ConvertResource, on: boolean, disabled = false) =>
       button(
         `${verb}:${r}`,
-        `${resource(r)} ${name(r)}`,
+        `${resource(r)} <span>${name(r)}</span>`,
         `alchemy-choice ${on ? 'on' : ''}`,
         `aria-pressed="${on}" ${disabled ? 'disabled title="Cannot convert to the same resource"' : ''}`,
       );
-    const max = this.alchemyMax();
-    const { take, out, lost } = this.alchemyPreview();
-    return `<small class="helper-heading">Choose a resource to convert:</small><div class="alchemy-row">${CONVERT_RESOURCES.map((r) => choice('alchemy-from', r, r === this.alchemyFrom)).join('')}</div><small class="helper-heading">Convert ${name(this.alchemyFrom)} to:</small><div class="alchemy-row">${CONVERT_RESOURCES.map((r) => choice('alchemy-to', r, r === this.alchemyTo, r === this.alchemyFrom)).join('')}</div><input id="alchemy-amount" class="alchemy-amount" type="range" min="0" max="${max}" step="1" value="${take}" aria-label="Amount of ${name(this.alchemyFrom)} to convert" ${max ? '' : 'disabled'}><p class="alchemy-preview">${resource(this.alchemyFrom)} <b data-alchemy-in>${n(take)}</b> ${icon('ArrowRight', 15)} ${resource(this.alchemyTo)} <b data-alchemy-out>${n(out)}</b></p><p class="alchemy-warn" data-alchemy-warn ${lost ? '' : 'hidden'}>Your storage is almost full and some of the resources will be lost.</p>${button('alchemy-convert', 'Convert', 'game-btn green alchemy-convert', take > 0 ? '' : 'disabled')}`;
+    const q = this.alchemyPreview();
+    return `<section class="alchemy-form" aria-label="Resource conversion"><small class="helper-heading">Choose a resource to convert:</small><div class="alchemy-row" role="group" aria-label="Source resource">${CONVERT_RESOURCES.map((r) => choice('alchemy-from', r, r === this.alchemyFrom)).join('')}</div><small class="helper-heading">Convert ${name(this.alchemyFrom)} to:</small><div class="alchemy-row" role="group" aria-label="Destination resource">${CONVERT_RESOURCES.map((r) => choice('alchemy-to', r, r === this.alchemyTo, r === this.alchemyFrom)).join('')}</div><div class="alchemy-balances"><span>Available: <b data-alchemy-balance>${n(q.balance)}</b> ${name(this.alchemyFrom)}</span><span>Free storage: <b data-alchemy-room>${n(q.room)}</b> ${name(this.alchemyTo)}</span></div><label class="helper-heading" for="alchemy-amount">Amount to exchange</label><input id="alchemy-amount" class="alchemy-amount" type="range" min="0" max="${q.max}" step="1" value="${q.take}" aria-label="Amount of ${name(this.alchemyFrom)} to convert" aria-valuetext="${n(q.take)} ${name(this.alchemyFrom)}" ${q.max ? '' : 'disabled'}><div class="alchemy-range"><span>0</span><span>Maximum: <b data-alchemy-max>${n(q.max)}</b></span></div><div class="alchemy-preview"><div><small>You spend</small><b>${resource(this.alchemyFrom)} <span data-alchemy-in>${n(q.take)}</span></b></div>${icon('ArrowRight', 18)}<div><small>Conversion output</small><b>${resource(this.alchemyTo)} <span data-alchemy-out>${n(q.out)}</span></b></div></div><p class="alchemy-receipt">You receive <b data-alchemy-kept>${n(q.kept)}</b> ${name(this.alchemyTo)} in storage.</p><p class="alchemy-warn" data-alchemy-warn ${q.lost ? '' : 'hidden'}>Your storage is almost full and some of the resources will be lost. <b data-alchemy-lost>${n(q.lost)}</b> ${name(this.alchemyTo)} will not fit.</p><p class="helper-gate" data-alchemy-zero ${q.take ? 'hidden' : ''}>Choose an amount above zero to convert.</p>${button('alchemy-convert', 'Convert', 'game-btn green alchemy-convert', q.take > 0 ? '' : 'disabled')}</section>`;
   }
-  /** Each helper with the client's status line, its stats and the jobs it can take. */
+  private helperPurchaseNote(kind: HelperKind) {
+    const m = this.model;
+    const next = m.helperNext(kind);
+    if (!next) return 'Maximum level';
+    const blocker = m.helperBlocker(kind);
+    if (blocker === 'Not enough gems.')
+      return `Need ${n(Math.max(0, next.cost - m.state.gems))} more gems.`;
+    return (
+      blocker ??
+      (next.cost
+        ? `After purchase: ${n(m.state.gems - next.cost)} gems remaining.`
+        : 'No gems needed.')
+    );
+  }
+  private patchHelperHut() {
+    const m = this.model;
+    setText(this.modalEl.querySelector('[data-helper-gems]'), n(m.state.gems));
+    for (const kind of HELPER_KINDS) {
+      const h = m.helper(kind);
+      const card = this.modalEl.querySelector<HTMLElement>(`[data-helper="${kind}"]`);
+      if (!card) continue;
+      setText(card.querySelector('[data-helper-saved]'), time(h?.saved ?? 0));
+      const buy = card.querySelector<HTMLButtonElement>(`[data-action="helper-buy:${kind}"]`);
+      if (buy) buy.disabled = !!m.helperBlocker(kind);
+      setText(card.querySelector('[data-helper-purchase-note]'), this.helperPurchaseNote(kind));
+      const jobs = m.helperJobs(kind);
+      const matching =
+        h?.job && jobs.find((j) => helperJobId(j.target) === helperJobId(h.job!.target));
+      if (matching && h && helperWorking(kind, h)) {
+        const preview = helperSessionPreview(
+          m,
+          kind,
+          matching.end,
+          (helperWorkEnd(kind, h)! - m.clock) / 1000,
+        );
+        setText(card.querySelector('[data-helper-timer]'), time(preview.elapsed));
+        setText(card.querySelector('[data-helper-current-saving]'), time(preview.saved));
+      }
+      for (const j of jobs) {
+        const id = `${kind}.${helperJobId(j.target)}`;
+        const preview = helperSessionPreview(m, kind, j.end);
+        setText(card.querySelector(`[data-helper-saving="${id}"]`), time(preview.saved));
+      }
+    }
+    this.patchAlchemy();
+  }
+  /** Each helper, its current state, assignment controls, and next-level quote. */
   private helpers() {
     const m = this.model;
-    if (!m.helperHut) return '<div class="modal-body"><p>Build the Helper Hut first.</p></div>';
+    if (!m.helperHut) {
+      const hut = m.state.buildings.find((b) => b.kind === 'helperhut');
+      const canBuild = m.townhallLevel >= 9;
+      return `<div class="modal-body helpers-body"><section class="helper-empty"><span class="helper-glyph">${icon('Users', 30)}</span><h2>${hut ? 'Helper Hut under construction' : 'Helper Hut is not built'}</h2><p>${hut ? `Finish building the Helper Hut to hire helpers.${hut.upgradeEnd ? ` Time remaining: <b data-upgrade="${hut.id}">${time((hut.upgradeEnd - m.clock) / 1000)}</b>.` : ''}` : canBuild ? 'Build the Helper Hut to begin hiring and assigning helpers.' : `Available from Town Hall 9. Your Town Hall is level ${m.townhallLevel}.`}</p>${hut ? button(`select-building:${hut.id}`, 'Locate Helper Hut', 'game-btn blue') : canBuild ? button('shop:Army', 'Open Shop', 'game-btn blue') : button('progression', 'Town Hall progression', 'game-btn blue')}</section></div>`;
+    }
     const cards = HELPER_KINDS.map((kind) => {
       const h = m.helper(kind);
-      const row = h ? helperLevel(kind, h.level)! : helperLevel(kind, 1)!;
+      const row = helperLevel(kind, h?.level ?? 1)!;
       const next = m.helperNext(kind);
       const working = helperWorking(kind, h);
       const ready = helperReady(h, m.clock);
       const jobs = m.helperJobs(kind);
+      const current =
+        h?.job && jobs.find((j) => helperJobId(j.target) === helperJobId(h.job!.target));
+      const currentPreview =
+        working && h && current
+          ? helperSessionPreview(m, kind, current.end, (helperWorkEnd(kind, h)! - m.clock) / 1000)
+          : undefined;
       const status = !h
         ? `${icon('LockKeyhole', 15)} Locked`
         : working
-          ? `${icon('Hammer', 15)} Time left: <b data-helper-timer="${kind}">${time((helperWorkEnd(kind, h)! - m.clock) / 1000)}</b>`
+          ? `${icon('Hammer', 15)} Time left: <b data-helper-timer="${kind}">${time(currentPreview?.elapsed ?? (helperWorkEnd(kind, h)! - m.clock) / 1000)}</b>`
           : ready
             ? `${icon('Check', 15)} Ready to work!`
             : `${icon('Clock3', 15)} Available in: <b data-helper-timer="${kind}">${time((h.readyAt! - m.clock) / 1000)}</b>`;
-      const current =
-        h?.job && jobs.find((j) => helperJobId(j.target) === helperJobId(h.job!.target));
-      const job = h?.job
-        ? `<p class="helper-job">${working ? 'Working on' : 'Returns to'} <b>${current?.name ?? 'an upgrade'}</b>${h.job.repeat ? ' every day until it completes.' : '.'}</p>${h.job.repeat ? button(`helper-stop:${kind}`, 'Stop recurrence', 'game-btn stone') : ''}`
-        : '';
+      const job = h?.job && (working || h.job.repeat)
+        ? `<section class="helper-assignment"><p class="helper-job">${working ? 'Working on' : 'Returns to'} <b>${html(current?.name ?? 'an upgrade')}</b>${h.job.repeat ? ' every day until it completes.' : '.'}</p>${current ? `<small>${html(helperTargetDetail(m, current.target))}</small><small>Upgrade time left: <b data-helper-job="${kind}.${helperJobId(current.target)}">${time((current.end - m.clock) / 1000)}</b></small>` : ''}${currentPreview ? `<small>Remaining helper progress this session: <b data-helper-current-saving>${time(currentPreview.saved)}</b></small>` : ''}${h.job.repeat ? button(`helper-stop:${kind}`, 'Stop recurrence', 'game-btn stone', 'aria-description="Today’s work continues if already in progress"') : ''}</section>`
+        : h && !ready && kind !== 'alchemist'
+          ? '<p class="helper-job">Resting after its last assignment. A new job can be chosen once the timer ends.</p>'
+          : '';
       const list =
         h && ready && !h.job
           ? jobs.length
-            ? `<small class="helper-heading">${kind === 'lab' ? 'Ongoing research:' : 'Ongoing upgrades:'}</small><ul class="helper-jobs">${jobs
-                .map(
-                  (j) =>
-                    `<li><span><b>${j.name}</b><small><span data-helper-job="${kind}.${helperJobId(j.target)}">${time((j.end - m.clock) / 1000)}</span> left · saves ${time(Math.min(row.multiplier * row.seconds, ((j.end - m.clock) / 1000) * (row.multiplier / (1 + row.multiplier))))}</small></span>${button(`helper-assign:${kind}.${helperJobId(j.target)}`, 'Assign', 'game-btn green', `aria-label="Assign the ${helperName(kind)} to ${j.name}"`)}</li>`,
-                )
-                .join(
-                  '',
-                )}</ul>${button(`helper-repeat:${kind}`, `${icon(this.helperRepeat[kind] ? 'Check' : 'Circle', 16)} Keep assigned until upgrade is complete`, `helper-repeat ${this.helperRepeat[kind] ? 'on' : ''}`, `aria-pressed="${this.helperRepeat[kind]}"`)}`
+            ? `<small class="helper-heading">${kind === 'lab' ? 'Ongoing research:' : 'Ongoing upgrades:'} <b>${jobs.length}</b></small>${button(`helper-repeat:${kind}`, `${icon(this.helperRepeat[kind] ? 'Check' : 'Circle', 16)} Keep assigned until upgrade is complete`, `helper-repeat ${this.helperRepeat[kind] ? 'on' : ''}`, `aria-pressed="${this.helperRepeat[kind]}"`)}<ul class="helper-jobs">${jobs
+                .map((j) => {
+                  const id = `${kind}.${helperJobId(j.target)}`;
+                  const detail = helperTargetDetail(m, j.target);
+                  return `<li><span><b>${html(j.name)}</b><small>${html(detail)}</small><small><span data-helper-job="${id}">${time((j.end - m.clock) / 1000)}</span> left · <b data-helper-saving="${id}">${time(helperSessionPreview(m, kind, j.end).saved)}</b> helper progress</small></span>${button(`helper-assign:${id}`, 'Assign', 'game-btn green', `aria-label="Assign the ${html(helperName(kind))} to ${html(j.name)}, ${html(detail)}"`)}</li>`;
+                })
+                .join('')}</ul>`
             : `<p class="helper-job">${kind === 'lab' ? 'Start a Laboratory research upgrade to assign the Lab Assistant.' : 'Start a Builder upgrade to assign the Builder’s Apprentice.'}</p>`
           : '';
       const blocker = next ? m.helperBlocker(kind) : undefined;
+      const nextStats =
+        next && kind === 'alchemist'
+          ? `Gold / Elixir ${n(alchemistCap(next.level, 'gold'))} · Dark Elixir ${n(alchemistCap(next.level, 'dark'))} · Bonus +${next.ratePercent! - 100}%`
+          : next
+            ? `Extra work rate ×${next.multiplier} · Up to ${time(next.multiplier * next.seconds)} of progress per session`
+            : '';
       const buy = next
-        ? button(
-            `helper-buy:${kind}`,
-            `<span>${h ? `Upgrade to level ${next.level}` : 'Unlock'}</span><small>${next.cost ? `${gem} ${n(next.cost)}` : 'Free'}</small>`,
-            'game-btn green helper-buy',
-            `${blocker ? 'disabled' : ''}`,
-          ) + (blocker ? `<small class="helper-gate">${blocker}</small>` : '')
-        : '<small class="helper-gate">Maximum level</small>';
+        ? `<div class="helper-next"><div><b>${h ? `Next level ${next.level}` : 'Unlock · Level 1'}</b><small>Town Hall ${next.townHall} required · ${html(nextStats)}</small></div>${button(`helper-buy:${kind}`, `<span>${h ? `Upgrade to level ${next.level}` : 'Unlock'}</span><small>${next.cost ? `${gem} ${n(next.cost)}` : 'Free'}</small>`, 'game-btn green helper-buy', `${blocker ? 'disabled' : ''} aria-describedby="helper-purchase-${kind}"`)}</div><small class="helper-gate" id="helper-purchase-${kind}" data-helper-purchase-note>${html(this.helperPurchaseNote(kind))}</small>`
+        : '<small class="helper-gate helper-max">Maximum level</small>';
       const stats =
         kind === 'alchemist'
-          ? `<div><dt>Resource Conversion Max</dt><dd>${resource('gold')} ${short(alchemistCap(row.level, 'gold'))} ${resource('dark')} ${short(alchemistCap(row.level, 'dark'))}</dd></div><div><dt>Conversion bonus</dt><dd>+${row.ratePercent! - 100}%</dd></div><div><dt>Cooldown</dt><dd>${time(HELPER_COOLDOWN_SECONDS)}</dd></div>`
-          : `<div><dt>Working time</dt><dd>${time(row.seconds)}</dd></div><div><dt>Cooldown</dt><dd>${time(HELPER_COOLDOWN_SECONDS)}</dd></div><div><dt>Working speed</dt><dd>×${row.multiplier}</dd></div>${h?.saved ? `<div><dt>Total saved time</dt><dd>${time(h.saved)}</dd></div>` : ''}`;
-      const body = kind === 'alchemist' ? (h && ready ? this.alchemy() : '') : `${job}${list}`;
-      return `<article class="helper-card ${!h ? 'locked' : working ? 'working' : ready ? 'ready' : 'resting'}"><header><span class="helper-glyph">${icon(kind === 'lab' ? 'FlaskConical' : kind === 'alchemist' ? 'Sparkles' : 'Hammer', 30)}</span><div><h3>${helperName(kind)}</h3><small>${h ? `Level ${h.level} / ${helperMaxLevel(kind)}` : `Town Hall ${row.townHall}`}</small></div><span class="helper-status">${status}</span></header><p class="helper-info">${helperInfo(kind)}</p><dl class="helper-stats">${stats}</dl>${body}<footer>${buy}</footer></article>`;
+          ? `<div><dt>Gold / Elixir cap</dt><dd>${n(alchemistCap(row.level, 'gold'))}</dd></div><div><dt>Dark Elixir cap</dt><dd>${n(alchemistCap(row.level, 'dark'))}</dd></div><div><dt>Conversion bonus</dt><dd>+${row.ratePercent! - 100}%</dd></div><div><dt>Cooldown</dt><dd>${time(HELPER_COOLDOWN_SECONDS)}</dd></div>`
+          : `<div><dt>Working time</dt><dd>${time(row.seconds)}</dd></div><div><dt>Cooldown</dt><dd>${time(HELPER_COOLDOWN_SECONDS)}</dd></div><div><dt>Extra work rate</dt><dd>×${row.multiplier}</dd></div>${h ? `<div><dt>Total saved time</dt><dd data-helper-saved>${time(h.saved ?? 0)}</dd></div>` : ''}`;
+      const body =
+        kind === 'alchemist'
+          ? h && ready
+            ? this.alchemy()
+            : h
+              ? '<p class="helper-job">Resting. Resource conversion will become available when the timer ends.</p>'
+              : ''
+          : `${job}${list}`;
+      return `<article data-helper="${kind}" class="helper-card ${!h ? 'locked' : working ? 'working' : ready ? 'ready' : 'resting'}"><header><span class="helper-glyph">${icon(kind === 'lab' ? 'FlaskConical' : kind === 'alchemist' ? 'Sparkles' : 'Hammer', 30)}</span><div><h3 tabindex="-1">${html(helperName(kind))}</h3><small>${h ? `Level ${h.level} / ${helperMaxLevel(kind)}` : `Town Hall ${row.townHall}`}</small></div><span class="helper-status">${status}</span></header><p class="helper-info">${html(helperInfo(kind))}</p>${!h ? '<small class="helper-heading">Level 1 preview</small>' : ''}<dl class="helper-stats">${stats}</dl>${body}<footer>${buy}</footer></article>`;
     });
-    return `<div class="modal-body helpers-body">${cards.join('')}<p class="crafting-note">Helpers work once a day, then rest. Levels, speeds, conversion rates and gem costs are the pinned client’s.</p></div>`;
+    return `<div class="helper-toolbar"><div><b>${HELPER_KINDS.filter((k) => m.helper(k)).length} / ${HELPER_KINDS.length} hired</b><span>${gem} <b data-helper-gems>${n(m.state.gems)}</b> gems</span></div><nav aria-label="Jump to helper">${HELPER_KINDS.map((kind) => button(`helper-jump:${kind}`, kind === 'builder' ? 'Apprentice' : kind === 'lab' ? 'Lab Assistant' : 'Alchemist', 'game-btn stone', `aria-label="Jump to ${html(helperName(kind))}"`)).join('')}</nav></div><div class="modal-body helpers-body">${cards.join('')}<p class="crafting-note">Helpers have a daily work and rest cycle. Assignments accelerate existing upgrades; conversions happen immediately.</p></div>`;
   }
   private craftedValue(kind: CraftedKind, module: number, level: number) {
     const levels: ModuleLevels = [1, 1, 1];
@@ -10132,6 +10229,7 @@ export class HUD {
     if (this.panel === 'blacksmith') this.patchBlacksmith();
     if (this.panel === 'pets') this.patchPetHouse();
     if (this.panel === 'journey') this.patchJourney();
+    if (this.panel === 'helpers') this.patchHelperHut();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();

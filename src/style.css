@@ -11516,3 +11516,260 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     padding: 5px 7px;
   }
 }
+
+/* Helper Hut: village job identity, next-level terms, and conversion receipt. */
+.modal[data-panel='helpers'] .modal-header > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='helpers'] .modal-header :is(.close-btn, .panel-back-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.helper-toolbar {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr);
+  gap: 8px;
+  align-items: center;
+  padding: 8px 16px;
+  border-bottom: 1px solid #cabc9f;
+  background: #e8dec9;
+  color: #51432d;
+  font-size: 13px;
+}
+.helper-toolbar > div {
+  display: flex;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.helper-toolbar > div > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.helper-toolbar nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.helper-toolbar .game-btn {
+  min-width: 0;
+  min-height: 44px;
+  font-size: 12px;
+  padding: 4px 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.helpers-body .helper-card {
+  min-width: 0;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.helpers-body .helper-card header > div {
+  min-width: 0;
+}
+.helpers-body .helper-card h3:focus-visible {
+  outline: 2px solid #9b7026;
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.helpers-body .helper-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr));
+}
+.helpers-body .helper-stats dd {
+  font-size: 14px;
+}
+.helper-jobs .game-btn,
+.helper-assignment .game-btn {
+  min-height: 44px;
+  min-width: 64px;
+}
+.helpers-body .helper-repeat {
+  padding: 6px 8px;
+  border: 1px solid #b8a77f;
+  border-radius: 8px;
+  background: #f4ead0;
+}
+.helpers-body .helper-repeat.on {
+  background: #e1ebc4;
+  border-color: #809a4d;
+}
+.helper-repeat svg {
+  flex-shrink: 0;
+}
+.helper-assignment {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid #d4c49c;
+  border-radius: 8px;
+  background: #f5edd8;
+}
+.helper-assignment small,
+.helper-next small {
+  color: #675738;
+  font-size: 12px;
+}
+.helper-assignment .game-btn {
+  justify-self: start;
+}
+.helpers-body .helper-card footer {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #cdbd95;
+}
+.helper-next {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.helper-next > div {
+  display: grid;
+  gap: 3px;
+}
+.helper-next .helper-buy {
+  min-height: 48px;
+  min-width: 88px;
+  white-space: normal;
+}
+.helpers-body .helper-gate {
+  color: #655438;
+  margin: 0;
+}
+.helper-max {
+  font-weight: 800;
+}
+.alchemy-form {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #d4c49c;
+  border-radius: 10px;
+  background: #f5edd8;
+  min-width: 0;
+}
+.alchemy-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.alchemy-choice {
+  min-width: 0;
+  padding: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.alchemy-choice > span {
+  min-width: 0;
+}
+.alchemy-choice .resource-icon {
+  flex-shrink: 0;
+}
+.alchemy-balances,
+.alchemy-range {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: #655438;
+}
+.alchemy-amount {
+  margin: 0;
+  min-width: 0;
+}
+.alchemy-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 6px;
+  text-align: center;
+}
+.alchemy-preview > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  background: #e6d9b4;
+  border-radius: 8px;
+  padding: 7px 4px;
+}
+.alchemy-preview > div small {
+  font-size: 11px;
+  color: #655438;
+}
+.alchemy-preview > div b {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  font-size: 14px;
+}
+.alchemy-receipt {
+  margin: 0;
+  color: #425f25;
+  font-size: 13px;
+  text-align: center;
+}
+.alchemy-warn {
+  background: #fce4ce;
+  border: 1px solid #ce9a6d;
+  border-radius: 7px;
+  padding: 7px;
+  color: #82391c;
+}
+.helper-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  padding: 20px 10px;
+}
+.helper-empty :is(h2, p) {
+  margin: 0;
+}
+.helper-empty .game-btn {
+  min-height: 44px;
+}
+@media (max-width: 480px) {
+  .helper-toolbar {
+    grid-template-columns: 1fr;
+    padding: 6px 8px;
+    gap: 5px;
+  }
+  .helper-toolbar > div {
+    justify-content: space-between;
+  }
+  .helpers-body .helper-card {
+    padding: 9px;
+  }
+  .helper-next {
+    grid-template-columns: 1fr;
+  }
+  .helper-next .helper-buy {
+    width: 100%;
+  }
+  .alchemy-form {
+    padding: 7px;
+  }
+  .alchemy-choice {
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+  }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .modal[data-panel='helpers'] .modal-header {
+    padding-block: 3px;
+  }
+  .modal[data-panel='helpers'] .modal-header p {
+    display: none;
+  }
+  .helper-toolbar {
+    padding: 4px 10px;
+  }
+}
