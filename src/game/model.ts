@@ -5919,12 +5919,29 @@ export class GameModel {
     }
     const quote = petUpgradeQuote(kind, level)!;
     if (this.state[quote.resource] < quote.cost) {
+      const reviewedLevel = level;
       this.lacking(
         quote.resource,
         quote.cost,
         `You need ${quote.cost.toLocaleString()} dark elixir.`,
         () => {
           this.researchPet(kind);
+        },
+        () => {
+          const current = this.petProgress;
+          if (
+            !this.petHouse ||
+            current.levels[kind] !== reviewedLevel ||
+            reviewedLevel >= petLevelCap(kind, this.petHouse.level)
+          )
+            return 'The reviewed pet upgrade is no longer available.';
+          if (current.research) return 'Another pet is already researching.';
+          if (
+            this.state[quote.resource] < quote.cost &&
+            quote.cost > this.resourceCap(quote.resource)
+          )
+            return 'Storage cannot hold the full pet upgrade cost.';
+          return null;
         },
       );
       return false;

@@ -142,6 +142,7 @@ import { Fullscreen, safariTab } from './fullscreen';
 import { typingTarget } from './keyboard';
 import { compatibleReplayVersion } from '../game/replay';
 import { heroHallState, heroHallUpgradeView } from './hero-hall';
+import { petHouseState, petHouseView, petAssignmentView, petAttributes, PET_DESCRIPTIONS } from './pet-house';
 import { blacksmithView, type OreReview } from './blacksmith-view';
 import { equipmentAttributes, EQUIPMENT_DESCRIPTIONS } from './equipment-attributes';
 import {
@@ -163,9 +164,7 @@ import {
   itemStats as nativeItemStats,
   itemUnlockBlacksmith,
   petLevelCap,
-  petMaxLevel,
   petUnlockHouse,
-  petUpgradeQuote,
   validPet,
   validItem,
   itemHero,
@@ -1158,6 +1157,7 @@ export class HUD {
   private stashConfirm: number | null = null;
   private heroCancelConfirm: HeroKind | null = null;
   private heroHallJump: HeroKind = 'king';
+  private petHouseJump: PetKind = 'lassi';
   private superCancelConfirm: { kind: TroopKind; end: number } | null = null;
   private inspectedTroop: TroopKind = 'swordsman';
   private inspectedSpell: SpellKind = 'lightning';
@@ -1446,6 +1446,7 @@ export class HUD {
           HERO_KINDS.includes(t.value as HeroKind)
         )
           this.heroHallJump = t.value as HeroKind;
+        if (this.panel === 'pets' && t.id === 'pet-house-jump' && validPet(t.value)) this.petHouseJump = t.value;
         if (this.panel === 'progression' && t.id === 'progression-jump')
           this.jumpToProgressionTier(Number(t.value));
         if (t.id === 'import-file' && t.files?.[0]) void this.import(t.files[0]);
@@ -1983,6 +1984,17 @@ export class HUD {
         ) {
           const kind = previous.focus.action.split(':')[1] as HeroKind;
           this.focusHeroCard(kind, `hero-finish:${kind}`);
+        }
+        if (
+          previous.panel === 'pets' &&
+          previous.focus?.action?.startsWith('pet-resource-review:') &&
+          !this.modalEl.querySelector(`[data-action="${previous.focus.action}"]:enabled`)
+        ) {
+          const kind = previous.focus.action.split(':')[1] as PetKind;
+          this.focusPetCard(
+            kind,
+            this.model.petProgress.research?.kind === kind ? 'pet-finish' : `pet-research:${kind}`,
+          );
         }
         if (
           previous.panel === 'merge-confirm' &&
@@ -2597,10 +2609,14 @@ export class HUD {
               : verb === 'book-pet'
                 ? { pet: true as const }
                 : { hero: arg as HeroKind };
+        const pet = verb === 'book-pet' ? m.petProgress.research?.kind : undefined;
+        const petSource = this.actionSource?.closest<HTMLElement>('[data-pet]')?.dataset.pet;
+        if (pet && this.panel === 'pets' && petSource && petSource !== pet) break;
         const book = m.booksFor(target)[0];
         const used = book && m.useBook(book, target);
         this.render();
         if (used && verb === 'book-hero' && this.panel === 'heroes') this.focusHeroCard(arg as HeroKind, `hero-upgrade:${arg}`);
+        if (used && pet && this.panel === 'pets') this.focusPetCard(pet, `pet-research:${pet}`);
         break;
       }
       case 'hammer-building':
@@ -2619,10 +2635,13 @@ export class HUD {
           this.focusHeroCard(arg as HeroKind, `hero-upgrade:${arg}`);
         break;
       }
-      case 'hammer-pet':
-        m.useHammer('hammer-of-heroes', { pet: arg as PetKind });
+      case 'hammer-pet': {
+        const used = m.useHammer('hammer-of-heroes', { pet: arg as PetKind });
         this.render();
+        if (used && this.panel === 'pets' && validPet(arg))
+          this.focusPetCard(arg, `pet-research:${arg}`);
         break;
+      }
       case 'wall-ring':
         m.useWallRing(Number(arg));
         break;
@@ -2779,23 +2798,56 @@ export class HUD {
       case 'pets':
         this.show('pets');
         break;
+      case 'pet-jump':
+        if (this.panel === 'pets') this.jumpToPet(this.petHouseJump);
+        break;
+      case 'pet-job-jump':
+        if (this.panel === 'pets' && m.petProgress.research)
+          this.jumpToPet(m.petProgress.research.kind, 'pet-finish');
+        break;
       case 'pet-research':
-        if (validPet(arg)) m.researchPet(arg);
+      case 'pet-resource-review': {
+        if (!validPet(arg)) break;
+        const view = petHouseView(m, arg);
+        if (
+          (verb === 'pet-research' && !view.canResearch) ||
+          (verb === 'pet-resource-review' && !view.canReview)
+        )
+          break;
+        if (m.researchPet(arg) && this.panel === 'pets') {
+          this.render();
+          this.focusPetCard(arg, 'pet-finish');
+        }
         break;
-      case 'pet-finish':
-        m.finishPetResearch();
+      }
+      case 'pet-finish': {
+        const pending = m.petProgress.research?.kind,
+          source = this.actionSource?.closest<HTMLElement>('[data-pet]')?.dataset.pet;
+        if (
+          pending &&
+          (!source || source === pending) &&
+          m.finishPetResearch() &&
+          this.panel === 'pets'
+        ) {
+          this.render();
+          this.focusPetCard(pending, `pet-research:${pending}`);
+        }
         break;
+      }
       case 'pet-assign': {
         const [pet, hero] = arg.split(',');
         if (!validPet(pet)) break;
+        let changed = false;
         if (hero === 'none') {
-          const current = Object.entries(m.petProgress.assigned).find(([, p]) => p === pet)?.[0];
-          if (current) m.assignPet(current as HeroKind, null);
-        } else if ((HERO_KINDS as string[]).includes(hero)) {
-          // Assigning an already-assigned pet moves it; the model enforces one pet per hero.
-          const current = Object.entries(m.petProgress.assigned).find(([, p]) => p === pet)?.[0];
-          if (current === hero) break;
-          m.assignPet(hero as HeroKind, pet as PetKind);
+          const current = HERO_KINDS.find((h) => m.petProgress.assigned[h] === pet);
+          if (current) changed = m.assignPet(current, null);
+        } else if (HERO_KINDS.includes(hero as HeroKind)) {
+          const view = petAssignmentView(m, pet, hero as HeroKind);
+          if (view.canAssign) changed = m.assignPet(hero as HeroKind, pet);
+        }
+        if (changed && this.panel === 'pets') {
+          this.render();
+          this.focusPetCard(pet);
         }
         break;
       }
@@ -6663,50 +6715,213 @@ export class HUD {
         );
     }
   }
-  /** Pet House: research one pet at a time and assign one pet to each hero. */
+  private focusPetCard(kind: PetKind, preferredAction?: string) {
+    const card = this.modalEl.querySelector<HTMLElement>(`[data-pet="${kind}"]`);
+    const target =
+      (preferredAction &&
+        card?.querySelector<HTMLElement>(`[data-action="${preferredAction}"]:enabled`)) ||
+      card?.querySelector<HTMLElement>('h2');
+    if (target) {
+      target.scrollIntoView({ block: 'nearest' });
+      target.focus({ preventScroll: true });
+    } else
+      this.modalEl
+        .querySelector<HTMLElement>('[data-action="close"]')
+        ?.focus({ preventScroll: true });
+  }
+  private jumpToPet(kind: PetKind, preferredAction?: string) {
+    this.petHouseJump = kind;
+    const select = this.modalEl.querySelector<HTMLSelectElement>('#pet-house-jump');
+    if (select) select.value = kind;
+    if (preferredAction) {
+      this.focusPetCard(kind, preferredAction);
+      return;
+    }
+    const heading = this.modalEl.querySelector<HTMLElement>(`#pet-house-heading-${kind}`);
+    heading?.scrollIntoView({ block: 'start' });
+    heading?.focus({ preventScroll: true });
+  }
+  private petDeploymentText(view: ReturnType<typeof petHouseView>) {
+    if (view.deployment === 'researching') return 'Unavailable for attacks while upgrading';
+    if (view.deployment === 'unassigned') return 'Unassigned · choose a hero to deploy';
+    if (view.deployment === 'missing-hero') return 'Assigned hero is not available';
+    if (view.deployment === 'hero-upgrading') return 'Assigned hero is upgrading';
+    if (view.deployment === 'benched') return 'Assigned hero is not in the battle lineup';
+    return 'Ready to deploy with its hero';
+  }
+  private petResearchNote(view: ReturnType<typeof petHouseView>) {
+    if (view.state === 'capped')
+      return `Upgrade the Pet House to level ${view.nextGate} for pet level ${view.quote?.level ?? (view.level ?? 0) + 1}.`;
+    if (view.state === 'maximum') return 'Maximum pet level';
+    if (view.state === 'busy')
+      return `${PET_DISPLAY[view.research!.kind]} is already researching. Only one pet research can run at a time.`;
+    if (view.state === 'storage')
+      return `Storage cannot hold the full Dark Elixir cost. Upgrade storage first.`;
+    if (view.state === 'short')
+      return `Need ${n(view.missing)} more Dark Elixir. Review a separate offer for ${n(view.reviewGems)} gems if you want to start now.`;
+    return 'Dark Elixir and the research slot are available.';
+  }
+  private petResourceReviewButton(kind: PetKind, view: ReturnType<typeof petHouseView>) {
+    return view.canReview
+      ? button(
+          `pet-resource-review:${kind}`,
+          'Review missing resources',
+          'game-btn blue',
+          `aria-description="${html(this.petResearchNote(view))}"`,
+        )
+      : '';
+  }
+  private petResearchMarkup(kind: PetKind, view: ReturnType<typeof petHouseView>) {
+    const m = this.model,
+      { quote, research } = view;
+    if (view.upgrading && research) {
+      const book = view.books[0],
+        progress = Math.max(
+          0,
+          Math.min(
+            100,
+            (100 * (m.clock - research.start)) / Math.max(1, research.end - research.start),
+          ),
+        );
+      return `<section class="hero-upgrade pet-research-card" data-pet-research-state="working"><h3>Researching to level ${(view.level ?? 0) + 1}</h3><p>Unavailable for attacks. Upgrade completes in <b data-pet-timer>${time((research.end - m.clock) / 1000)}</b></p><progress max="100" value="${progress}" data-pet-job-progress aria-label="${html(PET_DISPLAY[kind])} research progress"></progress><div class="pet-research-actions">${button('pet-finish', `Finish ${gem} <span data-pet-gems>${view.finishCost}</span>`, `game-btn ${view.canFinish ? 'green' : 'stone'}`, `${view.canFinish ? '' : 'disabled'} aria-description="${view.canFinish ? 'Finish this pet research now' : `Need ${n(Math.max(0, view.finishCost - m.state.gems))} more gems`}"`)}${book ? button('book-pet', `${icon('BookOpen', 17)} ${html(MAGIC_ITEMS[book].name)}`, 'game-btn blue') : ''}</div><p data-pet-finish-note>${view.canFinish ? 'Finish instantly with gems.' : `Need ${n(Math.max(0, view.finishCost - m.state.gems))} more gems to finish.`}</p></section>`;
+    }
+    if (!quote || view.state === 'capped' || view.state === 'maximum')
+      return `<section class="hero-upgrade pet-research-card" data-pet-research-state="${view.state}"><h3>Pet level</h3><p class="max-level">${html(this.petResearchNote(view))}</p></section>`;
+    const hammer =
+      m.magicItemCount('hammer-of-heroes') && view.canHammer
+        ? button(
+            `hammer-pet:${kind}`,
+            `${icon('Hammer', 17)} Hammer of Heroes`,
+            'game-btn blue',
+            'aria-description="Instantly upgrade without a builder or Dark Elixir"',
+          )
+        : '';
+    return `<section class="hero-upgrade pet-research-card" data-pet-research-state="${view.state}"><h3>Research to level ${quote.level}</h3><div class="pet-quote-grid"><div><small>Cost</small><b>${resource(quote.resource)} ${n(quote.cost)} ${html(GEM_TEXTS[quote.resource])}</b></div><div><small>Research time</small><b>${time(quote.seconds)}</b></div><div><small>Requirement</small><b>No builder needed</b></div></div><p class="pet-wallet">Available Dark Elixir: <b data-resource="dark">${n(view.balance)}</b> · Storage: <b data-pet-storage>${n(view.capacity)}</b></p><p data-pet-research-note role="status">${html(this.petResearchNote(view))}</p><div class="pet-research-actions">${view.state === 'busy' ? '' : button(`pet-research:${kind}`, `${resource(quote.resource)} ${n(quote.cost)} · Research to ${quote.level}`, `game-btn ${view.canResearch ? 'green' : 'stone'}`, `aria-label="Research to level ${quote.level} for ${n(quote.cost)} ${html(GEM_TEXTS[quote.resource])}" ${view.canResearch ? '' : 'disabled'} aria-description="${html(this.petResearchNote(view))}"`)}${this.petResourceReviewButton(kind, view)}${hammer}</div></section>`;
+  }
+  private petAssignmentMarkup(kind: PetKind, view: ReturnType<typeof petHouseView>) {
+    const m = this.model,
+      heroes = HERO_KINDS.filter((h) => m.heroProgress(h));
+    return `<section class="pet-assignment"><h3>Assign to a hero</h3><p>${view.assigned ? `Assigned to ${html(HERO_SOURCE[view.assigned])}.` : 'No hero assigned.'} ${html(this.petDeploymentText(view))}. Each hero can carry one pet.</p>${
+      heroes.length
+        ? `<div class="pet-assignment-grid">${heroes
+            .map((hero) => {
+              const target = petAssignmentView(m, kind, hero),
+                current = target.current,
+                desc = target.selected
+                  ? 'Already assigned to this hero.'
+                  : `${target.previous ? `Move from ${HERO_SOURCE[target.previous]}. ` : ''}${target.replaced ? `Replaces ${target.replaced}, which becomes unassigned.` : 'This hero has an empty pet slot.'}`;
+              return button(
+                `pet-assign:${kind},${hero}`,
+                `<img src="${heroPortrait(hero)}" alt=""><span><b>${html(HERO_SOURCE[hero])}</b><small>${target.selected ? 'Assigned' : current ? `Replace ${html(PET_DISPLAY[current])}` : 'Empty pet slot'}</small></span>`,
+                `game-btn ${target.selected ? 'green' : 'stone'}`,
+                `aria-label="${target.selected ? `Assigned ${html(PET_DISPLAY[kind])} to ${html(HERO_SOURCE[hero])}` : `Assign ${html(PET_DISPLAY[kind])} to ${html(HERO_SOURCE[hero])}`}" aria-description="${html(desc)}" ${target.canAssign ? '' : 'disabled'}`,
+              );
+            })
+            .join('')}</div>`
+        : '<p>No heroes recruited yet. Unlock a hero at the Hero Hall to assign pets.</p>'
+    }${view.assigned ? button(`pet-assign:${kind},none`, 'Unassign', 'game-btn stone', `aria-description="Remove ${html(PET_DISPLAY[kind])} from ${html(HERO_SOURCE[view.assigned])}" ${m.battle ? 'disabled' : ''}`) : ''}</section>`;
+  }
+  private petRosterCard(kind: PetKind) {
+    const m = this.model,
+      house = m.petHouse!,
+      view = petHouseView(m, kind),
+      name = PET_DISPLAY[kind],
+      heading = `id="pet-house-heading-${kind}" tabindex="-1"`;
+    if (!view.owned)
+      return `<section class="hero-section" data-pet="${kind}" data-pet-state="${view.state}"><article class="hero-overview"><div class="hero-portrait"><img src="${PET_PORTRAIT[kind]}" alt=""></div><div><span class="eyebrow">${view.state === 'joining' ? 'UNLOCKED' : 'LOCKED'}</span><h2 ${heading}>${html(name)}</h2><p>${view.state === 'joining' ? 'Joining your village…' : `Locked · Requires Pet House ${view.unlock}`}</p><p>${html(PET_DESCRIPTIONS[kind])}</p></div></article></section>`;
+    const attributes = petAttributes(kind, view.level!),
+      next = view.quote ? new Map(petAttributes(kind, view.quote.level)) : null;
+    return `<section class="hero-section" data-pet="${kind}" data-pet-state="${view.state}"><article class="hero-overview"><div class="hero-portrait"><img src="${PET_PORTRAIT[kind]}" alt=""></div><div><span class="eyebrow">PET HOUSE ${house.level}</span><h2 ${heading}>${html(name)}</h2><p>Level ${view.level} / ${view.max} · Pet House cap ${view.cap}</p><p>Assigned to: <b>${view.assigned ? html(HERO_SOURCE[view.assigned]) : 'None'}</b></p><p class="pet-deployment" data-deployment="${view.deployment}">${html(this.petDeploymentText(view))}</p>${view.battleLevel > view.level! ? `<p class="pet-potion-level">Hero Potion battle level: ${view.battleLevel} when available</p>` : ''}</div></article><p class="pet-description">${html(PET_DESCRIPTIONS[kind])}</p><h3>Pet stats${next ? ` · Level ${view.level} → ${view.quote!.level}` : ''}</h3><div class="hero-stat-grid pet-stat-grid">${attributes
+      .map(([label, value]) => {
+        const upcoming = next?.get(label);
+        return `<div><small>${html(label)}</small><b>${html(value)}${upcoming && upcoming !== value ? ` <span class="hero-stat-next">→ ${html(upcoming)}</span>` : ''}</b></div>`;
+      })
+      .join(
+        '',
+      )}</div>${this.petResearchMarkup(kind, view)}${this.petAssignmentMarkup(kind, view)}</section>`;
+  }
+  /** Pet House: one research at a time, exact assignments and current pet availability. */
   private pets() {
     const m = this.model,
-      house = m.petHouse;
+      { house, building, state } = petHouseState(m);
     if (!house)
-      return `<div class="modal-body hero-body"><div class="hero-portrait"><img src="${PET_PORTRAIT.lassi}" alt="L.A.S.S.I"></div><h2>Meet your future companions</h2><p>Build a Pet House to research pets and assign one to each hero. A pet deploys with its hero and stays by its side in battle.</p>${button('shop', 'Open the shop', 'game-btn green')}</div>`;
+      return `<div class="modal-body hero-body pet-house-empty" data-pet-house-state="${state}"><div class="hero-portrait"><img src="${PET_PORTRAIT.lassi}" alt="L.A.S.S.I"></div><h2>${state === 'building' ? 'Pet House under construction' : 'Meet your future companions'}</h2><p>${state === 'building' && building ? `Unlock the first pet when construction finishes. Time left: <b data-upgrade="${building.id}">${time(((building.upgradeEnd ?? m.clock) - m.clock) / 1000)}</b>.` : `Build a Pet House at Town Hall 14 to research pets and assign one to each hero. ${state === 'locked' ? `Your Town Hall is level ${m.townhallLevel}.` : 'Find the Pet House in the Shop’s Army category.'}`}</p><p>A pet deploys with its hero and stays by its side in battle.</p>${state === 'building' && building ? button(`select-building:${building.id}`, 'Locate Pet House', 'game-btn blue') : button('shop', 'Open the shop', 'game-btn green')}</div>`;
     const pets = m.petProgress,
-      research = pets.research;
-    const heroButtons = (pet: PetKind, assigned?: string) =>
-      HERO_KINDS.filter((hero) => m.heroProgress(hero))
-        .map((hero) =>
-          button(
-            `pet-assign:${pet},${hero}`,
-            HERO_SOURCE[hero]
-              .replace('Barbarian ', '')
-              .replace('Archer ', '')
-              .replace('Grand ', '')
-              .replace('Royal ', '')
-              .replace('Minion ', '')
-              .replace('Dragon ', ''),
-            `game-btn ${assigned === hero ? 'green' : 'stone'}`,
-            assigned === hero
-              ? 'disabled'
-              : `aria-label="Assign ${PET_DISPLAY[pet]} to ${HERO_SOURCE[hero]}"`,
-          ),
-        )
-        .join('') +
-      (assigned ? button(`pet-assign:${pet},none`, 'Unassign', 'game-btn stone') : '');
-    return `<div class="modal-body hero-body">
-      <p class="hero-stats-note">Pet House ${house.level} · ${research ? `Researching ${PET_DISPLAY[research.kind]} to level ${(pets.levels[research.kind] ?? 0) + 1}` : 'No research in progress'} · One pet per hero.</p>
-      ${PET_KINDS.map((kind) => {
-        const level = pets.levels[kind];
-        if (level === undefined)
-          return `<section class="hero-section" data-pet="${kind}"><article class="hero-overview"><div class="hero-portrait"><img src="${PET_PORTRAIT[kind]}" alt="${PET_DISPLAY[kind]}"></div><div><span class="eyebrow">PET HOUSE ${house.level}</span><h2>${PET_DISPLAY[kind]}</h2><p>Locked · Requires Pet House ${petUnlockHouse(kind)}</p></div></article></section>`;
-        const cap = petLevelCap(kind, house.level),
-          max = petMaxLevel(kind),
-          capped = level >= cap,
-          quote = !capped && !research ? petUpgradeQuote(kind, level) : null;
-        const assigned = Object.entries(pets.assigned).find(([, p]) => p === kind)?.[0];
-        return `<section class="hero-section" data-pet="${kind}"><article class="hero-overview"><div class="hero-portrait"><img src="${PET_PORTRAIT[kind]}" alt="${PET_DISPLAY[kind]}"></div><div><span class="eyebrow">PET HOUSE ${house.level}</span><h2>${PET_DISPLAY[kind]}</h2><p>Level ${level} / ${max}${level >= max ? ' · Max' : capped ? ` · Pet House cap ${cap}` : ''} · ${assigned ? HERO_SOURCE[assigned as HeroKind] : 'Unassigned'}</p></div></article>
-        <div class="hero-upgrade">${research?.kind === kind ? `<p>Unavailable for attacks. Upgrade completes in <b data-pet-timer>${time((research.end - m.clock) / 1000)}</b></p>${button('pet-finish', `Finish ${gem} <span data-pet-gems>${m.finishCost({ upgradeEnd: research.end } as Building)}</span>`, 'game-btn green')}${m.booksFor({ pet: true }).length ? button('book-pet', `${icon('BookOpen', 17)} ${MAGIC_ITEMS[m.booksFor({ pet: true })[0]].name}`, 'game-btn blue') : ''}` : capped ? `<p class="max-level">${level >= max ? 'Maximum pet level' : `Upgrade the Pet House for higher levels`}</p>` : quote ? `${button(`pet-research:${kind}`, `${resource(quote.resource)} ${n(quote.cost)} · Research to ${quote.level}`, 'game-btn green', `aria-label="Research to level ${quote.level} for ${n(quote.cost)} ${html(GEM_TEXTS[quote.resource])}" ${m.state[quote.resource] < quote.cost || m.battle ? 'disabled' : ''}`)}${m.magicItemCount('hammer-of-heroes') ? button(`hammer-pet:${kind}`, `${icon('Hammer', 17)} Hammer of Heroes`, 'game-btn blue', m.battle ? 'disabled' : '') : ''}<p>${time(quote.seconds)} · One research at a time</p>` : ''}</div>
-        <div class="hero-upgrade"><p>Assigned to</p><div>${heroButtons(kind, assigned)}</div></div></section>`;
-      }).join('')}
-    </div>`;
+      research = pets.research,
+      owned = PET_KINDS.filter((k) => pets.levels[k] !== undefined),
+      ready = m.heroSetups().filter((h) => h.pet).length;
+    return `<div class="pet-house-toolbar"><div class="pet-house-summary"><b>Pet House ${house.level}</b><span>${owned.length}/${PET_KINDS.length} unlocked · ${ready} ready</span></div><div class="pet-house-jump"><label for="pet-house-jump">Jump to pet</label><select id="pet-house-jump" aria-label="Jump to pet">${PET_KINDS.map((k) => `<option value="${k}" ${this.petHouseJump === k ? 'selected' : ''}>${html(PET_DISPLAY[k])}${pets.levels[k] === undefined ? ' · Locked' : ''}</option>`).join('')}</select>${button('pet-jump', 'View', 'game-btn stone', 'aria-label="View selected pet"')}</div></div><div class="modal-body hero-body pet-house-body" data-pet-house-state="ready"><section class="pet-house-overview"><h2>Research slot</h2>${research ? `<p>Researching ${html(PET_DISPLAY[research.kind])} to level ${(pets.levels[research.kind] ?? 0) + 1} · <b data-pet-job-left>${time((research.end - m.clock) / 1000)}</b> left.</p>${button('pet-job-jump', 'View research', 'game-btn blue')}` : '<p>No research in progress · one pet at a time, no builder needed.</p>'}${house.upgradeEnd ? `<p>Pet House upgrading to level ${house.level + 1} · <b data-upgrade="${house.id}">${time((house.upgradeEnd - m.clock) / 1000)}</b> left.</p>` : ''}<p>${resource('dark')} <b data-resource="dark">${n(m.state.dark)}</b> Dark Elixir · ${gem} <b data-resource="gems">${n(m.state.gems)}</b> gems</p>${m.boostLeft('pets') ? `<p class="pet-potion-level">Pet Potion · <b data-boost-end="${m.state.boosts!.pets!.end}">${time(m.boostLeft('pets'))}</b> left · research accelerated.</p>` : ''}${m.boostLeft('heroes') ? `<p class="pet-potion-level">Hero Potion · <b data-boost-end="${m.state.boosts!.heroes!.end}">${time(m.boostLeft('heroes'))}</b> left · pets fight at their Town Hall maximum when available.</p>` : ''}</section><section class="pet-house-overview pet-pairings"><h2>Hero companions</h2><p>One pet per hero. Only ready heroes in the selected battle lineup deploy their available pet.</p><div>${
+      HERO_KINDS.filter((h) => m.heroProgress(h))
+        .map((hero) => {
+          const pet = pets.assigned[hero],
+            view = pet ? petHouseView(m, pet) : null;
+          return `<article data-pet-pairing="${hero}"><img src="${heroPortrait(hero)}" alt=""><div><b>${html(HERO_SOURCE[hero])}</b><small>${pet ? html(PET_DISPLAY[pet]) : 'No pet assigned'}${view ? ` · ${view.deployment === 'ready' ? 'Ready' : html(this.petDeploymentText(view))}` : ''}</small></div></article>`;
+        })
+        .join('') || '<p>No recruited heroes.</p>'
+    }</div></section>${PET_KINDS.map((k) => this.petRosterCard(k)).join('')}</div>`;
+  }
+  private patchPetHouse() {
+    const m = this.model,
+      job = m.petProgress.research;
+    if (job)
+      setText(this.modalEl.querySelector('[data-pet-job-left]'), time((job.end - m.clock) / 1000));
+    for (const card of Array.from(this.modalEl.querySelectorAll<HTMLElement>('[data-pet]'))) {
+      const kind = card.dataset.pet;
+      if (!validPet(kind)) continue;
+      const view = petHouseView(m, kind),
+        section = card.querySelector<HTMLElement>('[data-pet-research-state]');
+      if (!section) continue;
+      section.dataset.petResearchState = view.state;
+      const research = section.querySelector<HTMLButtonElement>(
+          `[data-action="pet-research:${kind}"]`,
+        ),
+        finish = section.querySelector<HTMLButtonElement>('[data-action="pet-finish"]'),
+        actions = section.querySelector('.pet-research-actions');
+      const patch = (btn: HTMLButtonElement | null, enabled: boolean, reason: string) => {
+        if (!btn) return;
+        const focused = document.activeElement === btn;
+        btn.disabled = !enabled;
+        btn.classList.toggle('green', enabled);
+        btn.classList.toggle('stone', !enabled);
+        if (btn.getAttribute('aria-description') !== reason)
+          btn.setAttribute('aria-description', reason);
+        if (focused && !enabled) this.focusPetCard(kind);
+      };
+      const note = this.petResearchNote(view);
+      setText(section.querySelector('[data-pet-research-note]'), note);
+      setText(section.querySelector('[data-pet-storage]'), n(view.capacity));
+      patch(research, view.canResearch, note);
+      const review = section.querySelector<HTMLButtonElement>(
+        `[data-action="pet-resource-review:${kind}"]`,
+      );
+      if (view.canReview && !review)
+        actions?.insertAdjacentHTML('beforeend', this.petResourceReviewButton(kind, view));
+      else if (!view.canReview && review) {
+        const focused = document.activeElement === review;
+        review.remove();
+        if (focused) this.focusPetCard(kind, `pet-research:${kind}`);
+      } else if (review && review.getAttribute('aria-description') !== note)
+        review.setAttribute('aria-description', note);
+      patch(
+        finish,
+        view.canFinish,
+        view.canFinish
+          ? 'Finish this pet research now'
+          : `Need ${n(Math.max(0, view.finishCost - m.state.gems))} more gems`,
+      );
+      setText(
+        section.querySelector('[data-pet-finish-note]'),
+        view.canFinish
+          ? 'Finish instantly with gems.'
+          : `Need ${n(Math.max(0, view.finishCost - m.state.gems))} more gems to finish.`,
+      );
+      const bar = section.querySelector<HTMLProgressElement>('[data-pet-job-progress]');
+      if (bar && view.upgrading && job)
+        bar.value = Math.max(
+          0,
+          Math.min(100, (100 * (m.clock - job.start)) / Math.max(1, job.end - job.start)),
+        );
+    }
   }
   /** Hero tabs above the forge: one loadout per hero the village has. */
   private smithTabs(action = 'blacksmith-hero') {
@@ -9835,6 +10050,7 @@ export class HUD {
     if (this.panel === 'merge-confirm') this.patchMergeReview();
     if (this.panel === 'heroes') this.patchHeroHall();
     if (this.panel === 'blacksmith') this.patchBlacksmith();
+    if (this.panel === 'pets') this.patchPetHouse();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();

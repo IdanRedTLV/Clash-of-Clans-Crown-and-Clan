@@ -2378,3 +2378,13 @@ resource costs, duration, and builder state. The roster index jumps to each
 hero, cap messages name the actual next Hall/Town Hall requirements, and
 resource offers for non-King heroes revalidate their quoted level and work
 requirements before payment.
+
+
+## Pet House presentation audit
+
+The [Pet House iteration](UI-PAGE-ITERATIONS.md#23--pet-house) checks all twelve
+companions and House tiers against the native values, shows the selected hero
+pairings and actual readiness, and names the exact next-level gate. The existing
+resource-shortfall offer now revalidates the reviewed pet and single research
+slot before payment; the displayed Book, Hammer and gem finish actions use the
+existing model conditions.

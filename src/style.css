@@ -10582,3 +10582,482 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     font-size: 10px;
   }
 }
+
+/* Pet House: roster index, actual companion pairings, linked stats and independent research. */
+.modal[data-panel='pets'] .modal-header > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='pets'] .modal-header :is(.close-btn, .panel-back-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.pet-house-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 24px;
+  background: #e8dec9;
+  border-bottom: 1px solid #cabc9f;
+  min-width: 0;
+}
+.pet-house-summary {
+  display: grid;
+  gap: 4px;
+  color: #65563d;
+  font-size: 12px;
+  min-width: 0;
+}
+.pet-house-summary b {
+  font-size: 14px;
+  color: #443726;
+}
+.pet-house-jump {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 7px;
+  min-width: 0;
+}
+.pet-house-jump label {
+  font-size: 11px;
+  color: #62533c;
+}
+.pet-house-jump select {
+  width: 180px;
+  max-width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px;
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid #bba98b;
+  border-radius: 7px;
+  background: #fff9ed;
+  color: #453828;
+}
+.pet-house-jump .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 12px;
+}
+.modal[data-panel='pets'] .pet-house-body {
+  min-height: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.pet-house-overview,
+.pet-house-body .hero-section {
+  padding: 14px;
+  margin: 0 0 14px;
+  border: 1px solid #cabc9f;
+  border-radius: 10px;
+  background: #fbf3e1;
+  min-width: 0;
+}
+.pet-house-overview h2,
+.pet-house-body h2 {
+  margin: 0 0 5px;
+  line-height: 1.2;
+  font-size: 22px;
+}
+.pet-house-overview p,
+.pet-house-body .hero-overview p {
+  margin: 4px 0;
+  color: #67563c;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.pet-house-overview > .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  margin: 5px 0;
+  padding: 7px 10px;
+  white-space: normal;
+}
+.pet-house-overview .resource-icon {
+  width: 16px;
+  height: 18px;
+  vertical-align: middle;
+}
+.pet-pairings > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 9px;
+}
+.pet-pairings article {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 7px;
+  border: 1px solid #cabc9f;
+  border-radius: 7px;
+  background: #ede3cf;
+  min-width: 0;
+}
+.pet-pairings article img {
+  width: 36px;
+  height: 42px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.pet-pairings article div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.pet-pairings article b {
+  font-size: 12px;
+  color: #493b2a;
+}
+.pet-pairings article small {
+  font-size: 10px;
+  color: #68563c;
+  line-height: 1.35;
+}
+.pet-house-body .hero-overview {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  min-width: 0;
+}
+.pet-house-body .hero-overview > div:last-child {
+  min-width: 0;
+  flex: 1;
+}
+.pet-house-body .hero-portrait {
+  flex: 0 0 96px;
+}
+.pet-house-body .hero-portrait img {
+  width: 100%;
+  max-width: 96px;
+  height: 108px;
+  object-fit: contain;
+}
+.pet-house-body .hero-overview .eyebrow {
+  font-size: 10px;
+  color: #74654c;
+  white-space: normal;
+}
+.pet-house-body [data-pet-state='locked'] {
+  background: #e9e0cd;
+  border-color: #c9b899;
+}
+.pet-house-body [data-pet-state='locked'] .hero-portrait img {
+  filter: saturate(0.65);
+  opacity: 0.8;
+}
+.pet-house-body h2:focus {
+  outline: 2px solid #45788c;
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.pet-house-body .pet-deployment {
+  font-weight: 800;
+  color: #805139;
+}
+.pet-house-body [data-deployment='ready'] {
+  color: #416c45;
+}
+.pet-house-body .pet-potion-level {
+  color: #63467c;
+  font-weight: 800;
+}
+.pet-description {
+  font-size: 12px;
+  color: #66563d;
+  line-height: 1.45;
+  margin: 9px 0;
+}
+.pet-house-body .hero-section > h3,
+.pet-research-card h3,
+.pet-assignment h3 {
+  font-size: 16px;
+  color: #4c3e2c;
+  line-height: 1.3;
+  margin: 12px 0 7px;
+}
+.pet-house-body .pet-stat-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin: 7px 0;
+}
+.pet-house-body .pet-stat-grid > div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 8px;
+  border: 1px solid #cabc9f;
+  border-radius: 7px;
+  background: #ede3ce;
+}
+.pet-house-body .pet-stat-grid small {
+  font-size: 10px;
+  color: #75654c;
+}
+.pet-house-body .pet-stat-grid b {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.3;
+  color: #493b2a;
+}
+.pet-house-body .pet-research-card,
+.pet-assignment {
+  margin: 12px 0 0;
+  padding: 11px;
+  border: 1px solid #cabc9f;
+  border-radius: 8px;
+  background: #efe7d3;
+  min-width: 0;
+}
+.pet-research-card h3,
+.pet-assignment h3 {
+  margin-top: 0;
+}
+.pet-research-card p,
+.pet-assignment p {
+  margin: 7px 0;
+  font-size: 12px;
+  color: #705b3d;
+  line-height: 1.4;
+}
+.pet-research-card .max-level {
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pet-quote-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.pet-quote-grid > div {
+  display: grid;
+  gap: 4px;
+  padding: 7px;
+  border: 1px solid #cabc9f;
+  border-radius: 6px;
+  background: #fff9eb;
+  min-width: 0;
+}
+.pet-quote-grid small {
+  font-size: 10px;
+  color: #76664c;
+}
+.pet-quote-grid b {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #4c3d2c;
+}
+.pet-quote-grid .resource-icon {
+  width: 15px;
+  height: 18px;
+  vertical-align: middle;
+}
+.pet-research-card [data-pet-research-note] {
+  font-weight: 800;
+  color: #476a49;
+}
+.pet-research-card:is(
+    [data-pet-research-state='short'],
+    [data-pet-research-state='storage'],
+    [data-pet-research-state='busy']
+  )
+  [data-pet-research-note] {
+  color: #915030;
+}
+.pet-research-card progress {
+  width: 100%;
+  height: 10px;
+  accent-color: #669358;
+}
+.pet-research-actions,
+.pet-assignment-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 8px;
+  align-items: stretch;
+}
+.pet-research-actions > :only-child {
+  grid-column: 1/-1;
+}
+.pet-research-actions .game-btn,
+.pet-assignment .game-btn,
+.pet-house-empty .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 7px 9px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.pet-assignment-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.pet-assignment-grid .game-btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  text-align: left;
+  min-width: 0;
+}
+.pet-assignment-grid .game-btn img {
+  width: 32px;
+  height: 36px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.pet-assignment-grid .game-btn span {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.pet-assignment-grid .game-btn b {
+  font-size: 11px;
+  line-height: 1.3;
+}
+.pet-assignment-grid .game-btn small {
+  font-size: 10px;
+  line-height: 1.3;
+}
+.pet-assignment-grid .game-btn.green:disabled {
+  opacity: 1;
+  background: #dce7d2;
+  color: #395b3c;
+  border-color: #a0b68b;
+  box-shadow: none;
+  text-shadow: none;
+}
+.pet-assignment > .game-btn {
+  width: 100%;
+  margin-top: 8px;
+}
+.pet-house-empty {
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .pet-house-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 7px 12px;
+  }
+  .pet-house-summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .pet-house-jump {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    justify-content: stretch;
+  }
+  .pet-house-jump select {
+    width: 100%;
+  }
+  .pet-pairings > div,
+  .pet-house-body .pet-stat-grid,
+  .pet-assignment-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 360px) {
+  .modal[data-panel='pets'] .modal-header {
+    padding: 11px 12px;
+  }
+  .modal[data-panel='pets'] .modal-header h1 {
+    font-size: 22px;
+  }
+  .pet-house-body .hero-section,
+  .pet-house-overview {
+    padding: 10px;
+  }
+  .pet-house-body .hero-portrait {
+    flex-basis: 68px;
+  }
+  .pet-house-body .hero-portrait img {
+    max-width: 68px;
+    height: 86px;
+  }
+  .pet-house-body .hero-overview {
+    gap: 8px;
+  }
+  .pet-house-body h2 {
+    font-size: 19px;
+  }
+  .pet-pairings > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pet-quote-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pet-quote-grid > div:first-child {
+    grid-column: 1/-1;
+  }
+  .pet-research-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pet-assignment-grid .game-btn {
+    padding: 6px;
+    gap: 4px;
+  }
+  .pet-assignment-grid .game-btn img {
+    width: 25px;
+    height: 32px;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .modal[data-panel='pets'] .modal-header {
+    padding: 7px 16px;
+    align-items: center;
+  }
+  .modal[data-panel='pets'] .modal-header h1 {
+    font-size: 23px;
+    margin: 0;
+  }
+  .modal[data-panel='pets'] .modal-header small,
+  .modal[data-panel='pets'] .modal-header p {
+    display: none;
+  }
+  .pet-house-toolbar {
+    display: flex;
+    padding: 4px 12px;
+    gap: 8px;
+  }
+  .pet-house-summary {
+    display: grid;
+    gap: 3px;
+  }
+  .pet-house-jump {
+    display: flex;
+    gap: 5px;
+  }
+  .pet-house-jump label {
+    display: none;
+  }
+  .pet-house-jump select {
+    width: 155px;
+  }
+  .pet-house-body .hero-portrait {
+    flex-basis: 64px;
+  }
+  .pet-house-body .hero-portrait img {
+    max-width: 64px;
+    height: 72px;
+  }
+  .pet-house-empty .hero-portrait img {
+    height: 90px;
+  }
+}

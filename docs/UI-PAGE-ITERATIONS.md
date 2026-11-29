@@ -39,7 +39,7 @@ unverified native screen is described as an exact match.
 | 20 | Defense merge review | Complete |
 | 21 | Hero Hall | Complete |
 | 22 | Hero Equipment / Blacksmith | Complete |
-| 23 | Pet House | Pending |
+| 23 | Pet House | Complete |
 | 24 | Hero's Journey | Pending |
 | 25 | Helper Hut | Pending |
 | 26 | Crafting Station | Pending |
@@ -1231,3 +1231,63 @@ text parity remains unverified; the production build was not rerun.
 Commit: `Refine Blacksmith inventory, ability attributes and ore review`.
 
 **Next:** 23 — Pet House.
+
+
+### 23 — Pet House
+
+The original roster displayed all twelve pets, but gave only level text and
+bare hero names. During research the other pets lost their upgrade information;
+there was no clear report of which hero could actually deploy its pet, or which
+companion would be displaced by a new assignment. The pass uses the retained
+[Pet House dossier](../reference/official-wiki/heroes-pets/pet-house.md), native
+pet rows and linked ability/spell attributes, and the model's actual research,
+lineup, boost and assignment rules.
+
+- The fixed roster index reaches every pet (including locked pets). The
+  research overview names the running job and provides a direct View research
+  action. The hero pairing overview distinguishes ready, researching,
+  upgrading-hero, benched and unassigned cases. Missing House, Town Hall 14
+  gate, construction with a live timer, House upgrade and joining-pet states
+  are distinct, with the actual Shop or locate action where appropriate.
+- Each pet has an authored description, current and next-level attributes
+  read from the retained pet/ability rows, an explicit current cap and the
+  next required Pet House tier. The Hero Potion's battle level and the Pet
+  Potion's remaining time are separate from permanent pet levels. Research
+  displays the actual Dark Elixir cost, time, storage capacity and no-builder
+  requirement. Other pets explain the occupied slot instead of silently
+  dropping their next-level quote. Hammer remains available for a different
+  eligible pet during research, matching the model's independent instant
+  upgrade. Gem finish, Book and Hammer actions follow actual availability.
+- When Dark Elixir is insufficient, the normal research action stays disabled.
+  If the price fits storage, a separate Review missing resources button opens
+  the model's existing gem offer. The retry rechecks the original pet level,
+  Pet House cap, research slot and storage before accepting gems. Live
+  affordability and finish-gem updates retain the current card and update
+  focus if a control becomes unavailable. The resource, timer, and assignment
+  rules themselves are unchanged.
+- Assignment buttons name the full hero and their current companion, describe
+  moving the selected pet or replacing its previous assignment, and distinguish
+  the current selection from other choices. All actions leave focus on the
+  named pet or its next enabled action. The Hero Hall → Pet House route retains
+  its originating launcher and scroll. Responsive grids and compact landscape
+  navigation keep the Close and all other controls at least 44 pixels.
+
+**Verified:** 520 before/after screen presentations (104 tier/state
+combinations across five viewport sizes), 6,000 pet cards and 26,360 final
+control observations (23,990 before). The 520 undersized Close observations,
+10 body overflows and 60 enabled-but-unaffordable gem finish observations fell
+to zero. All 12 pets' attributes were checked at all retained levels and caps
+across all 12 House tiers. Every roster jump, all 72 pet/hero assignment
+actions, displacement/unassignment, research, gem finish, Book and Hammer
+were exercised for the named pets; independent Hammer during another job,
+resource review cancellation/stale payment/success, Hero Hall returns,
+cutout simulations, potion/Book reload and battle availability all passed.
+Ten distinct focused browser cases, 79 unit tests, test typechecking and
+Markdown link validation passed. Evidence is in
+`output/ui-page-iterations/23-pet-house/`.
+Exact original-client visual and text parity remains unverified; the production
+build was not rerun.
+
+Commit: `Refine Pet House roster, assignment and research readiness`.
+
+**Next:** 24 — Hero's Journey.
