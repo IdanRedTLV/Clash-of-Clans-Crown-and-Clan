@@ -5378,12 +5378,17 @@ export class GameModel {
     return null;
   }
   /** Buys one of this week's deals for its gems. */
-  buyDeal(id: string) {
+  buyDeal(id: string, expectedWeek?: number) {
+    if (this.battle) return false;
+    const week = traderWeek(this.clock);
+    if (expectedWeek !== undefined && expectedWeek !== week) {
+      this.notify('Weekly deals changed. Review the new offers.');
+      return false;
+    }
     const deal = this.traderDeals.find((d) => d.id === id);
-    if (this.battle || !deal) return false;
+    if (!deal) return false;
     const issue = this.traderIssue(deal);
     if (issue) return (this.notify(issue), false);
-    const week = traderWeek(this.clock);
     if (this.state.trader?.week !== week) this.state.trader = { week, bought: {} };
     this.state.trader.bought[id] = this.traderBought(id) + 1;
     this.state.gems -= deal.gems;

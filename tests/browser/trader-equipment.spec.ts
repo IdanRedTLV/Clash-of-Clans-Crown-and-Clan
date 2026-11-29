@@ -34,7 +34,7 @@ async function openTrader(page: Page, width: number, blacksmith = true) {
     };
   }, blacksmith);
   await page.locator('.building-context [data-action="magic-items"]').click();
-  await page.locator('.modal-footer [data-action="trader"]').click();
+  await page.locator('[data-panel="magic-items"] [data-action="trader"]').click();
   await expect(page.locator('#modal-title')).toHaveText('Weekly Deals');
   await expect(page.locator('.trader-deal')).toHaveCount(7);
   await page.locator('[data-action="trader-equipment"]').click();

@@ -29,6 +29,16 @@ The client receives the deals from its server: its tables hold the Trader's text
 - **Limits.** A deal can be bought its weekly quantity, then reads "Out of stock" until the next week. A magic item that would exceed its limit, or ore beyond the Blacksmith's storage, reads "Storage Full", as in the client.
 - **Saves.** `trader` keeps the week and the purchases made in it; counts above a deal's quantity or unknown deals are rejected.
 
+## Weekly Deals interface
+
+The weekly summary shows the reset countdown and UTC time, actual eligible
+offers, stock and gem balance. Each full bundle quote shows its price, storage
+room and post-purchase amount or the exact blocker. Full storage links to the
+specific item in inventory or to the Blacksmith; a closed gate links to Town
+Hall progression. The live page refreshes its catalogue at the scheduled
+rotation, and a purchase from an older displayed week is rejected before
+any debit. See the [page-level audit](UI-PAGE-ITERATIONS.md#28--weekly-deals).
+
 ## Epic equipment
 
 The **Epic Equipment** button opens a separate catalog for heroes in the village. Its hero

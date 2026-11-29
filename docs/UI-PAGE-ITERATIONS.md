@@ -44,7 +44,7 @@ unverified native screen is described as an exact match.
 | 25 | Helper Hut | Complete |
 | 26 | Crafting Station | Complete |
 | 27 | Magic items | Complete |
-| 28 | Weekly Deals | Pending |
+| 28 | Weekly Deals | Complete |
 | 29 | Epic Equipment | Pending |
 | 30 | Treasury | Pending |
 | 31 | Treasure purchase confirmation | Pending |
@@ -1516,3 +1516,56 @@ The production build was not rerun.
 Commit: `Refine Magic items inventory, live previews and item routes`.
 
 **Next:** 28 — Weekly Deals.
+
+
+### 28 — Weekly Deals
+
+The retained [Trader catalog and rules](TRADER.md) establish the nineteen
+paid offer types, weekly quantities, bundle prices, the free Glowy Ore,
+Town Hall 6/8 gates and source-derived item/ore limits. The local Tuesday
+08:00 UTC rollover and week-seeded six-deal selection are unchanged; a live
+server's rotating deals and price variation are not available in this game.
+
+- The fixed summary shows the actual number of currently eligible offers,
+  remaining weekly purchases, gem balance and the absolute UTC reset date.
+  The countdown updates on the open page. At the boundary the entire rotation
+  and stock restock, not just the clock. The purchase button supplies its
+  displayed week to the model; a stale button cannot debit gems or claim a
+  free bundle in the next week, even if the same offer ID reappears.
+- Every card identifies its exact bundle, remaining quantity, weekly stock,
+  price, held item/ore balance and room. A ready offer previews its actual
+  post-purchase holdings and gems. Full/partial/legacy-surplus storage, gem
+  shortage, locked Town Hall and claimed/sold-out states give separate
+  reasons. Storage must accommodate the whole bundle; these purchases do
+  not sell overflow. Ore storage follows the existing level-one fallback
+  even before the Blacksmith is built.
+- Purchases return focus to the same offer, or its heading once stock or
+  storage blocks another buy. The full-storage route opens the exact magic
+  item in inventory or the Blacksmith for ore; on return the offer reflects
+  newly freed room. The locked gate leads to Town Hall progression; Epic
+  Equipment and Magic items remain separate navigable destinations. The
+  footer keeps both routes within the window at compact breakpoints.
+- The live patch updates the existing buy control, wallet, stock and
+  storage/shortage reasons without rebuilding the page between timer or
+  resource changes. Only the rotated catalogue or changed gate requires a
+  structural refresh. Offer tables, pricing and stock rules are unchanged.
+
+**Verified:** 201 states across five viewports (1,005 before/after presentations),
+10,050 baseline and 10,350 final control observations. The baseline's 1,005
+undersized Close controls fell to zero, with no unreachable controls or
+horizontal overflow. All 26 natural weekly rotations, all twenty offers
+through their entire weekly stock, every exact-room/price transaction and
+storage/gem shortage, live countdown/rotation, stale-button recheck, free
+restock, gate and storage routes, return focus and both footer destinations
+were exercised. The existing Trader camp, free claim, Epic purchase and
+compact-footer regressions were included. All 55 focused unit tests and nine
+Chromium browser cases passed, along with strict/test typechecking and Markdown
+link validation. The prior Epic navigation test now targets the inventory’s
+current Weekly Deals button rather than its former footer location. Evidence
+is in `output/ui-page-iterations/28-weekly-deals/`. Exact original-client visual and
+full-text parity remain unverified; the interface retains its authored Crown &
+Clan design. The production build was not rerun.
+
+Commit: `Refine Weekly Deals quotes, live restock and storage routes`.
+
+**Next:** 29 — Epic Equipment.

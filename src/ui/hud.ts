@@ -105,7 +105,8 @@ import {
 } from '../game/spell-progression';
 import { OBSTACLES, type Obstacle } from '../game/obstacles';
 import { DECORATIONS, DECORATION_KINDS, DECORATION_TEXTS } from '../game/decorations';
-import { traderWeekEnds, type TraderOffer } from '../game/trader';
+import { TRADER_GEM_TOWN_HALL, TRADER_TOWN_HALL, traderWeek } from '../game/trader';
+import { traderDealView, weeklyCountdown, weeklyDealsView, weeklyResetDate } from './weekly-deals';
 import { GEM_TEXTS, TREASURE_PACKS, type GemResource, type TreasurePack } from '../game/gem-costs';
 import {
   BUILDER_MENU_TEXTS,
@@ -435,7 +436,7 @@ const PANEL_DETAIL_LINKS: Partial<Record<NonNullable<Panel>, readonly NonNullabl
   journey: ['heroes', 'blacksmith', 'magic-items', 'progression'],
   achievements: ['starter'],
   'magic-items': ['trader', 'buildings', 'research', 'heroes', 'pets'],
-  trader: ['trader-equipment', 'magic-items'],
+  trader: ['trader-equipment', 'magic-items', 'blacksmith', 'progression'],
   'trader-equipment': ['trader', 'blacksmith'],
   'merge-details': ['progression'],
   crafting: ['progression'],
@@ -1869,6 +1870,12 @@ export class HUD {
     this.show(previous.panel, true);
     this.modalScrollBody()?.scrollTo(...previous.scroll);
     restoreFocusMark(previous.focus);
+    if (
+      previous.panel === 'trader' &&
+      previous.focus?.action?.startsWith('trader-manage:') &&
+      !this.modalEl.querySelector(`[data-action="${previous.focus.action}"]`)
+    )
+      this.focusTraderDeal(previous.focus.action.slice('trader-manage:'.length));
   }
   private panelBack() {
     const previous = this.panelTrail.pop();
@@ -2608,10 +2615,30 @@ export class HUD {
       case 'trader-equipment':
         this.show('trader-equipment');
         break;
-      case 'trader-buy':
-        m.buyDeal(arg);
+      case 'trader-buy': {
+        const week = this.actionSource?.dataset.dealWeek;
+        m.buyDeal(arg, week === undefined ? undefined : Number(week));
         this.render();
+        if (this.panel === 'trader') this.focusTraderDeal(arg);
         break;
+      }
+      case 'trader-manage': {
+        if (this.panel !== 'trader') break;
+        const deal = m.traderDeals.find((d) => d.id === arg);
+        if (
+          !deal ||
+          (this.actionSource?.dataset.dealWeek &&
+            Number(this.actionSource.dataset.dealWeek) !== traderWeek(m.clock))
+        ) {
+          this.render();
+          break;
+        }
+        if ('item' in deal.good) {
+          this.show('magic-items');
+          this.focusMagicCard(deal.good.item);
+        } else this.show('blacksmith');
+        break;
+      }
       case 'starter-claim':
         m.claimStarterTier(Number(arg));
         this.render();
@@ -6826,24 +6853,141 @@ export class HUD {
     const any = TREASURY_RESOURCES.some((k) => held[k] > 0);
     return `<div class="modal-body treasury-body">${rows}<p class="treasury-note">The Star Bonus is banked here. Collecting moves everything at once; whatever your storages cannot hold stays in the Treasury. Without a clan, its size follows your Town Hall.</p></div><footer class="modal-footer">${button('treasury-collect', `${icon('Download', 16)} Collect`, 'game-btn green', any ? '' : 'disabled')}<span>Town Hall ${m.townhall?.level ?? 1} Treasury</span></footer>`;
   }
+  private focusTraderDeal(id: string) {
+    const card = this.modalEl.querySelector<HTMLElement>(`[data-deal="${id}"]`);
+    const target =
+      card?.querySelector<HTMLElement>(`[data-action="trader-buy:${id}"]:enabled`) ||
+      card?.querySelector<HTMLElement>('h3') ||
+      this.modalEl.querySelector<HTMLElement>('[data-deal] h3');
+    target?.scrollIntoView({ block: 'nearest' });
+    target?.focus({ preventScroll: true });
+  }
+  private traderGateText() {
+    const th = this.model.townhallLevel;
+    return th < TRADER_TOWN_HALL
+      ? `Trader arrives at Town Hall Level ${TRADER_TOWN_HALL}. Gem deals unlock at ${TRADER_GEM_TOWN_HALL}.`
+      : th < TRADER_GEM_TOWN_HALL
+        ? `Gem Offers unlock at Town Hall Level ${TRADER_GEM_TOWN_HALL}.`
+        : '';
+  }
+  private traderStatus(view: ReturnType<typeof traderDealView>) {
+    return view.state === 'ready'
+      ? view.deal.gems
+        ? 'Available'
+        : 'Free claim'
+      : view.state === 'sold'
+        ? 'Out of stock'
+        : view.state === 'storage'
+          ? 'Storage Full'
+          : view.state === 'gems'
+            ? 'Need gems'
+            : 'Locked';
+  }
+  private traderNote(view: ReturnType<typeof traderDealView>) {
+    const d = view.deal;
+    switch (view.state) {
+      case 'ready':
+        return `${d.gems ? 'After purchase' : 'After claim'}: ${n(view.afterHeld)} / ${n(view.capacity)} held${d.gems ? ` · ${n(view.afterGems)} gems remaining` : ' · no gems spent'}.`;
+      case 'sold':
+        return 'Out of stock · This offer restocks with the next weekly rotation.';
+      case 'storage':
+        return `Storage Full · This bundle needs room for all ${n(d.amount)}. Only ${n(view.room)} fit; make room for ${n(view.missingRoom)} more.`;
+      case 'gems':
+        return `Not enough gems · Need ${n(view.missingGems)} more gems to buy this bundle.`;
+      default:
+        return view.issue ?? '';
+    }
+  }
+  private traderManageButton(view: ReturnType<typeof traderDealView>, week: number) {
+    return view.state === 'storage'
+      ? button(
+          `trader-manage:${view.deal.id}`,
+          view.item ? 'Manage items' : 'Check ore storage',
+          'game-btn blue',
+          `data-deal-week="${week}" aria-label="${view.item ? 'Manage' : 'Check storage for'} ${html(view.name)}"`,
+        )
+      : '';
+  }
+  private patchTrader() {
+    const m = this.model,
+      body = this.modalEl.querySelector<HTMLElement>('.weekly-deals-body');
+    if (!body) return;
+    const summary = weeklyDealsView(m);
+    // A rotation changes the cards, not just their countdown. Rebuild after a pending press,
+    // while the purchase command itself rejects a button from the older week.
+    if (
+      Number(body.dataset.traderWeek) !== summary.week ||
+      !!body.querySelector('.weekly-gate') !== !!this.traderGateText()
+    ) {
+      this.scheduleRender();
+      return;
+    }
+    setText(
+      this.modalEl.querySelector('[data-panel="trader"] .modal-header p'),
+      `New deals in ${weeklyCountdown(m.clock)}!`,
+    );
+    setText(this.modalEl.querySelector('[data-trader-gems]'), n(summary.gems));
+    setText(
+      this.modalEl.querySelector('[data-trader-stock]'),
+      `${summary.left} / ${summary.total}`,
+    );
+    setText(this.modalEl.querySelector('[data-trader-ready]'), String(summary.ready));
+    setText(body.querySelector('[data-trader-gate-note]'), this.traderGateText());
+    setText(body.querySelector('[data-trader-th]'), String(m.townhallLevel));
+    for (const view of summary.deals) {
+      const card = body.querySelector<HTMLElement>(`[data-deal="${view.deal.id}"]`);
+      if (!card) continue;
+      card.dataset.dealState = view.state;
+      setText(card.querySelector('[data-deal-stock]'), `${view.left}/${view.deal.quantity} left`);
+      setText(card.querySelector('[data-deal-status]'), this.traderStatus(view));
+      setText(card.querySelector('[data-deal-held]'), n(view.held));
+      setText(card.querySelector('[data-deal-capacity]'), n(view.capacity));
+      setText(card.querySelector('[data-deal-room]'), n(view.room));
+      setText(card.querySelector('[data-deal-note]'), this.traderNote(view));
+      const progress = card.querySelector<HTMLProgressElement>('[data-deal-progress]');
+      if (progress) progress.value = view.left;
+      const buy = card.querySelector<HTMLButtonElement>('[data-action^="trader-buy:"]');
+      if (buy) {
+        const focused = document.activeElement === buy;
+        buy.disabled = view.state !== 'ready';
+        buy.classList.toggle('green', !buy.disabled);
+        buy.classList.toggle('stone', buy.disabled);
+        buy.setAttribute('aria-description', this.traderNote(view));
+        if (focused && buy.disabled) this.focusTraderDeal(view.deal.id);
+      }
+      const manage = card.querySelector<HTMLElement>('[data-deal-manage]');
+      if (manage && (view.state === 'storage') !== !!manage.querySelector('button')) {
+        const focused = manage.contains(document.activeElement);
+        manage.innerHTML = this.traderManageButton(view, summary.week);
+        if (focused) this.focusTraderDeal(view.deal.id);
+      }
+    }
+  }
   private trader() {
     if (this.panel === 'trader-equipment') return this.traderEquipment();
-    const m = this.model;
-    const art = (deal: TraderOffer) =>
-      'item' in deal.good
-        ? `<img src="/${MAGIC_ITEMS[deal.good.item].icon!.path}" alt="" width="54" height="${Math.round((54 * MAGIC_ITEMS[deal.good.item].icon!.height) / MAGIC_ITEMS[deal.good.item].icon!.width)}" loading="lazy">`
-        : gearImage(deal.good.ore);
-    const name = (deal: TraderOffer) =>
-      'item' in deal.good ? MAGIC_ITEMS[deal.good.item].name : ORES[deal.good.ore].name;
-    return `<div class="modal-body magic-items-body"><div class="magic-item-grid">${m.traderDeals
-      .map((deal) => {
-        const issue = m.traderIssue(deal),
-          left = deal.quantity - m.traderBought(deal.id);
-        return `<article class="magic-item trader-deal" data-deal="${deal.id}">${art(deal)}<div><h3>${deal.amount}× ${name(deal)} <b>${left}/${deal.quantity} left</b></h3><p>${'item' in deal.good ? html(MAGIC_ITEMS[deal.good.item].description) : `Ore for Hero Equipment, kept at the Blacksmith (${n(m.ores[deal.good.ore])} / ${n(m.oreCapacity[deal.good.ore])}).`}</p><div class="magic-item-actions">${button(`trader-buy:${deal.id}`, deal.gems ? `${gem} ${n(deal.gems)}` : 'Free', `game-btn ${issue ? 'stone' : 'green'}`, `${issue ? 'disabled' : ''} aria-label="${html(`Buy ${deal.amount} ${name(deal)} ${deal.gems ? `for ${n(deal.gems)} gems` : 'for free'}`)}"${issue ? ` aria-description="${html(issue)}"` : ''}`)}${issue ? `<small class="item-note">${issue}</small>` : ''}</div></div></article>`;
+    const m = this.model,
+      summary = weeklyDealsView(m),
+      gate = this.traderGateText();
+    const cards = summary.deals
+      .map((view) => {
+        const d = view.deal;
+        const item = view.item ? MAGIC_ITEMS[view.item] : undefined;
+        const art = item?.icon
+          ? `<img src="/${item.icon.path}" alt="" width="54" height="54" loading="lazy">`
+          : view.ore
+            ? gearImage(view.ore)
+            : icon('Sparkles', 30);
+        const description = item
+          ? item.description
+          : m.blacksmith
+            ? 'Used for Hero Equipment upgrades at the Blacksmith.'
+            : 'Ore can be held before building the Blacksmith and used for equipment later.';
+        const price = d.gems ? `${gem} ${n(d.gems)}` : 'Free';
+        const label = `Buy ${d.amount} ${view.name} ${d.gems ? `for ${n(d.gems)} gems` : 'for free'}`;
+        return `<article class="magic-item trader-deal weekly-deal" data-deal="${d.id}" data-deal-state="${view.state}"><div class="weekly-deal-art">${art}</div><div class="weekly-deal-content"><h3 id="trader-heading-${d.id}" tabindex="-1">${n(d.amount)}× ${html(view.name)} <b data-deal-stock>${view.left}/${d.quantity} left</b></h3><p>${html(description)}</p><span class="weekly-deal-status" data-deal-status>${html(this.traderStatus(view))}</span></div><div class="weekly-deal-details"><div class="weekly-stock"><label for="trader-stock-${d.id}">Weekly stock</label><progress id="trader-stock-${d.id}" data-deal-progress max="${d.quantity}" value="${view.left}" aria-label="${html(view.name)} purchases remaining this week"></progress></div><div class="weekly-storage"><span>${view.item ? 'Inventory' : 'Ore storage'}: <b data-deal-held>${n(view.held)}</b> / <b data-deal-capacity>${n(view.capacity)}</b></span><span>Room: <b data-deal-room>${n(view.room)}</b></span></div><div class="weekly-price"><div><small>Bundle price</small><b>${price}</b></div>${button(`trader-buy:${d.id}`, price, `game-btn ${view.state === 'ready' ? 'green' : 'stone'}`, `data-deal-week="${summary.week}" ${view.state === 'ready' ? '' : 'disabled'} aria-label="${html(label)}" aria-description="${html(this.traderNote(view))}" aria-describedby="trader-note-${d.id}"`)}</div><p id="trader-note-${d.id}" class="weekly-note" data-deal-note>${html(this.traderNote(view))}</p><div data-deal-manage>${this.traderManageButton(view, summary.week)}</div></div></article>`;
       })
-      .join(
-        '',
-      )}</div></div><footer class="modal-footer trader-footer"><div class="trader-wallet">${gem} ${n(m.state.gems)} gems</div>${button('trader-equipment', `${icon('Anvil', 16)} Epic Equipment`, 'game-btn orange')}${button('magic-items', `${icon('Sparkles', 16)} Magic items`, 'game-btn stone')}<span>Raid Medal deals need the Clan Capital</span></footer>`;
+      .join('');
+    return `<section class="weekly-deals-toolbar" aria-label="Weekly offer summary"><div><b>Next reset</b><small>${html(weeklyResetDate(summary.reset))}</small></div><div><span><b data-trader-ready>${summary.ready}</b> of ${summary.deals.length} offers available</span><small><b data-trader-stock>${summary.left} / ${summary.total}</b> purchases left</small></div><div class="trader-wallet">${gem} <b data-trader-gems>${n(summary.gems)}</b> gems</div></section><div class="modal-body magic-items-body weekly-deals-body" data-trader-week="${summary.week}">${gate ? `<section class="weekly-gate"><p><b data-trader-gate-note>${html(gate)}</b> Your Town Hall is level <span data-trader-th>${m.townhallLevel}</span>.</p>${button('progression', 'Town Hall progression', 'game-btn blue')}</section>` : ''}<p class="weekly-intro">Each purchase gives the full listed bundle. The offers and purchase limits refresh together every Tuesday.</p><div class="magic-item-grid">${cards}</div><p class="weekly-intro">Raid Medal deals require Clan Capital, which is not available here.</p></div><footer class="modal-footer trader-footer weekly-deals-footer">${button('trader-equipment', `${icon('Anvil', 16)} Epic Equipment`, 'game-btn orange')}${button('magic-items', `${icon('Sparkles', 16)} Magic items`, 'game-btn stone')}</footer>`;
   }
   /** Permanent Epic purchases share the Blacksmith command and do not consume weekly deals. */
   private traderEquipment() {
@@ -8391,7 +8535,7 @@ export class HUD {
       heroes: 'Upgrade heroes and choose your attack lineup.',
       journey: 'Earn rewards as your heroes gain levels.',
       'magic-items': 'Use stored Magic items or sell them for gems.',
-      trader: `New deals in ${time((traderWeekEnds(this.model.clock) - this.model.clock) / 1000)}!`,
+      trader: `New deals in ${weeklyCountdown(this.model.clock)}!`,
       'trader-equipment': `Permanent level 1 unlocks · ${n(EPIC_ITEM_GEMS)} gems each`,
       treasury: 'Star Bonus loot, kept safe in your Clan Castle.',
       shortfall: 'Confirm the gem cost for the missing resources.',
@@ -10584,6 +10728,7 @@ export class HUD {
     if (this.panel === 'helpers') this.patchHelperHut();
     if (this.panel === 'crafting') this.patchCrafting();
     if (this.panel === 'magic-items') this.patchMagicItems();
+    if (this.panel === 'trader') this.patchTrader();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();
