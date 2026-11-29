@@ -692,26 +692,26 @@ const TUTORIAL: {
 }[] = [
   {
     title: 'Goblins are raiding!',
-    body: 'Watch your defenses hold them off, then build up and strike back.',
+    body: 'Watch a practice raid. Your village and army are safe.',
     target: '.coach-watch',
     done: (m) => !!m.state.goblinRaidSeen || m.state.stats.raids > 0,
   },
   {
     title: 'Collect resources',
-    body: 'Tap Collect, or any bubble floating over a mine.',
+    body: 'Tap Collect, or a resource bubble above a collector.',
     target: '.collect-btn',
     done: (m) => m.state.stats.collected > 0,
   },
   {
     title: 'Place a building',
-    body: 'Open the Shop and drag a building onto clear ground.',
+    body: 'Open Shop, choose a building, then place it on clear ground.',
     target: '.shop-btn',
     done: (m) => (m.state.stats.built ?? 0) > 0,
   },
   {
     title: 'Prepare troops',
-    body: 'Open Army and add a troop. Preparation is free and instant.',
-    target: '.train-add',
+    body: 'Tap Manage in Army, then Add a troop. Preparation is free and instant.',
+    target: '.army-label [data-action="army"]',
     done: (m) => (m.state.stats.trained ?? 0) > 0,
   },
   {
@@ -1004,12 +1004,17 @@ export class HUD {
   ) {
     this.root = document.querySelector('#ui')!;
     this.root.innerHTML =
-      '<div id="hud"></div><div id="coach-ring" aria-hidden="true" hidden></div><div id="context"></div><div id="drawer"></div><div id="modal-root"></div><div id="toast" role="status" aria-live="polite"></div><div id="save-state" aria-live="polite"></div><div id="map-announcer" class="visually-hidden" aria-live="polite"></div><button class="skip-link" data-action="buildings">Building list (B) · Map cursor (M)</button><div id="safe-probe" aria-hidden="true"></div><input id="import-file" type="file" accept="application/json,.json" hidden><input id="import-replay-file" type="file" accept="application/json,.json" hidden>';
+      '<div id="hud"></div><div id="coach-ring" aria-hidden="true" hidden></div><div id="coach-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div><div id="context"></div><div id="drawer"></div><div id="modal-root"></div><div id="toast" role="status" aria-live="polite"></div><div id="save-state" aria-live="polite"></div><div id="map-announcer" class="visually-hidden" aria-live="polite"></div><button class="skip-link" data-action="buildings">Building list (B) · Map cursor (M)</button><div id="safe-probe" aria-hidden="true"></div><input id="import-file" type="file" accept="application/json,.json" hidden><input id="import-replay-file" type="file" accept="application/json,.json" hidden>';
     this.hudEl = this.root.querySelector<HTMLElement>('#hud')!;
     this.contextEl = this.root.querySelector<HTMLElement>('#context')!;
     this.drawerEl = this.root.querySelector<HTMLElement>('#drawer')!;
     this.modalEl = this.root.querySelector<HTMLElement>('#modal-root')!;
     const signal = this.listeners.signal;
+    // A drawer/roster can scroll without a structural render. Keep the coach
+    // ring on the visible target rather than leaving it on a clipped card.
+    this.root.addEventListener('scroll', () => {
+      if (!this.model.state.tutorial && !this.model.battle) this.markCoachTarget();
+    }, { capture: true, passive: true, signal });
     this.root.addEventListener(
       'click',
       (e) => {
@@ -2641,6 +2646,7 @@ export class HUD {
         if (raid) {
           this.panel = null;
           this.render();
+          this.root.querySelector<HTMLElement>('.coach-target')?.focus({ preventScroll: true });
         } else if (previous) this.returnToBattleLog(previous);
         else {
           this.show('battle-log');
@@ -2662,6 +2668,7 @@ export class HUD {
         this.panel = null;
         this.drawerPanel = null;
         this.render();
+        this.hudEl.querySelector<HTMLElement>('.goblin-raid-controls [data-action="replay-exit"]')?.focus({ preventScroll: true });
         break;
       case 'ladder':
         if (!m.armyReady && this.panel === 'battle-log') {
@@ -3097,6 +3104,8 @@ export class HUD {
       case 'skip-tutorial':
         m.state.tutorial = true;
         m.changed();
+        this.render();
+        this.hudEl.querySelector<HTMLElement>('[data-action="help"]')?.focus({ preventScroll: true });
         break;
     }
   }
@@ -3682,25 +3691,78 @@ export class HUD {
     const index = this.coachStep;
     if (index < 0) return '';
     const step = TUTORIAL[index];
-    const needsArmy = step.target === '.attack-btn' && !this.model.armyReady;
-    const target = needsArmy ? '.train-add' : step.target;
-    const body = needsArmy
-      ? 'Open Army to restore your last army or train more troops, then try Payback again.'
+    const m = this.model;
+    const needsArmy = step.target === '.attack-btn' && !m.armyReady;
+    const training = index === 3 || needsArmy;
+    const armyFull = m.armySize + m.queuedSize >= m.capacity;
+    let target = needsArmy ? TUTORIAL[3].target : step.target;
+    let fallback = '';
+    let body = needsArmy
+      ? 'Tap Manage to restore your last army or add troops, then try Payback again.'
       : step.body;
-    return `<div class="coach-banner" data-coach="${target}"><span class="coach-step">${index + 1}<i>/${TUTORIAL.length}</i></span><div><b>${step.title}</b><small>${body}</small></div>${step.target === '.coach-watch' ? button('goblin-raid', `${icon('Play', 16)} Watch`, 'game-btn orange coach-watch') : ''}${button('skip-tutorial', 'Skip', 'coach-skip')}</div>`;
+    if (this.drawerPanel === 'shop' && index === 2) {
+      if (['Decorations', GEM_TEXTS.treasureTab].includes(this.tab)) {
+        target = '.drawer-sheet [data-action="tab:All"]';
+        body = 'Choose All, then pick a building to place.';
+      } else {
+        target = '.drawer-sheet [data-drag] .shop-buy:not(:disabled)';
+        fallback = '.drawer-sheet [data-action="tab:All"]';
+        body = 'Tap an available building’s price, then place it on the map.';
+      }
+    } else if (this.drawerPanel === 'army' && training) {
+      fallback = '.drawer-sheet [data-action="army-jump:troops"]';
+      if (needsArmy && m.state.lastArmy) {
+        target = '.drawer-sheet [data-action="retrain"]:not(:disabled)';
+        body = 'Use Last army or add troops, then try Payback again.';
+      } else if (armyFull) {
+        target = '.drawer-sheet [data-action^="remove-troop:"]:not(:disabled)';
+        body = 'Your camps are full. Remove a troop, then add one.';
+      } else {
+        target = '.drawer-sheet [data-action^="train:"]:not(:disabled)';
+        body = 'Choose an unlocked troop and tap Add. Preparation is free and instant.';
+      }
+    } else if (this.drawerPanel && index > 0) {
+      target = '.drawer-sheet [data-action="close-drawer"]';
+      body = `Close ${this.drawerPanel === 'shop' ? 'Shop' : 'Army'} to return to your village.`;
+    } else if (index === 2 && m.placement) {
+      target = '';
+      body = 'Tap a clear green tile to place the building. Cancel to choose again.';
+    } else if (training && (m.selected || m.placement || m.decorationPlacement || m.selectedDecoration || m.selectedObstacle)) {
+      target = '#context [data-action="cancel"]';
+      body = 'Close the selection, then tap Manage in the Army tray.';
+    } else if (training && armyFull && !needsArmy) {
+      body = 'Tap Manage. Your camps are full; remove a troop, then add one.';
+    }
+    return `<section class="coach-banner" aria-label="Getting started, step ${index + 1} of ${TUTORIAL.length}" data-coach-step="${index + 1}" data-coach="${html(target)}" data-coach-fallback="${html(fallback)}"><span class="coach-step" aria-hidden="true">${index + 1}<i>/${TUTORIAL.length}</i></span><div class="coach-copy"><b>${step.title}</b><small>${body}</small></div>${step.target === '.coach-watch' ? button('goblin-raid', `${icon('Play', 16)} Watch`, 'game-btn orange coach-watch', 'aria-description="Watch the opening practice raid; nothing is spent"') : ''}${button('skip-tutorial', 'Skip', 'coach-skip', 'title="Dismiss getting started" aria-description="Dismiss getting started; your village progress is kept"')}</section>`;
   }
   /** Rings the control the current step is about, without touching its layout. */
   private markCoachTarget() {
-    for (const el of Array.from(this.root.querySelectorAll('.coach-target')))
-      el.classList.remove('coach-target');
     const banner = this.hudEl.querySelector<HTMLElement>('[data-coach]');
-    const target = banner ? this.hudEl.querySelector<HTMLElement>(banner.dataset.coach!) : null;
+    const active = banner && !this.scene.uiBlocked;
+    const announcer = this.root.querySelector('#coach-announcer');
+    setText(announcer, active ? `Step ${banner.dataset.coachStep} of ${TUTORIAL.length}. ${banner.querySelector('b')?.textContent}. ${banner.querySelector('small')?.textContent}` : '');
+    let target: HTMLElement | undefined;
+    if (active) {
+      for (const selector of [banner.dataset.coach, banner.dataset.coachFallback]) {
+        if (!selector) continue;
+        target = Array.from(this.root.querySelectorAll<HTMLElement>(selector)).find((el) => {
+          if (el.matches(':disabled') || el.closest('[inert]')) return false;
+          const rect = el.getBoundingClientRect();
+          if (!rect.width || !rect.height || rect.left < -1 || rect.top < -1 || rect.right > innerWidth + 1 || rect.bottom > innerHeight + 1) return false;
+          const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+          return !!hit && el.contains(hit);
+        });
+        if (target) break;
+      }
+    }
+    for (const el of Array.from(this.root.querySelectorAll('.coach-target')))
+      if (el !== target) el.classList.remove('coach-target');
     target?.classList.add('coach-target');
     // The pulse lives on its own element outside #hud: it animates only transform and
     // opacity (no per-frame repaint of box-shadow) and survives #hud rebuilds unrestarted.
     const ring = this.root.querySelector<HTMLElement>('#coach-ring');
     if (!ring) return;
-    const rect = target && !this.scene.uiBlocked ? target.getBoundingClientRect() : null;
+    const rect = target ? target.getBoundingClientRect() : null;
     if (!rect || !rect.width || !rect.height) {
       ring.hidden = true;
       return;
@@ -4464,7 +4526,7 @@ export class HUD {
       lootKeys.some((k) => (b.lootRoom?.[k] ?? campaignAmount(v, k)) < campaignAmount(v, k));
     const lootBar = (k: CampaignResource) =>
       `<div class="loot-row ${k}" aria-label="${k === 'dark' ? 'Dark Elixir' : k} remaining">${resource(k)}<div class="loot-track"><i data-lootbar="${k}" style="transform:${fillScale((lootLeft(k) / Math.max(1, campaignAmount(v, k))) * 100)}"></i></div><b data-loot="${k}">${n(lootLeft(k))}</b></div>`;
-    return `<div class="battle-enemy"><span class="eyebrow">${m.goblinRaid ? 'GOBLIN RAID' : m.replay ? (m.replay.recordId === null ? 'SHARED REPLAY' : 'ATTACK REPLAY') : b.practice ? 'PRACTICE ATTACK' : b.ladder ? 'LADDER MATCH' : 'ENEMY VILLAGE'}</span><h2>${v.name}</h2>${m.goblinRaid ? '<small class="practice-note">Goblins are raiding your village!<br>Watch your defenses fight back.</small>' : m.replay ? '<small class="practice-note">Recorded attack · Watch &amp; learn</small>' : b.practice ? '<small class="practice-note">Your village and army are safe.<br>No loot or trophies at stake.</small>' : b.ladder ? `<small class="ladder-stake">${icon('Trophy', 15)} ${n(b.ladder.opponent)} · Win <b>+${b.ladder.win}</b> · Defeat <b>−${b.ladder.loss}</b></small><small class="practice-note">No loot at stake.</small>` : `<small>AVAILABLE LOOT</small><div class="loot-bars">${lootKeys.map(lootBar).join('')}</div>${limitedStorage ? '<small class="loot-capacity-note">Loot beyond your storage capacity will be lost.</small>' : ''}`}</div>
+    return `<div class="battle-enemy"><span class="eyebrow">${m.goblinRaid ? 'GOBLIN RAID' : m.replay ? (m.replay.recordId === null ? 'SHARED REPLAY' : 'ATTACK REPLAY') : b.practice ? 'PRACTICE ATTACK' : b.ladder ? 'LADDER MATCH' : 'ENEMY VILLAGE'}</span><h2>${v.name}</h2>${m.goblinRaid ? '<small class="practice-note">Watch your defenses fight back.<br>No resources or troops are spent.</small>' : m.replay ? '<small class="practice-note">Recorded attack · Watch &amp; learn</small>' : b.practice ? '<small class="practice-note">Your village and army are safe.<br>No loot or trophies at stake.</small>' : b.ladder ? `<small class="ladder-stake">${icon('Trophy', 15)} ${n(b.ladder.opponent)} · Win <b>+${b.ladder.win}</b> · Defeat <b>−${b.ladder.loss}</b></small><small class="practice-note">No loot at stake.</small>` : `<small>AVAILABLE LOOT</small><div class="loot-bars">${lootKeys.map(lootBar).join('')}</div>${limitedStorage ? '<small class="loot-capacity-note">Loot beyond your storage capacity will be lost.</small>' : ''}`}</div>
  <div class="battle-clock ${b.started ? '' : 'prep'}"><span>${battleClockLabel(b)}</span><b id="battle-timer">${battleClockValue(b)}</b></div>
  <div class="destruction"><span>Total destruction</span><div id="battle-stars" class="battle-stars" role="img" aria-label="${starCountLabel(b.stars)}" data-stars="${b.stars}">${'★'.repeat(b.stars)}<span>${'★'.repeat(3 - b.stars)}</span></div><b id="destruction-value">${b.destruction}%</b><div class="destruction-bar" role="progressbar" aria-label="Village destruction" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${b.destruction}"><i id="destruction-fill" style="transform:${fillScale(b.destruction)}"></i><span class="notch half" style="left:50%"></span><span class="notch full" style="left:100%"></span></div><small>★ 50% <i>·</i> ★ Town Hall <i>·</i> ★ 100%</small></div>
  ${m.practiceGuide && !m.replay ? this.practiceGuideBanner() : !b.started && !m.replay ? `<div class="prep-banner">${icon('Timer', 20)}<div><b>Scout the base</b><small role="status"></small></div></div>` : ''}
@@ -4514,8 +4576,8 @@ export class HUD {
     const r = this.model.replay!;
     // The opening raid is something to watch, not study: status, speed and the way home.
     if (this.model.goblinRaid)
-      return `<section class="replay-controls goblin-raid-controls" aria-label="Goblin raid">
-      <div class="replay-status"><strong>${r.complete ? 'The raid is over' : 'Goblins attacking…'}</strong><span id="replay-time">${clock(r.time)} / ${clock(r.duration)}</span></div>
+      return `<section class="replay-controls goblin-raid-controls" aria-label="Goblin raid" aria-description="Opening practice raid; return to your village at any time">
+      <div class="replay-status"><strong role="status">${r.complete ? 'The raid is over' : 'Goblins attacking…'}</strong><span id="replay-time">${clock(r.time)} / ${clock(r.duration)}</span></div>
       <div class="replay-buttons"><div class="replay-speeds" role="group" aria-label="Playback speed">${[1, 2, 4].map((speed) => button(`replay-speed:${speed}`, `${speed}×`, `game-btn ${r.speed === speed ? 'green' : 'stone'}`, `aria-pressed="${r.speed === speed}"`)).join('')}</div>${button('replay-exit', `${icon('House', 17)} Back to village`, `game-btn ${r.complete ? 'green' : 'stone'}`)}</div>
     </section>`;
     const playbackAction = this.model.replayPlaybackPaused ? 'Play' : 'Pause';

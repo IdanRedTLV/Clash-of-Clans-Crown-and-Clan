@@ -18,7 +18,7 @@ unverified native screen is described as an exact match.
 | # | Surface | Status |
 | --- | --- | --- |
 | 01 | Home village HUD (profile, Town Hall, builders, currency, navigation, camera, Collect, Shop, Army, Attack) | Complete |
-| 02 | First-session coach and tutorial overlay | Pending |
+| 02 | First-session coach and tutorial overlay | Complete |
 | 03 | Shop drawer — all seven category tabs and purchase/merge tile states | Pending |
 | 04 | Army drawer — every troop/spell family, filters, shortcuts and preparation states | Pending |
 | 05 | Selected building controls — all building kinds, upgrade and mode states | Pending |
@@ -95,3 +95,44 @@ simulation rules were added. The production build was not rerun for this
 individual iteration. Commit: `Refine village HUD labels and collection feedback`.
 
 **Next:** 02 — First-session coach and tutorial overlay.
+
+
+### 02 — First-session coach and tutorial overlay
+
+Reviewed all five instructions and the opening practice raid against the
+existing save-derived progress predicates and [REA first-session evidence](REA-FIDELITY-AUDIT.md#first-session-builders-huts).
+The retained reference does not establish the original opening dialogue or
+scene sequence. This pass improves the web coach rather than copying one.
+
+- The first step identifies the opening raid as a risk-free practice preview.
+  Watch and Skip retain clear touch targets, and playback speed, status, and
+  Back to village remain functional. The keyboard focus moves into the preview
+  on Watch and onto the next coach target on return.
+- Each of the five steps exposes its current progress, instruction and Skip
+  action. A persistent announcement communicates step changes without repeating
+  them every live HUD update. Skip restores focus to the village guide and
+  remains dismissed after reload.
+- Collect directs the player to the actual Collect action, while the build
+  step follows the visible Shop purchase or the All category. A placement
+  preview explains placement on clear ground and cancellation without drawing a misleading
+  button ring. The Army step targets the always-visible Manage action instead
+  of a Train card that can scroll off the screen. Inside Army it highlights
+  an available Add/Remove action or the category; full camps and a zero-star
+  raid's Last army recovery have appropriate copy. Closing a drawer restores
+  the next village instruction.
+- Rings are limited to visible, enabled controls, follow catalog scrolling,
+  and are suppressed behind a modal or during a map placement. Small portrait
+  and short landscape layouts keep the opening Watch/Skip controls legible
+  and separate from the resource counters. Imported villages with Dark Elixir
+  have room for the fourth wallet row. Collection notifications use the
+  existing HUD placement algorithm with the active coach and target protected.
+
+**Verified:** 13 distinct focused Chromium browser cases, including the full
+first raid and rearm/reload flows, both startup raid shapes, five viewport
+sizes, safe insets and enlarged text, Shop scroll/placement/Army capacity and
+zero-star recovery, and battle/coach notification geometry. Five unit checks,
+TypeScript and documentation links passed. Final screenshots are in
+`output/ui-page-iterations/02-coach-final/`. The production build was not rerun
+for this individual iteration. Commit: `Refine onboarding coach and target feedback`.
+
+**Next:** 03 — Shop drawer, all seven category tabs.

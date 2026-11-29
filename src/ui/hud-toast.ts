@@ -15,12 +15,15 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
   if (!toast.classList.contains('show')) return;
   const battle = root.querySelector('.battle-clock');
   const obstacle = root.querySelector('.obstacle-context:not(.decoration-context)');
-  if (!battle && !obstacle) return;
+  const coach = root.querySelector('.coach-banner:not([inert])');
+  const coaching = !!coach && !coach.closest('[inert]');
+  if (!battle && !obstacle && !coaching) return;
   const protectedHud = battle
     ? '.battle-enemy,.battle-clock,.destruction,.prep-banner,.practice-guide,' +
       '.battle-bottom > button,.deploy-tray,.replay-controls'
     : '.obstacle-context,.player-hud,.village-status,.resources,.left-tools,.right-tools,' +
-      '.bottom-left,.bottom-right,.bottom-center';
+      '.bottom-left,.bottom-right,.bottom-center' +
+      (coaching ? ',.coach-banner,.coach-target,.drawer-sheet,.placement-banner' : '');
   const bounds = root.getBoundingClientRect();
   const area: Box = {
     left: insets.left + GAP,
@@ -28,8 +31,8 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
     right: bounds.width - insets.right - GAP,
     bottom: bounds.height - insets.bottom - GAP,
   };
-  const blockers = Array.from(root.querySelectorAll<HTMLElement>(protectedHud)).flatMap(
-    (element): Box[] => {
+  const boxes = (selector: string) =>
+    Array.from(root.querySelectorAll<HTMLElement>(selector)).flatMap((element): Box[] => {
       const rect = element.getBoundingClientRect();
       const style = getComputedStyle(element);
       return !rect.width ||
@@ -45,51 +48,57 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
               bottom: rect.bottom - bounds.top,
             },
           ];
-    },
-  );
+    });
+  const blockers = boxes(protectedHud);
+  // On a very short phone, the drawer or camera row can leave no large open
+  // rectangle. A second pass still protects the instruction and its action.
+  const priorities = coaching
+    ? [blockers, boxes('.coach-banner,.coach-target,.drawer-head,.placement-banner')]
+    : [blockers];
   const preferredTop = parseFloat(getComputedStyle(toast).top) || area.top;
   const originalWidth = Math.min(toast.getBoundingClientRect().width, area.right - area.left);
   toast.dataset.toastAnchor = '';
-  for (const width of new Set([
-    originalWidth,
-    ...[320, 260, 200, 180, 160].map((n) => Math.min(n, originalWidth)),
-  ])) {
-    toast.style.setProperty('--toast-width', `${width}px`);
-    const height = toast.getBoundingClientRect().height;
-    const preferredLeft = (bounds.width - width) / 2;
-    const xs = [
-      preferredLeft,
-      area.left,
-      area.right - width,
-      ...blockers.flatMap((b) => [b.right + GAP, b.left - width - GAP]),
-    ];
-    const ys = [
-      preferredTop,
-      area.top,
-      area.bottom - height,
-      ...blockers.flatMap((b) => [b.bottom + GAP, b.top - height - GAP]),
-    ];
-    let best: { left: number; top: number; distance: number } | undefined;
-    for (const left of xs)
-      for (const top of ys) {
-        const rect = { left, top, right: left + width, bottom: top + height };
-        if (
-          left < area.left ||
-          top < area.top ||
-          rect.right > area.right ||
-          rect.bottom > area.bottom ||
-          blockers.some((b) => overlaps(rect, b))
-        )
-          continue;
-        const distance = Math.hypot(left - preferredLeft, top - preferredTop);
-        if (!best || distance < best.distance) best = { left, top, distance };
+  for (const blockers of priorities)
+    for (const width of new Set([
+      originalWidth,
+      ...[320, 260, 200, 180, 160].map((n) => Math.min(n, originalWidth)),
+    ])) {
+      toast.style.setProperty('--toast-width', `${width}px`);
+      const height = toast.getBoundingClientRect().height;
+      const preferredLeft = (bounds.width - width) / 2;
+      const xs = [
+        preferredLeft,
+        area.left,
+        area.right - width,
+        ...blockers.flatMap((b) => [b.right + GAP, b.left - width - GAP]),
+      ];
+      const ys = [
+        preferredTop,
+        area.top,
+        area.bottom - height,
+        ...blockers.flatMap((b) => [b.bottom + GAP, b.top - height - GAP]),
+      ];
+      let best: { left: number; top: number; distance: number } | undefined;
+      for (const left of xs)
+        for (const top of ys) {
+          const rect = { left, top, right: left + width, bottom: top + height };
+          if (
+            left < area.left ||
+            top < area.top ||
+            rect.right > area.right ||
+            rect.bottom > area.bottom ||
+            blockers.some((b) => overlaps(rect, b))
+          )
+            continue;
+          const distance = Math.hypot(left - preferredLeft, top - preferredTop);
+          if (!best || distance < best.distance) best = { left, top, distance };
+        }
+      if (best) {
+        toast.style.setProperty('--toast-left', `${best.left}px`);
+        toast.style.setProperty('--toast-top', `${best.top}px`);
+        return;
       }
-    if (best) {
-      toast.style.setProperty('--toast-left', `${best.left}px`);
-      toast.style.setProperty('--toast-top', `${best.top}px`);
-      return;
     }
-  }
   // An unusually tall guide can leave no free box; retain the normal notification layout.
   toast.removeAttribute('data-toast-anchor');
 }

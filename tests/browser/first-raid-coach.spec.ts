@@ -267,7 +267,7 @@ test('a zero-star first raid resumes coaching and points to rearming on reload',
   await expect(page.locator('.result-modal')).toBeVisible();
   await page.reload();
   await expect(page.locator('#loading')).toBeHidden();
-  await expect(coach).toHaveAttribute('data-coach', '.train-add');
+  await expect(coach).toHaveAttribute('data-coach', '.army-label [data-action="army"]');
   await expect(coach).toContainText('restore your last army');
   expect(
     await page.evaluate(() => {
