@@ -35,7 +35,7 @@ unverified native screen is described as an exact match.
 | 16 | Quick armies | Complete |
 | 17 | Cookbook | Complete |
 | 18 | Recipe confirmation | Complete |
-| 19 | Defense merge details | Pending |
+| 19 | Defense merge details | Complete |
 | 20 | Defense merge review | Pending |
 | 21 | Hero Hall | Pending |
 | 22 | Hero Equipment / Blacksmith | Pending |
@@ -1009,3 +1009,50 @@ unverified.
 Commit: `Refine recipe confirmation comparisons and return controls`.
 
 **Next:** 19 — Defense merge details.
+
+
+### 19 — Defense merge details
+
+The four merge families previously showed the two recipe requirements and a
+single general availability message, but did not identify the player's actual
+inputs, distinguish structural and funding readiness, or preview the result.
+This pass uses the existing REA-derived `mergeInputs`, `mergeQuote`, model
+candidate selection, resource capacity, and defense-stat projections (see
+[Native defenses](NATIVE-DEFENSES.md#village-systems)) rather than a duplicated
+set of recipes or prices.
+
+- Each required defense has its required level and geared/non-geared variant.
+  Distinct owned candidates are shown in model order when eligible, and the
+  closest remaining owned candidate is shown when a requirement is unmet.
+  Missing, level, variant, upgrade/gear-up and construction conditions have
+  explicit labels; a located defense shows its level, tile and live work timer.
+- Current and required Town Hall, completed, constructing and placed results,
+  the current merge limit and permanent consumption of the inputs are explicit.
+  The separate cost, duration, builder and funding sections distinguish a
+  missing resource balance from a storage-capacity blocker. Funding values
+  refresh in place without reopening the details page. Level-one result stats
+  come from the existing defense-stat display projection.
+- The Close control is 44 pixels; both footer actions stay reachable while the
+  main content scrolls. Back to Shop and Close preserve the Defense category,
+  originating button and scroll position. Locate defense and the individual
+  Locate controls select actual village inputs; Town Hall progression retains
+  the originating details route. The details screen does not start or pay for
+  a merge; that remains the responsibility of the existing review.
+
+**Verified:** all four families, 13 conditions and five viewport sizes (260
+before/after presentations, 520 requirements, 1,240 final control hit tests).
+The baseline had 260 undersized Close observations; the final geometry audit
+had zero undersized, clipped, or covered controls and zero horizontal body
+overflow. All eight input slots and all four primary Locate actions
+were exercised through the actual Shop and village, opening and cancelling
+the review without charging resources. Live funding changes and progression
+return focus were checked; portrait and landscape cutout simulations passed.
+Eight focused browser cases, 25 unit tests, test typechecking and Markdown link
+validation passed. Before/after screenshots and the state-by-state reports are
+in `output/ui-page-iterations/19-merge-details/`. No gameplay, purchase, or save
+rules were changed. Exact original-client visual and text parity remains
+unverified; the production build was not rerun.
+
+Commit: `Refine defense merge requirements and live readiness feedback`.
+
+**Next:** 20 — Defense merge review.

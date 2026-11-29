@@ -29,6 +29,7 @@ import { spellDetailAvailability, spellDetailDescription } from './spell-details
 import { quickArmyCapacity, quickArmySlot, quickArmyNameNote } from './quick-armies';
 import { COOKBOOK_FILTERS, cookbookMatches, cookbookRecipeView, type CookbookFilter } from './cookbook';
 import { recipeReviewView } from './recipe-review';
+import { mergeDetailsView, mergeFundingView } from './merge-details';
 import type { PresetHero } from '../game/army';
 import { rageModifiers } from '../game/native-rage';
 import { isSiege, superOriginal, superMinimum, superLicence } from '../game/special-troops';
@@ -266,6 +267,7 @@ import {
 } from '../game/data';
 import {
   GameModel,
+  makeBuilding,
   formatTime,
   BATTLE_SECONDS,
   DEPLOYMENT_BOUNDARY_WARNING,
@@ -4888,15 +4890,51 @@ export class HUD {
   }
   private inspectedMerge: MergedKind = 'ricochetcannon';
   private pendingMerge?: { result: MergedKind; anchor: number; inputs: number[] };
+  private mergeFundingText(view: ReturnType<typeof mergeFundingView>) {
+    return view.state === 'ready'
+      ? 'Required resources are available.'
+      : view.state === 'storage'
+        ? `Storage holds ${n(view.capacity)} ${view.currency}, less than this merge costs. Upgrade storage first.`
+        : `Need ${n(view.missing)} more ${view.currency}. The merge can offer missing resources for gems once its other requirements are met.`;
+  }
+  private patchMergeFunding() {
+    const card = this.modalEl.querySelector<HTMLElement>('[data-merge-funding]');
+    if (!card) return;
+    const view = mergeFundingView(this.model, this.inspectedMerge);
+    card.dataset.mergeFunding = view.state;
+    setText(card.querySelector('[data-merge-balance]'), n(view.balance));
+    setText(card.querySelector('[data-merge-storage]'), n(view.capacity));
+    setText(card.querySelector('[data-merge-funding-note]'), this.mergeFundingText(view));
+  }
   /** A Shop merge is a route to its actual requirements, not a disabled purchase. */
   private mergeDetails() {
-    const m = this.model, kind = this.inspectedMerge, quote = mergeQuote(kind);
-    const { inputs, issue } = m.mergeCandidates(kind);
-    const requirements = mergeInputs(kind).map((input) =>
-      `<li><img src="${hudAsset(input.kind, input.level)}" alt=""><span>${input.geared ? 'Geared-up ' : ''}${BUILDINGS[input.kind].name}<small>Level ${input.level}</small></span></li>`,
-    ).join('');
-    const count = m.countOf(kind), limit = m.maxCount(kind);
-    return `<div class="modal-body merge-details-body"><div class="merge-details-heading"><img src="${hudAsset(kind)}" alt=""><div><h2>${BUILDINGS[kind].name}</h2><p>Town Hall ${quote.townhall} · ${count}/${limit} built</p><p>Combine two completed defenses into one. Both inputs are permanently consumed when the merge starts.</p></div></div><h3>Required defenses</h3><ul class="merge-details-inputs">${requirements}</ul><p class="merge-quote">${resource(quote.resource)} ${n(quote.cost)} · ${time(quote.seconds)} · One builder</p><p class="merge-details-status" role="status">${html(issue ?? (m.busy >= m.builders ? 'Both defenses are ready. All builders are busy.' : 'Both defenses are ready to merge.'))}</p><div class="confirm-actions">${button('close', 'Back to Shop', 'game-btn stone')}${inputs?.length ? button(`select-building:${inputs[0].id}`, 'Locate defense', 'game-btn blue') : button('progression', 'Town Hall progression', 'game-btn blue')}</div></div>`;
+    const m = this.model,
+      kind = this.inspectedMerge,
+      view = mergeDetailsView(m, kind);
+    const { quote, funding, inputs, issue } = view;
+    const requirements = view.requirements
+      .map((row, index) => {
+        const input = row.requirement,
+          b = row.building;
+        const name = BUILDINGS[input.kind].name;
+        const state =
+          row.state === 'ready'
+            ? 'Eligible'
+            : row.state === 'missing'
+              ? 'Missing'
+              : row.state === 'level'
+                ? 'Level required'
+                : row.state === 'gear'
+                  ? 'Variant required'
+                  : row.state === 'working'
+                    ? 'Working'
+                    : 'Under construction';
+        return `<li data-merge-input="${index}" data-input-state="${row.state}" data-input-id="${b?.id ?? ''}"><div class="merge-input-top"><img src="${hudAsset(input.kind, input.level)}" alt=""><div><span>${html(input.geared ? `Geared-up ${name}` : name)}</span><small>Level ${input.level} · ${input.geared ? 'Geared-up' : 'Standard (not geared-up)'}</small></div></div><strong class="merge-input-state">${state}</strong><small>${html(row.notes.join(' · '))}</small>${b ? `<small class="merge-input-owned">Owned: level ${b.level} · Tile ${b.x}, ${b.y}${b.geared ? ' · Geared-up' : ''}</small>${b.upgradeEnd ? `<small>Time left: <b data-upgrade="${b.id}">${time((b.upgradeEnd - m.clock) / 1000)}</b></small>` : ''}${button(`select-building:${b.id}`, `${icon('LocateFixed', 15)} Locate ${html(name)}`, 'game-btn stone', `aria-label="Locate ${html(name)} at tile ${b.x}, ${b.y}"`)}` : '<small>Build or finish another required defense.</small>'}</li>`;
+      })
+      .join('');
+    const preview = makeBuilding(0, kind, 0, 0, 1);
+    const stats = statRows(preview, 1, Math.max(m.townhallLevel, quote.townhall));
+    return `<div class="modal-body merge-details-body"><div class="merge-details-heading"><img src="${hudAsset(kind, 1)}" alt=""><div><h2>${html(BUILDINGS[kind].name)}</h2><p>Requires Town Hall ${quote.townhall} · Yours: ${m.townhallLevel}</p><p>${view.completed} completed · ${view.constructing} under construction · ${view.count}/${view.limit} placed</p><p>Combine two completed defenses into one. Both inputs are permanently consumed when the merge starts.</p></div></div><h3>Required defenses</h3><ul class="merge-details-inputs">${requirements}</ul><p class="merge-details-status" role="status" data-merge-readiness="${issue ? 'blocked' : view.freeBuilders ? 'ready' : 'busy'}">${html(issue ?? (view.freeBuilders ? 'Both defenses are ready to merge.' : 'Both defenses are ready. All builders are busy.'))}</p><section class="merge-details-quote"><h3>Merge requirements</h3><div class="merge-quote-grid"><div><small>Cost</small><b>${resource(quote.resource)} ${n(quote.cost)} ${funding.currency}</b></div><div><small>Construction time</small><b>${time(quote.seconds)}</b></div><div><small>Builder needed</small><b>1 · ${view.freeBuilders} of ${m.builders} free</b></div></div><div class="merge-funding" data-merge-funding="${funding.state}"><p>Available ${funding.currency}: <b data-merge-balance>${n(funding.balance)}</b> · Storage: <b data-merge-storage>${n(funding.capacity)}</b></p><small data-merge-funding-note>${html(this.mergeFundingText(funding))}</small></div></section><section class="merge-result-preview"><h3>Result · Level 1</h3><p>Preview of the completed merged defense.</p><dl class="merge-result-stats">${stats.map(([glyph, label, value]) => `<div><dt>${icon(glyph, 15)} ${html(label)}</dt><dd>${html(value)}</dd></div>`).join('')}</dl></section></div><footer class="merge-details-footer"><div class="confirm-actions merge-details-actions">${button('close', 'Back to Shop', 'game-btn stone')}${inputs?.length ? button(`select-building:${inputs[0].id}`, 'Locate defense', 'game-btn blue', 'aria-description="Locate the first eligible merge input in the village"') : button('progression', 'Town Hall progression', 'game-btn blue')}</div></footer>`;
   }
   private cancelMergePreview() {
     const pending = this.pendingMerge;
@@ -9471,6 +9509,7 @@ export class HUD {
     }
     if (this.panel === 'research' && this.modalEl.querySelector('.research-grid'))
       this.updateResearchQuotes();
+    if (this.panel === 'merge-details') this.patchMergeFunding();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();
