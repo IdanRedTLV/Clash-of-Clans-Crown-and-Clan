@@ -14,10 +14,10 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
   toast.removeAttribute('data-toast-anchor');
   if (!toast.classList.contains('show')) return;
   const battle = root.querySelector('.battle-clock');
-  const obstacle = root.querySelector('.obstacle-context:not(.decoration-context)');
+  const objectCard = root.querySelector('.obstacle-context');
   const coach = root.querySelector('.coach-banner:not([inert])');
   const coaching = !!coach && !coach.closest('[inert]');
-  if (!battle && !obstacle && !coaching) return;
+  if (!battle && !objectCard && !coaching) return;
   const protectedHud = battle
     ? '.battle-enemy,.battle-clock,.destruction,.prep-banner,.practice-guide,' +
       '.battle-bottom > button,.deploy-tray,.replay-controls'

@@ -77,7 +77,7 @@ import {
   SPELL_PULSE_INTERVAL,
   RAGE_LINGER,
 } from '../game/spell-progression';
-import { OBSTACLES } from '../game/obstacles';
+import { OBSTACLES, type Obstacle } from '../game/obstacles';
 import { DECORATIONS, DECORATION_KINDS, DECORATION_TEXTS } from '../game/decorations';
 import { traderWeekEnds, type TraderOffer } from '../game/trader';
 import { GEM_TEXTS, TREASURE_PACKS, type GemResource, type TreasurePack } from '../game/gem-costs';
@@ -1407,7 +1407,9 @@ export class HUD {
       this.anchorWidth = card.offsetWidth || 470;
       this.anchorHeight = card.offsetHeight || 120;
       this.anchorFloor =
-        card.classList.contains('wall-context') || card.classList.contains('selected-building')
+        card.classList.contains('wall-context') ||
+        card.classList.contains('selected-building') ||
+        card.classList.contains('world-object-context')
           ? Math.max(
               window.innerHeight > 550 ? 125 : 64,
               (document.querySelector('.resources')?.getBoundingClientRect().bottom ?? 0) + 8,
@@ -1588,7 +1590,7 @@ export class HUD {
     // the same selected building or wall group. No placement is in progress
     // when this card supplies the launcher, so cancellation is unnecessary.
     const fromBuildingContext = !!(
-      this.actionSource?.closest('.selected-building, .wall-context') &&
+      this.actionSource?.closest('.selected-building, .wall-context, .obstacle-context:not(.decoration-context)') &&
       this.contextEl.contains(this.actionSource) &&
       this.model.selected !== null &&
       !this.model.placement && !this.model.wallMove
@@ -2082,16 +2084,31 @@ export class HUD {
         );
         break;
       case 'obstacle-shovel':
-        m.shovelObstacle(Number(arg));
+        if (m.shovelObstacle(Number(arg))) {
+          this.render();
+          this.contextEl
+            .querySelector<HTMLElement>(`[data-action="obstacle-move:${Number(arg)}"]`)
+            ?.focus({ preventScroll: true });
+        }
         break;
       case 'obstacle-move':
         m.moveObstacle(Number(arg));
         break;
       case 'obstacle-remove':
-        m.removeObstacle(Number(arg));
+        if (m.removeObstacle(Number(arg))) {
+          this.render();
+          this.contextEl
+            .querySelector<HTMLElement>(`[data-action="obstacle-cancel:${Number(arg)}"]`)
+            ?.focus({ preventScroll: true });
+        }
         break;
       case 'obstacle-cancel':
-        m.cancelObstacleRemoval(Number(arg));
+        if (m.cancelObstacleRemoval(Number(arg))) {
+          this.render();
+          this.contextEl
+            .querySelector<HTMLElement>(`[data-action="obstacle-remove:${Number(arg)}"]`)
+            ?.focus({ preventScroll: true });
+        }
         break;
       case 'obstacle-finish':
         m.finishObstacleRemoval(Number(arg));
@@ -2948,18 +2965,33 @@ export class HUD {
         m.moveDecoration(Number(arg));
         break;
       case 'decoration-stash':
+        if (m.selectedDecoration?.id !== Number(arg)) break;
         this.stashConfirm = Number(arg);
         this.render();
+        this.contextEl
+          .querySelector<HTMLElement>('[data-action="decoration-stash-cancel"]')
+          ?.focus({ preventScroll: true });
         break;
-      case 'decoration-stash-cancel':
+      case 'decoration-stash-cancel': {
+        const id = this.stashConfirm;
         this.stashConfirm = null;
         this.render();
+        if (id !== null)
+          this.contextEl
+            .querySelector<HTMLElement>(`[data-action="decoration-stash:${id}"]`)
+            ?.focus({ preventScroll: true });
         break;
+      }
       case 'decoration-stash-confirm':
+        if (this.stashConfirm !== Number(arg) || m.selectedDecoration?.id !== Number(arg)) break;
         this.stashConfirm = null;
-        m.stashDecoration(Number(arg));
+        if (m.stashDecoration(Number(arg))) {
+          this.render();
+          this.hudEl.querySelector<HTMLElement>('.shop-btn')?.focus({ preventScroll: true });
+        }
         break;
       case 'cancel':
+        this.stashConfirm = null;
         m.cancel();
         break;
       case 'upgrade':
@@ -3395,6 +3427,12 @@ export class HUD {
     }
     // Results are modal even though they do not set this.panel.
     const result = !!this.model.battle?.finished && !this.model.replay;
+    if (e.key === 'Escape' && !this.panel && !result && this.stashConfirm !== null &&
+        this.model.selectedDecoration?.id === this.stashConfirm) {
+      e.preventDefault();
+      this.action('decoration-stash-cancel');
+      return;
+    }
     if (e.key === 'Escape' && !this.panel && !result && this.scene.keyCursor) {
       this.scene.toggleKeyCursor(false);
       this.announce('Map cursor off');
@@ -4287,30 +4325,152 @@ export class HUD {
   }
 
   // ------------------------------------------------------- anchored context
-  /** A selected decoration: Move, or the client's Stash with its own confirmation. */
+  /** A selected decoration: Move, or Stash with its own bounded confirmation. */
   private decorationContext(id: number, kind: string) {
-    const d = DECORATIONS[kind];
+    const m = this.model,
+      d = DECORATIONS[kind];
     if (this.stashConfirm !== id) this.stashConfirm = null;
-    const info = this.stashConfirm
-      ? `<small>DECORATION</small><h2>${DECORATION_TEXTS.stashTitle}</h2><span>${html(DECORATION_TEXTS.stashText.replace('<item>', d.name))}</span>`
-      : `<small>DECORATION</small><h2>${d.name}</h2><span>${d.size}×${d.size} tiles · Purely ornamental</span>`;
-    const actions = this.stashConfirm
-      ? button('decoration-stash-cancel', 'Cancel', 'game-btn stone') +
+    const confirming = this.stashConfirm === id;
+    const inShop = m.stashedDecorations[kind] ?? 0;
+    const info = confirming
+      ? `<small>DECORATION</small><h2>${DECORATION_TEXTS.stashTitle}</h2><span>${d.name}</span>`
+      : `<small>DECORATION</small><h2>${d.name}</h2><span>${d.size}×${d.size} tiles · Purely ornamental</span><small class="object-meta">Owned ${m.decorationCount(kind)}/${d.max}${inShop ? ` · ${inShop} in Shop` : ''}</small>`;
+    const copy = confirming
+      ? `<p class="object-confirmation-copy" id="stash-description-${id}">${html(DECORATION_TEXTS.stashText.replace('<item>', d.name))}</p>`
+      : '';
+    const actions = confirming
+      ? button(
+          'decoration-stash-cancel',
+          'Cancel',
+          'game-btn stone',
+          'aria-label="Cancel stashing"',
+        ) +
         button(
           `decoration-stash-confirm:${id}`,
           `${icon('ShoppingBasket', 18)} ${DECORATION_TEXTS.stash}`,
           'game-btn orange',
+          `aria-label="Stash ${html(d.name)}" aria-describedby="stash-description-${id}"`,
         )
-      : button(`decoration-move:${id}`, `${icon('Move', 18)} Move`, 'game-btn blue') +
+      : button(
+          `decoration-move:${id}`,
+          `<span>${icon('Move', 18)} Move</span><small>Free move</small>`,
+          'game-btn blue',
+          `aria-label="Move ${html(d.name)}"`,
+        ) +
         button(
           `decoration-stash:${id}`,
-          `${icon('ShoppingBasket', 18)} ${DECORATION_TEXTS.stash}`,
+          `<span>${icon('ShoppingBasket', 18)} ${DECORATION_TEXTS.stash}</span><small>Back to Shop</small>`,
           'game-btn stone',
+          `aria-label="Stash ${html(d.name)}" aria-description="Return to the Shop for free replacement"`,
         );
-    return `<div class="building-context obstacle-context decoration-context" data-anchor="decoration-${id}"><img class="context-art" src="/${d.art.path}" alt=""><div class="context-info">${info}</div><div class="context-actions">${actions}</div><button class="context-close" data-action="cancel" aria-label="Close decoration">${icon('X', 18)}</button></div>`;
+    return `<section class="building-context obstacle-context decoration-context world-object-context" data-anchor="decoration-${id}" data-object-kind="${kind}" data-object-state="${confirming ? 'confirm-stash' : 'placed'}" aria-label="${html(d.name)} decoration controls"><img class="context-art" src="/${d.art.path}" alt=""><div class="context-info">${info}</div>${copy}<div class="context-actions">${actions}</div><button class="context-close" data-action="cancel" aria-label="Close decoration">${icon('X', 18)}</button></section>`;
+  }
+  private obstacleProgress(o: Obstacle) {
+    if (!o.removeEnd || o.removeStart === undefined) return 0;
+    return Math.round(
+      Math.max(
+        0,
+        Math.min(
+          100,
+          ((this.model.clock - o.removeStart) / Math.max(1, o.removeEnd - o.removeStart)) * 100,
+        ),
+      ),
+    );
+  }
+  private obstacleFinishView(o: Obstacle) {
+    const m = this.model,
+      d = OBSTACLES[o.kind];
+    const price = m.finishCost({ upgradeEnd: o.removeEnd } as Building);
+    const short = m.state.gems < price;
+    const reason = short ? `Need ${n(price - m.state.gems)} more gems` : 'Finish clearing now';
+    return { price, short, reason, label: `Finish clearing ${d.name} for ${price} gems` };
+  }
+  private obstacleContext(o: Obstacle) {
+    const m = this.model,
+      d = OBSTACLES[o.kind];
+    const clearing = !!o.removeEnd;
+    const shovels = m.magicItemCount('shovel-of-obstacles');
+    const reward =
+      d.loot === 'gems'
+        ? d.lootCount !== undefined
+          ? `${n(d.lootCount)} gems when cleared`
+          : 'Possible gem reward'
+        : 'No gem reward';
+    const state = clearing ? 'clearing' : o.movable ? 'movable' : 'fixed';
+    const status = clearing
+      ? 'Clearing in progress'
+      : o.movable
+        ? 'Movable obstacle'
+        : shovels
+          ? 'Fixed obstacle'
+          : 'Shovel needed to move';
+    const progress = clearing
+      ? `<progress class="context-job-progress" data-obstacle-progress max="100" value="${this.obstacleProgress(o)}" aria-label="Clearing progress"></progress>`
+      : '';
+    let actions: string;
+    if (clearing) {
+      const { price, short, reason, label } = this.obstacleFinishView(o);
+      actions =
+        button(
+          `obstacle-finish:${o.id}`,
+          `<small data-obstacle-time="${o.id}">${time((o.removeEnd! - m.clock) / 1000)}</small><span>Finish ${gem} <i data-obstacle-finish-price>${price}</i></span><small class="context-quote-note" data-obstacle-finish-note>${short ? 'Need gems' : ''}</small>`,
+          `game-btn ${short ? 'stone' : 'green'}`,
+          `data-obstacle-finish data-quote-state="${short ? 'short' : 'ready'}" ${short ? 'disabled' : ''} aria-label="${html(label)}" aria-description="${html(reason)}" title="${html(reason)}"`,
+        ) +
+        button(
+          `obstacle-cancel:${o.id}`,
+          `<span>${icon('X', 18)} Cancel clearing</span><small>Refund ${resource(d.resource)} ${n(d.cost)}</small>`,
+          'game-btn stone',
+          `aria-label="Cancel clearing ${html(d.name)}" aria-description="Refund ${n(d.cost)} ${GEM_TEXTS[d.resource]}"`,
+        );
+    } else {
+      const quote = shopPurchasePresentation({
+        resource: d.resource,
+        cost: d.cost,
+        balance: m.state[d.resource],
+        capacity: m.resourceCap(d.resource),
+      });
+      const note =
+        quote.state === 'storage'
+          ? 'Upgrade storage'
+          : quote.state === 'short'
+            ? `Need ${GEM_TEXTS[d.resource]}`
+            : '';
+      const reason =
+        quote.state === 'storage'
+          ? 'Upgrade storage to hold the removal cost.'
+          : quote.state === 'short'
+            ? `Not enough ${GEM_TEXTS[d.resource]} — review a gem offer.`
+            : 'Clear without using a builder.';
+      actions =
+        button(
+          `obstacle-remove:${o.id}`,
+          `<span>${icon('Axe', 18)} Remove</span>${this.contextQuoteFacts(d)}${note ? `<small class="context-quote-note">${note}</small>` : ''}`,
+          `game-btn ${quote.state === 'ready' ? 'green' : 'stone'}`,
+          `data-quote-state="${quote.state}" ${quote.canPurchase ? '' : 'disabled'} aria-label="Remove ${html(d.name)}" aria-description="${html(reason)}" title="${html(reason)}"`,
+        ) +
+        (o.movable
+          ? button(
+              `obstacle-move:${o.id}`,
+              `<span>${icon('Move', 18)} Move</span><small>Free move</small>`,
+              'game-btn blue',
+              `aria-label="Move ${html(d.name)}"`,
+            )
+          : shovels
+            ? button(
+                `obstacle-shovel:${o.id}`,
+                `<span>${icon('Move', 18)} Use Shovel</span><small>1 of ${shovels} held</small>`,
+                'game-btn blue',
+                'aria-label="Make movable with a Shovel of Obstacles" aria-description="Uses one Shovel and makes this obstacle permanently movable" title="Use one Shovel to permanently unlock movement"',
+              )
+            : '');
+    }
+    return `<section class="building-context obstacle-context world-object-context" data-anchor="${-o.id}" data-object-kind="${o.kind}" data-object-state="${state}" aria-label="${html(d.name)} obstacle controls"><img class="context-art" src="/${d.art.path}" alt=""><div class="context-info"><small>OBSTACLE</small><h2>${d.name}</h2><span>${d.size}×${d.size} tiles · No builder needed</span><small class="object-meta">${reward}</small><small class="context-job-label">${status}</small>${progress}</div><div class="context-actions">${actions}</div><button class="context-close" data-action="cancel" aria-label="Close obstacle">${icon('X', 18)}</button></section>`;
   }
   private context() {
     const m = this.model;
+    if (this.stashConfirm !== null && m.selectedDecoration?.id !== this.stashConfirm)
+      this.stashConfirm = null;
     // The card can appear over the finger before the first move on compact screens.
     if (m.battle || m.holdingBuildingForEdit) return '';
     if (m.wallMove) return this.wallMoveContext();
@@ -4334,9 +4494,7 @@ export class HUD {
     const b = m.state.buildings.find((v) => v.id === m.selected);
     if (!b) {
       const o = m.selectedObstacle;
-      if (!o) return '';
-      const d = OBSTACLES[o.kind];
-      return `<div class="building-context obstacle-context" data-anchor="${-o.id}"><img class="context-art" src="/${d.art.path}" alt=""><div class="context-info"><small>OBSTACLE</small><h2>${d.name}</h2><span>${d.size}×${d.size} tiles</span></div><div class="context-actions">${o.removeEnd ? button(`obstacle-finish:${o.id}`, `<small data-obstacle-time="${o.id}">${time((o.removeEnd - m.clock) / 1000)}</small><span>Finish ${gem} ${m.finishCost({ upgradeEnd: o.removeEnd } as Building)}</span>`) + button(`obstacle-cancel:${o.id}`, `${icon('X', 18)} Cancel`, 'game-btn stone') : button(`obstacle-remove:${o.id}`, `<span>${icon('Axe', 18)} Remove</span><small>${resource(d.resource)} ${n(d.cost)} · ${d.seconds}s</small>`, `game-btn ${m.state[d.resource] < d.cost ? 'stone' : 'green'}`)}${o.removeEnd ? '' : o.movable ? button(`obstacle-move:${o.id}`, `${icon('Move', 18)} Move`, 'game-btn blue') : m.magicItemCount('shovel-of-obstacles') ? button(`obstacle-shovel:${o.id}`, `${icon('Move', 18)} Shovel`, 'game-btn blue', 'aria-label="Make movable with a Shovel of Obstacles"') : ''}</div><button class="context-close" data-action="cancel" aria-label="Close obstacle">${icon('X', 18)}</button></div>`;
+      return o ? this.obstacleContext(o) : '';
     }
     const rotate =
       b.kind === 'inferno' && !b.constructing
@@ -7702,7 +7860,33 @@ export class HUD {
       const byId = new Map(m.obstacles.map((o) => [o.id, o]));
       for (const el of refs.obstacleTimes) {
         const o = byId.get(Number(el.dataset.obstacleTime));
-        if (o?.removeEnd) setText(el, time((o.removeEnd - m.clock) / 1000));
+        if (o?.removeEnd) {
+          setText(el, time((o.removeEnd - m.clock) / 1000));
+          const finish = el.closest<HTMLButtonElement>('[data-obstacle-finish]');
+          if (finish) {
+            const { price, short, reason, label } = this.obstacleFinishView(o);
+            if (finish.disabled !== short) finish.disabled = short;
+            if (finish.dataset.quoteState !== (short ? 'short' : 'ready'))
+              finish.dataset.quoteState = short ? 'short' : 'ready';
+            finish.classList.toggle('stone', short);
+            finish.classList.toggle('green', !short);
+            setText(finish.querySelector('[data-obstacle-finish-price]'), String(price));
+            setText(finish.querySelector('[data-obstacle-finish-note]'), short ? 'Need gems' : '');
+            for (const [key, value] of [
+              ['aria-label', label],
+              ['aria-description', reason],
+              ['title', reason],
+            ])
+              if (finish.getAttribute(key) !== value) finish.setAttribute(key, value);
+          }
+          const progress = finish
+            ?.closest('.world-object-context')
+            ?.querySelector<HTMLProgressElement>('[data-obstacle-progress]');
+          if (progress) {
+            const value = this.obstacleProgress(o);
+            if (progress.value !== value) progress.value = value;
+          }
+        }
       }
     }
     if (refs.upgrades.length || refs.finishes.length) {

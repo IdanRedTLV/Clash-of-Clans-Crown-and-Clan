@@ -1403,7 +1403,7 @@
 
 /* Selected-building cards: keep the anchor but give the action row a real
    wrapping boundary. The close button occupies its own finger-sized column. */
-.building-context.selected-building {
+.building-context:is(.selected-building, .world-object-context) {
   display: grid;
   grid-template-columns: 64px minmax(100px, 180px) minmax(0, 1fr) 44px;
   width: max-content;
@@ -1423,7 +1423,7 @@
   gap: 8px 12px;
   padding: 10px 12px;
 }
-.selected-building > .context-art {
+:is(.selected-building, .world-object-context) > .context-art {
   grid-column: 1;
   grid-row: 1;
   width: 64px;
@@ -1431,29 +1431,29 @@
   max-width: 100%;
   margin: 0;
 }
-.selected-building > .context-info {
+:is(.selected-building, .world-object-context) > .context-info {
   grid-column: 2;
   grid-row: 1;
   min-width: 0;
   white-space: normal;
 }
-.selected-building .context-info h2 {
+:is(.selected-building, .world-object-context) .context-info h2 {
   font-size: 18px;
   line-height: 1.12;
   overflow-wrap: anywhere;
 }
-.selected-building .context-info > small {
+:is(.selected-building, .world-object-context) .context-info > small {
   font-size: 9px;
 }
-.selected-building .context-info > span {
+:is(.selected-building, .world-object-context) .context-info > span {
   flex-wrap: wrap;
   font-size: 11px;
   line-height: 1.2;
 }
-.selected-building .context-info > span > svg {
+:is(.selected-building, .world-object-context) .context-info > span > svg {
   flex: 0 0 auto;
 }
-.selected-building > .context-actions {
+:is(.selected-building, .world-object-context) > .context-actions {
   grid-column: 3;
   grid-row: 1;
   display: flex;
@@ -1464,7 +1464,7 @@
   max-width: 100%;
   gap: 6px;
 }
-.selected-building > .context-close {
+:is(.selected-building, .world-object-context) > .context-close {
   grid-column: 4;
   grid-row: 1;
   position: static;
@@ -1480,11 +1480,12 @@
   color: #5d4f35;
   background: #f8f0dc;
 }
-.building-context.selected-building:not(.wall-context) > .context-close::after {
+.building-context:is(.selected-building, .world-object-context):not(.wall-context)
+  > .context-close::after {
   content: none;
   display: none;
 }
-.selected-building .context-actions .game-btn {
+:is(.selected-building, .world-object-context) .context-actions .game-btn {
   min-width: 44px;
   max-width: 100%;
   white-space: normal;
@@ -1495,51 +1496,51 @@
   min-height: 48px;
   text-align: center;
 }
-.selected-building .context-actions .game-btn > span {
+:is(.selected-building, .world-object-context) .context-actions .game-btn > span {
   justify-content: center;
   min-width: 0;
   max-width: 100%;
   flex-wrap: wrap;
 }
-.selected-building .context-actions .game-btn > span > svg,
-.selected-building .context-actions .game-btn > small svg {
+:is(.selected-building, .world-object-context) .context-actions .game-btn > span > svg,
+:is(.selected-building, .world-object-context) .context-actions .game-btn > small svg {
   flex-shrink: 0;
 }
-.selected-building .context-actions .game-btn > small {
+:is(.selected-building, .world-object-context) .context-actions .game-btn > small {
   max-width: 100%;
   font-size: 10px;
   line-height: 1.15;
   flex-wrap: wrap;
   justify-content: center;
 }
-.selected-building .upgrade-control {
+:is(.selected-building, .world-object-context) .upgrade-control {
   min-width: 0;
   width: max-content;
   max-width: min(228px, 100%);
 }
-.selected-building .upgrade-control > button {
+:is(.selected-building, .world-object-context) .upgrade-control > button {
   width: 100%;
 }
-.selected-building .upgrade-facts {
+:is(.selected-building, .world-object-context) .upgrade-facts {
   flex-wrap: wrap;
   justify-content: center;
   gap: 3px 6px;
   white-space: normal;
 }
-.selected-building .upgrade-facts > span {
+:is(.selected-building, .world-object-context) .upgrade-facts > span {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   white-space: nowrap;
   gap: 3px;
 }
-.selected-building .upgrade-blocker {
+:is(.selected-building, .world-object-context) .upgrade-blocker {
   display: block;
   font-size: 11px;
   text-align: left;
   overflow-wrap: anywhere;
 }
-.selected-building .upgrade-blocker .replay-link {
+:is(.selected-building, .world-object-context) .upgrade-blocker .replay-link {
   display: inline-flex;
   align-items: center;
   min-height: 32px;
@@ -1549,14 +1550,14 @@
   white-space: normal;
   text-decoration: underline;
 }
-.selected-building .context-cap {
+:is(.selected-building, .world-object-context) .context-cap {
   max-width: 100%;
   white-space: normal;
   line-height: 1.2;
   font-size: 13px;
   text-align: center;
 }
-.selected-building .context-job-label {
+:is(.selected-building, .world-object-context) .context-job-label {
   display: block;
   margin-top: 5px;
   font-size: 11px;
@@ -1572,14 +1573,14 @@
   margin-top: 4px;
   accent-color: #437c47;
 }
-.selected-building .context-quote-note {
+:is(.selected-building, .world-object-context) .context-quote-note {
   font-size: 10px;
   font-weight: 800;
 }
-.selected-building .context-quote-note:empty {
+:is(.selected-building, .world-object-context) .context-quote-note:empty {
   display: none;
 }
-.selected-building .context-collect small {
+:is(.selected-building, .world-object-context) .context-collect small {
   font-weight: 800;
 }
 
@@ -1620,7 +1621,7 @@
 }
 
 @media (max-width: 700px) and (orientation: portrait) {
-  .building-context.selected-building {
+  .building-context:is(.selected-building, .world-object-context) {
     width: calc(
       100vw - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right))
     );
@@ -1628,49 +1629,98 @@
     padding: 10px;
     gap: 6px 9px;
   }
-  .selected-building > .context-art {
+  :is(.selected-building, .world-object-context) > .context-art {
     width: 52px;
     height: 58px;
   }
-  .selected-building > .context-close {
+  :is(.selected-building, .world-object-context) > .context-close {
     grid-column: 3;
   }
-  .selected-building > .context-actions {
+  :is(.selected-building, .world-object-context) > .context-actions {
     grid-column: 1 / -1;
     grid-row: 2;
     border-top: 1px solid var(--ui-line);
     padding-top: 7px;
   }
-  .selected-building .context-actions .game-btn {
+  :is(.selected-building, .world-object-context) .context-actions .game-btn {
     padding-inline: 7px;
   }
 }
 /* Short landscape needs a single compact header/actions row, not truncated
    controls. Wrapped actions take a second line inside the same bounded card. */
 @media (max-height: 550px) and (orientation: landscape) {
-  .building-context.selected-building {
+  .building-context:is(.selected-building, .world-object-context) {
     grid-template-columns: 48px minmax(80px, 126px) minmax(0, 1fr) 44px;
     gap: 5px 7px;
     padding: 7px 8px;
   }
-  .selected-building > .context-art {
+  :is(.selected-building, .world-object-context) > .context-art {
     width: 48px;
     height: 57px;
   }
-  .selected-building .context-info h2 {
+  :is(.selected-building, .world-object-context) .context-info h2 {
     font-size: 16px;
   }
-  .selected-building .context-info > span {
+  :is(.selected-building, .world-object-context) .context-info > span {
     font-size: 10px;
   }
-  .selected-building .context-actions .game-btn {
+  :is(.selected-building, .world-object-context) .context-actions .game-btn {
     padding: 4px 6px;
     min-height: 44px;
   }
-  .selected-building .context-actions .game-btn > small {
+  :is(.selected-building, .world-object-context) .context-actions .game-btn > small {
     font-size: 9px;
   }
-  .selected-building .upgrade-control {
+  :is(.selected-building, .world-object-context) .upgrade-control {
     max-width: min(205px, 100%);
   }
+}
+
+/* Map objects reuse the bounded building card; the stash copy gets a full
+   line rather than squeezing into the narrow header column. */
+.world-object-context .object-meta,
+.world-object-context .context-job-label {
+  display: block;
+  letter-spacing: 0;
+  white-space: normal;
+  line-height: 1.2;
+  font-size: 10px;
+  margin-top: 4px;
+}
+.world-object-context .object-meta {
+  color: var(--ui-muted);
+}
+.object-confirmation-copy {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin: 0;
+  padding: 7px 9px;
+  min-width: 0;
+  background: #ded2b6;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.building-context.world-object-context[data-object-state='confirm-stash'] {
+  grid-template-columns: 54px minmax(0, 1fr) 44px;
+  width: min(
+    440px,
+    calc(100vw - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right)))
+  );
+  gap: 6px 10px;
+}
+.world-object-context[data-object-state='confirm-stash'] > .context-close {
+  grid-column: 3;
+}
+.world-object-context[data-object-state='confirm-stash'] > .context-actions {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.world-object-context[data-object-state='confirm-stash'] > .context-actions > button {
+  flex: 1 1 0;
+}
+.world-object-context[data-object-state='confirm-stash'] > .context-art {
+  width: 54px;
+  height: 56px;
 }

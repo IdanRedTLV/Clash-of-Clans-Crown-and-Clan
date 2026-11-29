@@ -22,7 +22,7 @@ unverified native screen is described as an exact match.
 | 03 | Shop drawer — all seven category tabs and purchase/merge tile states | Complete |
 | 04 | Army drawer — every troop/spell family, filters, shortcuts and preparation states | Complete |
 | 05 | Selected building controls — all building kinds, upgrade and mode states | Complete |
-| 06 | Obstacle and decoration context controls | Pending |
+| 06 | Obstacle and decoration context controls | Complete |
 | 07 | Placement and move previews, cancel/error states | Pending |
 | 08 | Edit village mode, wall rows, undo/redo | Pending |
 | 09 | Buildings list | Pending |
@@ -316,3 +316,49 @@ production build was not rerun in this individual iteration.
 Commit: `Refine selected building controls and upgrade states`.
 
 **Next:** 06 — Obstacle and decoration context controls.
+
+
+### 06 — Obstacle and decoration context controls
+
+This pass covers the selection cards, active removal and stash confirmation
+for the obstacle and decoration catalogs, with requirements checked against
+retained REA findings, [obstacle behavior](OBSTACLES.md),
+[decoration behavior](DECORATIONS.md) and the live simulation.
+
+- Obstacle cards describe the actual clearing price, duration, gem reward
+  category, movement restriction and Shovel count. Removal does not claim
+  a builder. A resource shortfall that fits storage opens the gem review and
+  returns to the selected obstacle when canceled; an impossible storage
+  requirement is disabled. Movable obstacles explicitly offer a free move.
+- An active removal shows completion progress, remaining time, the live
+  finish-gem quote and the exact cancellation refund. Finish eligibility
+  changes with the quote and available Gems without replacing the card.
+- Decoration cards show footprint, ownership limit, stored count and free
+  movement. Stash confirmation wraps into a dedicated row. Escape, Cancel,
+  Close and changing selection all clear the confirmation; only an explicit
+  confirmation on the current decoration can stash it. The Shop shortcut
+  remains available for free replacement.
+- Both kinds use the bounded context layout, including a full-size close
+  button, 44-pixel physical targets and safe-area-aware positioning. Toast
+  positioning now also protects the selected decoration card. The baseline
+  had two long stash confirmation samples extending beyond their card and
+  1,345 button observations with physical dimensions below 44 pixels (some
+  had an extended pseudo-element hit area).
+
+**Verified:** 925 card observations across 23 obstacle entries (including
+legacy aliases), seven obstacle state profiles, 12 decoration kinds and two
+states at each of the five audit sizes. The 2,430 button observations span
+ten action families. All sampled controls fit, all enabled targets are
+reachable, and no sampled card has content overflow. Seventeen distinct
+focused Chromium cases passed, including five new object-context cases,
+eleven existing movement, regrowth, clearing and decoration regressions,
+and the 50-building context geometry regression. The live clearing test
+was repeated using simulation ticks. Thirty-five unit tests passed, along
+with TypeScript and documentation links. Comparison screenshots and audit
+JSON are in `output/ui-page-iterations/06-objects/`. No simulation rules or
+new assets were added; the production build was not rerun. Visual and text
+parity with the original native game has not been established.
+
+Commit: `Refine obstacle and decoration context controls`.
+
+**Next:** 07 — Placement and move previews, cancel and error states.
