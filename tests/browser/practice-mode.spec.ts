@@ -17,7 +17,7 @@ async function boot(page: Page, townhall: number) {
     m.changed();
   }, townhall);
   await page.locator('[data-action="campaign"]').first().tap();
-  await expect(page.locator('#modal-title')).toHaveText('The Goblin Valley');
+  await expect(page.locator('#modal-title')).toHaveText('Campaign');
 }
 
 test('a Practice level attacks with its own army and leaves the camps alone', async ({

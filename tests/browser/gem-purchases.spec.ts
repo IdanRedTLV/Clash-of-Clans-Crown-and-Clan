@@ -179,7 +179,8 @@ test.describe('early Laboratory research on a compact phone', () => {
     await page.locator('.shortfall-body [data-action="close"]').tap();
     expect(await read()).toEqual(before);
 
-    await openResearch();
+    await expect(page.locator('.research-body')).toBeVisible();
+    await expect(start).toBeFocused();
     await start.tap();
     await buy.tap();
     const paid = await read();

@@ -328,6 +328,65 @@ type Panel =
   | null;
 /** Shop and army live in a bottom sheet so the village stays visible and clickable. */
 type Drawer = 'shop' | 'army' | null;
+// One location label for each game window, rather than repeating the game's logo
+// on every modal. Keep this exhaustive as new gameplay destinations are added.
+const PANEL_SECTION: Record<NonNullable<Panel>, string> = {
+  'magic-items': 'Village · Inventory',
+  trader: 'Village · Market',
+  'trader-equipment': 'Village · Market',
+  shortfall: 'Village · Resources',
+  treasure: 'Village · Resources',
+  builders: 'Village · Builders',
+  treasury: 'Village · Resources',
+  starter: 'Progress · Rewards',
+  blacksmith: 'Army · Equipment',
+  heroes: 'Army · Heroes',
+  journey: 'Progress · Heroes',
+  crafting: 'Village · Defenses',
+  helpers: 'Village · Builders',
+  pets: 'Army · Companions',
+  progression: 'Progress · Town Hall',
+  research: 'Army · Research',
+  campaign: 'Attack · Campaign',
+  'campaign-scout': 'Attack · Scout',
+  'practice-cargo': 'Attack · Practice',
+  settings: 'Options',
+  'import-confirm': 'Options · Village backup',
+  buildings: 'Village · Buildings',
+  achievements: 'Progress · Achievements',
+  'star-bonus': 'Progress · Rewards',
+  help: 'Village · Guide',
+  info: 'Village · Buildings',
+  layouts: 'Village · Layout editor',
+  surrender: 'Attack · Confirm',
+  'troop-info': 'Army · Troops',
+  'spell-info': 'Army · Spells',
+  'army-presets': 'Army · Quick armies',
+  cookbook: 'Army · Quick armies',
+  'recipe-confirm': 'Army · Confirm',
+  'merge-confirm': 'Village · Confirm',
+  'battle-log': 'Attack · Battle log',
+};
+// Regular detail links have a local Back action. Tabs and confirmation flows
+// already own their return behavior and are not treated as new destinations.
+const PANEL_DETAIL_LINKS: Partial<Record<NonNullable<Panel>, readonly NonNullable<Panel>[]>> = {
+  'spell-info': ['research'],
+  research: ['progression'],
+  heroes: ['blacksmith', 'pets'],
+  achievements: ['starter'],
+  'magic-items': ['trader'],
+  trader: ['trader-equipment', 'magic-items'],
+  'trader-equipment': ['trader'],
+};
+// A paid merge consumes its reviewed inputs and returns to the map; it is
+// deliberately not a resumable detail screen.
+const SHORTFALL_RETURN_PANELS = new Set<NonNullable<Panel>>([
+  'info',
+  'research',
+  'heroes',
+  'pets',
+  'crafting',
+]);
 const n = (v: number) => Math.floor(v).toLocaleString('en-US');
 /** A guide step's words: the client's <cRRGGBB>…</c> colours as spans, everything else text. */
 const guideMarkup = (text: string) =>
@@ -424,13 +483,22 @@ const helperJobId = (t: HelperTarget) =>
 const button = (action: string, label: string, cls = 'game-btn green', extra = '') =>
   `<button class="${cls}" data-action="${action}" ${extra}>${label}</button>`;
 /**
- * One Army drawer action. Narrow screens show only the icon (see .modern-army-actions in the
- * stylesheet) so the troop catalog keeps the width; the label stays for tooltips and readers.
+ * Compact labels remain visible on tall phones; the shortest views keep icon-only
+ * controls to protect the catalog. The full name stays available to assistive tech.
  */
+const ARMY_ACTION_SHORT_LABEL: Record<string, string> = {
+  heroes: 'Heroes',
+  progression: 'Levels',
+  'army-presets': 'Presets',
+  retrain: 'Last',
+  research: 'Lab',
+  practice: 'Practice',
+  'clear-army': 'Clear',
+};
 const armyAction = (action: string, glyph: string, label: string, tone: string, disabled = false) =>
   button(
     action,
-    `${icon(glyph, 17)}<span class="army-action-label">${label}</span>`,
+    `${icon(glyph, 17)}<span class="army-action-label">${label}</span><span class="army-action-compact" aria-hidden="true">${ARMY_ACTION_SHORT_LABEL[action] ?? label}</span>`,
     `game-btn ${tone}`,
     `title="${label}" aria-label="${label}"${disabled ? ' disabled' : ''}`,
   );
@@ -625,25 +693,25 @@ const TUTORIAL: {
     done: (m) => !!m.state.goblinRaidSeen || m.state.stats.raids > 0,
   },
   {
-    title: 'Collect what your village made',
+    title: 'Collect resources',
     body: 'Tap Collect, or any bubble floating over a mine.',
     target: '.collect-btn',
     done: (m) => m.state.stats.collected > 0,
   },
   {
-    title: 'Put up a new building',
+    title: 'Place a building',
     body: 'Open the Shop and drag a building onto clear ground.',
     target: '.shop-btn',
     done: (m) => (m.state.stats.built ?? 0) > 0,
   },
   {
-    title: 'Train a troop',
+    title: 'Prepare troops',
     body: 'Open Army and add a troop. Preparation is free and instant.',
     target: '.train-add',
     done: (m) => (m.state.stats.trained ?? 0) > 0,
   },
   {
-    title: 'Raid the valley',
+    title: 'Attack a village',
     body: 'Tap Attack! and earn a star in Payback, the first Goblin village.',
     target: '.attack-btn',
     done: (m) => m.goblinStars > 0 || m.state.stars.some((stars) => stars > 0),
@@ -659,6 +727,13 @@ type FocusMark = {
   action?: string;
   index: number;
   selection?: [number, number, 'forward' | 'backward' | 'none'];
+};
+/** View state, separate from the simulation/save and from a dialog's outer launcher. */
+type PanelReturn = {
+  panel: NonNullable<Panel>;
+  scroll: [number, number];
+  focus: FocusMark | null;
+  selected: number | null;
 };
 function focusMark(el: Element | null): FocusMark | null {
   if (!(el instanceof HTMLElement) || el === document.body) return null;
@@ -882,7 +957,8 @@ export class HUD {
   /** The control that opened the current drawer, focused again when it closes. */
   private drawerLauncher: FocusMark | null = null;
   private drawerBefore: { panel: Drawer; left: number; top: number } | null = null;
-  private upgradeInfoReturn?: { building: number; scroll: number; focus: FocusMark | null };
+  private panelTrail: PanelReturn[] = [];
+  private shortfallReturn?: PanelReturn;
   private actionSource: HTMLElement | null = null;
   private dragging = false;
   private cancelDrawerDrag: (() => void) | null = null;
@@ -1388,24 +1464,72 @@ export class HUD {
     if (overflow > 0) list.scrollTop += overflow;
     attack.focus({ preventScroll: true });
   }
-  private show(panel: Panel) {
+  private capturePanel(panel: NonNullable<Panel>): PanelReturn {
+    const body = this.modalEl.querySelector('.modal-body');
+    return {
+      panel,
+      scroll: [body?.scrollLeft ?? 0, body?.scrollTop ?? 0],
+      focus: focusMark(this.actionSource ?? document.activeElement),
+      selected: this.model.selected,
+    };
+  }
+  private restorePanel(previous: PanelReturn) {
+    this.model.selected =
+      previous.selected !== null &&
+      this.model.state.buildings.some((building) => building.id === previous.selected)
+        ? previous.selected
+        : null;
+    this.show(previous.panel, true);
+    this.modalEl.querySelector('.modal-body')?.scrollTo(...previous.scroll);
+    restoreFocusMark(previous.focus);
+  }
+  private panelBack() {
+    const previous = this.panelTrail.pop();
+    if (previous && !this.model.battle) this.restorePanel(previous);
+  }
+  private show(panel: Panel, returning = false) {
+    if (!returning && panel !== this.panel) {
+      const parent = this.panel;
+      if (
+        panel &&
+        parent &&
+        this.actionSource &&
+        this.modalEl.contains(this.actionSource) &&
+        PANEL_DETAIL_LINKS[parent]?.includes(panel)
+      ) {
+        // A reciprocal link returns to the earlier view instead of building
+        // an unbounded history when moving between related market pages.
+        const ancestor = this.panelTrail.findIndex((entry) => entry.panel === panel);
+        if (ancestor >= 0) {
+          const previous = this.panelTrail[ancestor];
+          this.panelTrail.length = ancestor;
+          this.restorePanel(previous);
+          return;
+        }
+        this.panelTrail.push(this.capturePanel(parent));
+      } else if (panel !== 'shortfall') {
+        this.panelTrail = [];
+      }
+    }
     this.superCancelConfirm = null;
     if (panel !== 'heroes') this.heroCancelConfirm = null;
+    if (panel !== 'blacksmith') this.nativeOrePurchase = null;
     this.rememberCampaign();
-    this.upgradeInfoReturn =
-      panel === 'shortfall' && this.panel === 'info' && this.model.selected !== null
-        ? {
-            building: this.model.selected,
-            scroll: this.modalEl.querySelector('.info-body')?.scrollTop ?? 0,
-            focus: focusMark(this.actionSource ?? document.activeElement),
-          }
+    this.shortfallReturn =
+      panel === 'shortfall' &&
+      this.panel &&
+      SHORTFALL_RETURN_PANELS.has(this.panel) &&
+      !this.model.battle
+        ? this.capturePanel(this.panel)
         : undefined;
     // Another panel replaces an unanswered gem offer.
     if (panel !== 'shortfall') this.model.shortfall = null;
     // Keep the selected building behind its Details or Hero Hall panel so the
     // same context and launcher are available when the panel closes.
     const preserveSelection =
-      panel === 'info' || (panel === 'heroes' && this.actionSource?.id === 'hero-hall-heroes');
+      returning ||
+      panel === 'info' ||
+      (panel === 'heroes' && this.actionSource?.id === 'hero-hall-heroes');
     const selected = this.model.selected;
     // Mouse/touch activation does not necessarily focus a button (notably in
     // WebKit). Remember the actual launcher before cancellation can redraw it.
@@ -1437,26 +1561,32 @@ export class HUD {
       this.returnToRecipe();
       return;
     }
+    if (this.panel === 'import-confirm') {
+      this.action('import-cancel');
+      return;
+    }
+    if (this.panel === 'blacksmith') this.nativeOrePurchase = null;
     this.superCancelConfirm = null;
     this.heroCancelConfirm = null;
     this.rememberCampaign();
     if (this.panel === 'shortfall') {
-      const previous = this.upgradeInfoReturn;
-      this.upgradeInfoReturn = undefined;
+      const previous = this.shortfallReturn;
+      this.shortfallReturn = undefined;
       this.model.dismissShortfall();
       if (
         previous &&
         !this.model.battle &&
-        this.model.state.buildings.some((building) => building.id === previous.building)
+        !this.model.placement &&
+        !this.model.decorationPlacement &&
+        (previous.panel !== 'info' ||
+          this.model.state.buildings.some((building) => building.id === previous.selected))
       ) {
-        this.model.selected = previous.building;
-        this.show('info');
-        this.modalEl.querySelector('.info-body')?.scrollTo(0, previous.scroll);
-        restoreFocusMark(previous.focus);
+        this.restorePanel(previous);
         return;
       }
     }
     if (this.panel === 'treasure') this.treasureConfirm = null;
+    this.panelTrail = [];
     this.panel = null;
     const previous = this.drawerBefore;
     this.drawerBefore = null;
@@ -1497,6 +1627,7 @@ export class HUD {
     if (!this.drawerPanel)
       this.drawerLauncher = focusMark(this.actionSource ?? document.activeElement);
     this.drawerPanel = drawer;
+    this.panelTrail = [];
     this.panel = null;
     this.drawerBefore = null;
     if (this.drawerPanel) this.model.cancel();
@@ -1679,12 +1810,18 @@ export class HUD {
         }
         break;
       case 'native-item':
-      case 'native-slot':
+      case 'native-slot': {
+        const fromOtherWindow = this.panel !== 'blacksmith';
         this.nativeOrePurchase = null;
         if (validItem(arg)) this.inspectedSmithHero = itemHero(arg);
         this.inspectedNativeItem = arg;
         this.show('blacksmith');
+        // A link from a hero's equipped item opens that item's details rather
+        // than leaving the player to find it below the equipment catalog.
+        if (fromOtherWindow && verb === 'native-slot')
+          this.modalEl.querySelector('.equipment-detail')?.scrollIntoView({ block: 'start' });
         break;
+      }
       case 'native-equip': {
         const [slug, rawSlot] = arg.split(',');
         if (Number(rawSlot) <= 1) m.equipItem(this.inspectedSmithHero, slug, Number(rawSlot));
@@ -1724,6 +1861,9 @@ export class HUD {
         break;
       case 'close':
         this.closePanel();
+        break;
+      case 'panel-back':
+        this.panelBack();
         break;
       case 'treasure-pack': {
         const [resource, share] = arg.split(',');
@@ -3317,12 +3457,9 @@ export class HUD {
           el.style.animation = 'none';
         });
       this.modalMarkup = modalMarkup;
-      // A newly opened Scout or Starter Pass starts at the top of its own content.
-      const scroll =
-        !updatingOpenDialog && (this.panel === 'starter' || this.panel === 'campaign-scout')
-          ? 0
-          : modalScroll;
-      root.querySelector('.modal-body')?.scrollTo(0, scroll);
+      // A different window starts at its own beginning; a live update must
+      // not move the reader. Back/confirmation routes restore their own view.
+      root.querySelector('.modal-body')?.scrollTo(0, updatingOpenDialog ? modalScroll : 0);
       rebuilt = true;
     }
     if (rebuilt) this.liveRefs = null;
@@ -3570,7 +3707,7 @@ export class HUD {
  <nav class="left-tools" aria-label="Village activities"><button class="square-btn" data-action="campaign" aria-label="Campaign map">${icon('Map', 29)}${NATIVE_CAMPAIGN.some((_, i) => !s.nativeCampaign?.stars[i] && this.model.campaignOpen(i) && !campaignPending(i)) ? '<span class="notification">!</span>' : ''}</button><button class="square-btn" data-action="achievements" aria-label="Achievements${this.awardsReady ? `, ${this.awardsReady} ready to claim` : ''}">${icon('Trophy', 27)}<span class="tool-label">Awards</span>${this.awardsReady ? `<span class="notification">${this.awardsReady}</span>` : ''}</button><button class="square-btn" data-action="edit" aria-label="Edit village layout">${icon('Pencil', 25)}<span class="tool-label">Edit</span></button><button class="square-btn" data-action="battle-log" aria-label="Battle log">${icon('ScrollText', 27)}<span class="tool-label">Log</span></button></nav>
  <div class="right-tools"><button class="square-btn small native-settings-btn" data-action="settings" aria-label="Settings"><img class="native-settings-art" src="/assets/hud-native/settings.png" width="67" height="69" alt="" draggable="false"></button><div class="camera-tools"><button data-action="zoom-in" aria-label="Zoom in">${icon('Plus', 20)}</button><button data-action="recenter" aria-label="Center village">${icon('LocateFixed', 18)}</button><button data-action="zoom-out" aria-label="Zoom out">${icon('Minus', 20)}</button></div></div>
  <div class="village-caption"><span class="caption-line"></span> HOME VILLAGE <span class="caption-line"></span><small>Town Hall Level ${m.townhallLevel}</small></div>
- <div class="bottom-left"><button class="attack-btn" data-action="campaign"><img class="campaign-map-icon" src="/assets/hud-native/campaign.png" width="90" height="74" alt="" draggable="false"><span>Attack!</span><small>SINGLE PLAYER</small></button></div>
+ <div class="bottom-left"><button class="attack-btn" data-action="campaign"><img class="campaign-map-icon" src="/assets/hud-native/campaign.png" width="90" height="74" alt="" draggable="false"><span>Attack!</span><small>BATTLE MODES</small></button></div>
  <div class="bottom-center">${
    !m.selected && !m.placement && !this.drawerPanel
      ? `<div class="army-label"><span>${icon('UsersRound', 16)} YOUR ARMY</span><button data-action="army">${m.armySize}/${m.capacity} ${icon('ChevronRight', 14)}</button></div><div class="army-tray">${this.heroCard()}${TROOP_ORDER.filter(
@@ -4979,7 +5116,7 @@ export class HUD {
       </section>`
           : '<p class="hero-stats-note">Select an item to inspect it.</p>'
       }
-      <p class="ore-source-note">Ore comes from the Star Bonus (collect it under Your legacy), and missing ore can be purchased with gems during an upgrade. Hero’s Journey quests (Hero Hall, Town Hall 7+) open Ore Chests. Clan War rewards are not available in this village.</p>
+      <p class="ore-source-note">Ore comes from the Star Bonus (collect it under Achievements), and missing ore can be purchased with gems during an upgrade. Hero’s Journey quests (Hero Hall, Town Hall 7+) open Ore Chests. Clan War rewards are not available in this village.</p>
     </div>`;
   }
   /**
@@ -5063,7 +5200,7 @@ export class HUD {
     const body: Pick<DrawerParts, 'body' | 'items' | 'foot' | 'fills'> =
       this.drawerPanel === 'shop' ? this.shop() : this.army();
     const head = `<header class="drawer-head${this.drawerPanel === 'army' ? ' army-head' : ''}"><h2 tabindex="-1">${titles[this.drawerPanel]}</h2>${this.drawerPanel === 'shop' ? `<div class="shop-tabs" role="tablist" aria-label="Building category">${['All', 'Resources', 'Army', 'Defenses', 'Traps', DECORATION_TEXTS.shopTab, GEM_TEXTS.treasureTab].map((t) => button(`tab:${t}`, t, `tab ${this.tab === t ? 'active' : ''}`, `role="tab" aria-selected="${this.tab === t}"`)).join('')}</div>` : `<nav class="army-categories" aria-label="Army catalog">${button('army-jump:troops', `${icon('Tent', 17)}<span>Troops<b>${this.model.armySize + this.model.queuedSize}/${this.model.capacity}</b></span>`, 'army-category', `aria-label="Show troops, ${this.model.armySize + this.model.queuedSize} of ${this.model.capacity} housing spaces"`)}${button('army-jump:spells', `${icon('Sparkles', 17)}<span>Spells<b>${this.model.spellHousing}/${this.model.spellCapacity}</b></span>`, 'army-category', `aria-label="Show spells, ${this.model.spellHousing} of ${this.model.spellCapacity} housing spaces"`)}</nav>${this.armyFilters()}`}<button class="square-btn small close-btn" data-action="close-drawer" aria-label="Close">${icon('X', 22)}</button></header>`;
-    const open = `<section class="drawer-sheet" aria-label="${titles[this.drawerPanel]}">`;
+    const open = `<section class="drawer-sheet" data-drawer="${this.drawerPanel}" aria-label="${titles[this.drawerPanel]}">`;
     this.drawerParts = {
       open,
       head,
@@ -5271,7 +5408,7 @@ export class HUD {
       body: '<div class="drawer-body army-strip">',
       fills,
       items: [
-        `<div class="army-actions modern-army-actions" role="toolbar" aria-label="Army actions"><span class="army-ready-label">READY WHEN YOU ARE</span>${armyAction('heroes', 'ShieldCheck', 'Heroes', 'blue')}${armyAction('progression', 'Layers', 'Progression', 'stone')}${armyAction('army-presets', 'Save', 'Quick armies', 'green')}${armyAction('retrain', 'RotateCcw', 'Last army', 'stone', !m.state.lastArmy)}${armyAction('research', 'FlaskConical', 'Research', 'blue')}${armyAction('practice', 'Swords', 'Practice', 'blue', !m.armyReady)}${armyAction('clear-army', 'X', 'Clear army', 'stone', !(m.armySize || m.siegeCount || m.spellCount))}</div>`,
+        `<div class="army-actions modern-army-actions" role="toolbar" aria-label="Army actions"><span class="army-ready-label">ARMY TOOLS</span>${armyAction('heroes', 'ShieldCheck', 'Heroes', 'blue')}${armyAction('progression', 'Layers', 'Progression', 'stone')}${armyAction('army-presets', 'Save', 'Quick armies', 'green')}${armyAction('retrain', 'RotateCcw', 'Last army', 'stone', !m.state.lastArmy)}${armyAction('research', 'FlaskConical', 'Research', 'blue')}${armyAction('practice', 'Swords', 'Practice', 'blue', !m.armyReady)}${armyAction('clear-army', 'X', 'Clear army', 'stone', !(m.armySize || m.siegeCount || m.spellCount))}</div>`,
         ...troopTiles,
         ...(troopTiles.length && spellTiles.length
           ? ['<span class="tray-divider tall"></span>']
@@ -5312,53 +5449,53 @@ export class HUD {
       helpers: 'Helper Hut',
       pets: 'Pet House',
       progression: 'Town Hall progression',
-      research: 'The laboratory',
-      campaign: 'The Goblin Valley',
+      research: 'Laboratory',
+      campaign: 'Campaign',
       'campaign-scout': 'Scout village',
       'practice-cargo': 'Practice siege cargo',
       settings: 'Settings',
       'import-confirm': 'Replace this village?',
       buildings: 'Buildings',
-      achievements: 'Your legacy',
-      help: 'Welcome, Chief',
+      achievements: 'Achievements',
+      help: 'How to play',
       info: 'Building details',
       layouts: 'Saved layouts',
       surrender: 'End this battle?',
     };
     const subtitles: Record<string, string> = {
-      'troop-info': 'Know your troops. Plan your attack.',
-      'spell-info': 'Place each spell where it makes the difference.',
-      'army-presets': 'Save a composition. Be ready in one tap.',
+      'troop-info': 'Troop stats, abilities and upgrade requirements.',
+      'spell-info': 'Spell effects, targets and upgrade requirements.',
+      'army-presets': 'Save and equip army compositions.',
       cookbook: ARMY_RECIPE_TEXTS.info,
       'recipe-confirm': ARMY_RECIPE_TEXTS.autofix,
       'merge-confirm': 'Check the two defenses and the cost before starting.',
-      'battle-log': 'Your last twenty attacks, kept with your village.',
+      'battle-log': 'Review your last 20 attacks and watch replays.',
       blacksmith: 'Equip your heroes and upgrade their abilities.',
-      heroes: 'A champion for every attack.',
-      journey: 'Every hero level moves you along the track.',
-      'magic-items': 'Kept in your Town Hall. Use them, or cash them in for gems.',
+      heroes: 'Upgrade heroes and choose your attack lineup.',
+      journey: 'Earn rewards as your heroes gain levels.',
+      'magic-items': 'Use stored Magic items or sell them for gems.',
       trader: `New deals in ${time((traderWeekEnds(this.model.clock) - this.model.clock) / 1000)}!`,
       'trader-equipment': `Permanent level 1 unlocks · ${n(EPIC_ITEM_GEMS)} gems each`,
       treasury: 'Star Bonus loot, kept safe in your Clan Castle.',
-      shortfall: 'Gems complete the price, then it goes ahead.',
-      treasure: 'Straight into your storages.',
+      shortfall: 'Confirm the gem cost for the missing resources.',
+      treasure: 'Buy resources for your village storages.',
       builders: BUILDER_MENU_TEXTS.hint,
       starter: STARTER_END_TEXT,
-      crafting: 'One platform, three defenses. Switch any time.',
+      crafting: 'Choose a defense and upgrade its modules.',
       helpers: 'Assign Helpers to jobs around the village.',
-      pets: 'A companion for every hero.',
+      pets: 'Research pets and assign them to heroes.',
       progression: 'See what each Town Hall unlocks.',
-      research: 'A little elixir. A stronger army.',
-      campaign: 'Beyond the forest, a whole valley is waiting.',
+      research: 'Research permanent troop and spell upgrades.',
+      campaign: 'Choose a village to raid, or select another battle mode.',
       'campaign-scout': 'Study the layout before you attack.',
       'practice-cargo': 'Local loadout for one practice battle. Your village army is kept.',
-      settings: 'Make yourself at home.',
+      settings: 'Audio, display and village backups.',
       'import-confirm': 'Check the backup before it replaces your village.',
       buildings: 'Every building in your village, for keyboard and screen reader play.',
-      achievements: 'Small victories. A growing legend.',
-      help: 'Your village. Your army. Your adventure.',
-      info: 'What this level gives you, and what the next one adds.',
-      layouts: 'Three slots. Rearrange freely, restore instantly.',
+      achievements: 'Track progress and collect achievement rewards.',
+      help: 'Build, prepare an army and attack.',
+      info: 'Current stats and next-level upgrades.',
+      layouts: 'Save or restore one of your three village layouts.',
       surrender: this.model.battle?.practice
         ? 'Your village and army are safe.'
         : 'Your loot so far is kept.',
@@ -5429,7 +5566,19 @@ export class HUD {
                                                                     : this.panel === 'merge-confirm'
                                                                       ? this.mergePreview()
                                                                       : this.help();
-    return `<div class="modal-backdrop"><section class="modal ${this.panel === 'campaign' ? 'campaign-modal' : ''} ${this.panel === 'surrender' ? 'small-modal' : this.panel === 'blacksmith' ? 'blacksmith-modal' : ''}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><header class="modal-header"><div><small>CROWN & CLAN</small><h1 id="modal-title">${titles[this.panel!]}</h1><p>${subtitles[this.panel!]}</p></div><button class="square-btn small close-btn" data-action="close" aria-label="Close dialog">${icon('X', 25)}</button></header>${content}</section></div>`;
+    const parent = this.panelTrail.at(-1);
+    const back =
+      parent && PANEL_DETAIL_LINKS[parent.panel]?.includes(this.panel!)
+        ? button(
+            'panel-back',
+            icon('ArrowLeft', 21),
+            'square-btn small panel-back-btn',
+            `aria-label="Back to ${html(titles[parent.panel])}" title="Back to ${html(titles[parent.panel])}"`,
+          )
+        : '';
+    const close = `<button class="square-btn small close-btn" data-action="close" aria-label="Close dialog">${icon('X', 25)}</button>`;
+    const controls = back ? `<div class="modal-header-actions">${back}${close}</div>` : close;
+    return `<div class="modal-backdrop"><section class="modal ${this.panel === 'campaign' ? 'campaign-modal' : ''} ${this.panel === 'surrender' ? 'small-modal' : this.panel === 'blacksmith' ? 'blacksmith-modal' : ''}" data-panel="${this.panel}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><header class="modal-header"><div><small class="window-location">${PANEL_SECTION[this.panel!]}</small><h1 id="modal-title">${titles[this.panel!]}</h1><p>${subtitles[this.panel!]}</p></div>${controls}</header>${content}</section></div>`;
   }
   private composition(
     army: import('../game/model').Army,
@@ -6131,7 +6280,7 @@ export class HUD {
         ? SPELLS[r.kind].name.replace(' Spell', '')
         : TROOPS[r.kind].name
       : '';
-    return `<div class="modal-body research-body"><div class="research-banner"><img src="${hudAsset('laboratory', lab?.level ?? 1)}" alt=""><div><span class="eyebrow">LABORATORY LEVEL ${lab?.level ?? 0}</span><h2>${r ? `${name} research` : 'Strengthen your army'}</h2><p>${r ? 'Your next upgrade is on its way.' : 'Research permanently improves troops and spells. Upgrade the laboratory to unlock higher levels.'}</p>${lab?.upgradeEnd ? `<p class="facility-research-note">Upgrading to level ${lab.level + 1}. Research remains available at level ${lab.level}.</p>` : ''}${r ? `<div class="research-status"><strong data-research>${time((r.end - m.clock) / 1000)}</strong>${button('research-finish', `Finish ${gem} <span data-research-cost>${m.finishCost({ upgradeEnd: r.end } as Building)}</span>`, 'game-btn green')}${m.booksFor({ research: true }).length ? button('book-research', `${icon('BookOpen', 17)} ${MAGIC_ITEMS[m.booksFor({ research: true })[0]].name}`, 'game-btn blue') : ''}</div>` : ''}</div></div><div class="training-grid research-grid">${[...TROOP_ORDER, ...SPELL_ORDER].map((kind) => this.researchCard(kind)).join('')}</div></div><footer class="modal-footer">${elixir} ${n(m.state.elixir)} elixir available <span>One research project at a time</span></footer>`;
+    return `<div class="modal-body research-body"><div class="research-banner"><img src="${hudAsset('laboratory', lab?.level ?? 1)}" alt=""><div><span class="eyebrow">LABORATORY LEVEL ${lab?.level ?? 0}</span><h2>${r ? `${name} research` : 'Available research'}</h2><p>${r ? 'Research is in progress.' : 'Research permanently improves troops and spells. Upgrade the laboratory to unlock higher levels.'}</p>${lab?.upgradeEnd ? `<p class="facility-research-note">Upgrading to level ${lab.level + 1}. Research remains available at level ${lab.level}.</p>` : ''}${r ? `<div class="research-status"><strong data-research>${time((r.end - m.clock) / 1000)}</strong>${button('research-finish', `Finish ${gem} <span data-research-cost>${m.finishCost({ upgradeEnd: r.end } as Building)}</span>`, 'game-btn green')}${m.booksFor({ research: true }).length ? button('book-research', `${icon('BookOpen', 17)} ${MAGIC_ITEMS[m.booksFor({ research: true })[0]].name}`, 'game-btn blue') : ''}</div>` : ''}</div></div><div class="training-grid research-grid">${[...TROOP_ORDER, ...SPELL_ORDER].map((kind) => this.researchCard(kind)).join('')}</div></div><footer class="modal-footer">${elixir} ${n(m.state.elixir)} elixir available <span>One research project at a time</span></footer>`;
   }
   private campaignMap(index: number) {
     return `<button class="campaign-map-button" data-action="campaign-scout:${index}" aria-label="Scout ${html(NATIVE_CAMPAIGN[index].name)}"><img class="campaign-map" data-campaign-map="${index}" alt="${html(NATIVE_CAMPAIGN[index].name)} base layout" width="94" height="94" decoding="async" draggable="false"></button>`;
@@ -6313,8 +6462,8 @@ export class HUD {
     };
     return `<div class="modal-body settings-body">${(
       [
-        ['sound', 'Sound effects', 'Little sounds for big moments.', s.sound],
-        ['music', 'Music', 'The original Home theme and battle music.', s.music],
+        ['sound', 'Sound effects', 'Play interface and battle sound effects.', s.sound],
+        ['music', 'Music', 'Play village and battle music.', s.music],
         [
           'motion',
           'Reduced motion',
@@ -6541,7 +6690,7 @@ export class HUD {
     const b = this.model.battle!,
       r = b.result!,
       next = this.nextGoblinScout();
-    return `<div class="modal-backdrop result-backdrop"><section class="result-modal" role="dialog" aria-modal="true" aria-labelledby="result-title"><div class="result-summary"><div class="result-rays"></div><span class="result-eyebrow">BATTLE COMPLETE</span><h1 id="result-title" tabindex="-1">${b.practice ? 'Practice complete' : r.stars ? 'Victory!' : 'A brave attempt'}</h1><div class="result-stars" role="img" aria-label="${starCountLabel(r.stars)}">${[0, 1, 2].map((i) => `<span class="${i < r.stars ? 'earned' : ''}">★</span>`).join('')}</div><p>${r.destruction}% destruction <span>·</span> ${b.practice ? 'Your village' : campaignStage(b.index, b.catalog).name}</p>${
+    return `<div class="modal-backdrop result-backdrop"><section class="result-modal" role="dialog" aria-modal="true" aria-labelledby="result-title"><div class="result-summary"><div class="result-rays"></div><span class="result-eyebrow">BATTLE COMPLETE</span><h1 id="result-title" tabindex="-1">${b.practice ? 'Practice complete' : r.stars ? 'Victory!' : 'Defeat'}</h1><div class="result-stars" role="img" aria-label="${starCountLabel(r.stars)}">${[0, 1, 2].map((i) => `<span class="${i < r.stars ? 'earned' : ''}">★</span>`).join('')}</div><p>${r.destruction}% destruction <span>·</span> ${b.practice ? 'Your village' : campaignStage(b.index, b.catalog).name}</p>${
       b.practice
         ? '<p class="practice-result-note">Your village, troops and spells are unchanged.<br>Rearrange your defenses and try a different approach.</p>'
         : b.ladder

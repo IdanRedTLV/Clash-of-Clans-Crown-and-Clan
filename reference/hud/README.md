@@ -9,10 +9,11 @@ The Attack button uses `hud_button_fight`'s `icon` child (clip 201), frame zero
 (`no_stars`). This is the campaign map, without star-bonus counters. Other named
 children in the parent are alternative modes, not layers to flatten together.
 The DOM keeps the accessible label and the existing responsive touch target.
-The button also uses the parent's unnamed first child (shape 55) for its original
-gold and brown background. Its 125×123 capture is displayed with a local 12-pixel
-CSS border-image slice to preserve corners across responsive button sizes. The
-surrounding layout, label positioning and slice width are local styling.
+The parent's unnamed first child (shape 55) is retained as a 125×123 reference
+capture of the original gold and brown background. Earlier web builds displayed
+it with a local 12-pixel CSS border-image slice. The current shared game theme
+uses its own authored button face; the map icon and source record are retained.
+See [shared interface](../../docs/UI-ALIGNMENT.md).
 
 `ui_bottom_right` supplies the normal Shop graphic (shape 21791, coins and a
 hammer) and Settings body (clip 22637, its original plate and gears). Each record

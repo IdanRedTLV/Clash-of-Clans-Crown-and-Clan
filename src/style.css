@@ -1167,11 +1167,12 @@ h3 {
 }
 .training-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 .training-card {
   position: relative;
+  min-width: 0;
   background: linear-gradient(#fffaf0, #e9dec0);
   border: 1px solid #d5c8a6;
   border-bottom: 3px solid #c1b28e;
@@ -1193,6 +1194,7 @@ h3 {
 }
 .training-art {
   height: 152px;
+  max-width: 100%;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -1200,12 +1202,14 @@ h3 {
 }
 .training-art img {
   max-height: 150px;
-  max-width: 145px;
+  max-width: min(145px, 100%);
   object-fit: contain;
   filter: drop-shadow(0 3px 3px #57411e24);
 }
 .training-card h3 {
   font-size: 22px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   margin: 9px 0 5px;
 }
 .training-card p {
@@ -1216,6 +1220,8 @@ h3 {
 }
 .training-card .game-btn {
   width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: 12px;
   padding: 7px 8px;
   min-height: 39px;
@@ -3047,6 +3053,7 @@ h3 {
 }
 .research-stats {
   display: grid;
+  max-width: 100%;
   gap: 10px;
   margin: 16px 0 22px;
   text-align: left;
@@ -3054,6 +3061,7 @@ h3 {
 }
 .research-stats > span {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
 }

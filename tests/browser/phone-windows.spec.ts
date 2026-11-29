@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { useDevelopedVillage } from './developed-village';
 
 test.use({ isMobile: true, hasTouch: true });
 
@@ -32,6 +33,9 @@ test('phone windows fit the screen and their controls take a finger', async ({
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await boot(page);
+  // Research is gated until a Laboratory exists. Exercise the unlocked cards,
+  // not the starter village's prerequisite dialog.
+  await useDevelopedVillage(page);
   // The Laboratory's two columns of cards stay on screen.
   await page.evaluate(() => window.__game.hud.show('research'));
   const research = await controls(page, '.research-grid .training-card');

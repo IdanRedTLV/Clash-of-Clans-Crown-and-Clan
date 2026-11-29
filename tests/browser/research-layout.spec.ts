@@ -171,7 +171,8 @@ test.describe('compact portrait research', () => {
     await expect(page.locator('.shortfall-body')).toContainText('Buy the missing 5,000 Elixir?');
     await page.locator('.shortfall-body [data-action="close"]').tap();
     expect(await read()).toEqual(before);
-    await open();
+    await expect(page.locator('.research-body')).toBeVisible();
+    await expect(start).toBeFocused();
     await start.tap();
     await page.locator('[data-action="shortfall-buy"]').tap();
     expect(await read()).toMatchObject({ elixir: 0, gems: 88, research: { kind: 'swordsman' } });

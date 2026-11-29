@@ -1,0 +1,704 @@
+/*
+ * Crown & Clan — field atlas.
+ *
+ * Shared game chrome: dark evergreen enamel, antique brass trim and warm
+ * parchment. The existing base and compact stylesheets own layout; the final
+ * section here handles navigation refinements introduced with this theme.
+ * No new artwork, source-client widget layouts or live-canvas blur.
+ */
+:root {
+  --ink: #302b23;
+  --cream: #f1e7d2;
+  --ui-paper: #faf4e6;
+  --ui-paper-shade: #e9dcc2;
+  --ui-paper-muted: #e6dcca;
+  --ui-muted: #685c48;
+  --ui-line: #bda982;
+  --ui-metal: #b3945f;
+  --ui-metal-dark: #59492f;
+  --ui-gold: #f1cb7e;
+  --ui-on-dark: #fff5df;
+  --ui-on-dark-muted: #d6dfc8;
+  --ui-night: #172d2b;
+  --ui-forest: #29433b;
+  --ui-enamel: linear-gradient(170deg, #364e43, #203630);
+  --ui-dark-shadow: 0 3px 0 #10231f9c, 0 6px 15px #10231f4d;
+  --ui-paper-shadow: 0 2px 0 #ad997244, 0 2px 5px #533c2220;
+  --ui-card-paint: linear-gradient(165deg, #fffbf2, #efe2c9);
+  --ui-primary: linear-gradient(#4c784c, #305333);
+  --ui-primary-edge: #203d27;
+  --ui-secondary: linear-gradient(#42768a, #2b505d);
+  --ui-secondary-edge: #203d49;
+  --ui-attack: linear-gradient(#f3cf85, #c18b40);
+  --ui-attack-edge: #77501e;
+  --ui-danger: linear-gradient(#a54e43, #78372f);
+  --ui-danger-edge: #59271f;
+  --ui-selected: #edc773;
+  --ui-radius: 10px;
+}
+
+/* Action grammar is shared in every mode: green commits, blue navigates,
+   copper enters battle, red ends it, and parchment is neutral. */
+.game-btn,
+.train-add,
+.shop-btn,
+.resource-plus {
+  background: var(--ui-primary);
+  border-color: var(--ui-primary-edge);
+  color: var(--ui-on-dark);
+  text-shadow: 0 1px #172d23;
+  box-shadow:
+    inset 0 1px #e9f3c85e,
+    0 2px 3px #231c172b;
+}
+
+.game-btn.stone,
+.square-btn,
+.army-category {
+  background: var(--ui-card-paint);
+  border-color: var(--ui-line);
+  color: var(--ink);
+  text-shadow: none;
+  box-shadow:
+    inset 0 1px #fff9,
+    var(--ui-paper-shadow);
+}
+
+.game-btn.blue {
+  background: var(--ui-secondary);
+  border-color: var(--ui-secondary-edge);
+  color: var(--ui-on-dark);
+  text-shadow: 0 1px #173b48;
+}
+
+.game-btn.orange,
+.game-btn.gold,
+.attack-btn {
+  background: var(--ui-attack);
+  border-color: var(--ui-attack-edge);
+  color: #362512;
+  text-shadow: 0 1px #ffe5ab9c;
+  box-shadow:
+    inset 0 1px #fff0b4a8,
+    0 3px 0 #39281969,
+    0 5px 12px #211c1536;
+}
+
+.game-btn.red {
+  background: var(--ui-danger);
+  border-color: var(--ui-danger-edge);
+  color: #fff4e8;
+  text-shadow: 0 1px #502720;
+}
+
+.game-btn,
+.attack-btn,
+.shop-btn {
+  border-radius: var(--ui-radius);
+}
+
+/* Disabled and selected states are not hue-only: muted chrome and a distinct
+   inset rim are visible alongside the original labels / accessibility roles. */
+.game-btn:disabled,
+.army-category:disabled {
+  background: #dfd5c0;
+  border-color: #b0a389;
+  color: #6d6251;
+  text-shadow: none;
+  box-shadow: inset 0 1px #fff7;
+  filter: none;
+  opacity: 1;
+}
+
+:is(.modal, .drawer-sheet, .building-context, .wall-move-toolbar) :focus-visible {
+  outline-color: #225b70;
+}
+
+:is(.modal-header, .drawer-head, .result-modal, .replay-controls) :focus-visible {
+  outline-color: var(--ui-gold);
+}
+
+.tab {
+  color: var(--ui-muted);
+  border-color: transparent;
+  text-shadow: none;
+}
+
+.tab.active,
+.tab[aria-selected='true'] {
+  background: var(--ui-paper-shade);
+  color: var(--ink);
+  border-color: var(--ui-metal);
+  box-shadow: inset 0 -2px var(--ui-metal);
+}
+
+:is(.modal, .drawer-sheet)
+  :is(select, input:not([type='range']):not([type='checkbox']):not([type='file'])) {
+  background: var(--ui-paper);
+  color: var(--ink);
+  border-color: var(--ui-line);
+}
+
+:is(.modal, .drawer-sheet, .replay-controls) input[type='range'] {
+  accent-color: #47775c;
+}
+
+/* World-facing controls have the same enamel face whether in a village,
+   editor, combat, onboarding, or replay. Existing positioning is unchanged. */
+:is(
+  .trophy-pill,
+  .status-chips button,
+  .army-label button,
+  .camera-tools,
+  .collect-btn,
+  .army-tray,
+  .edit-toolbar,
+  .placement-banner,
+  .coach-banner,
+  .prep-banner,
+  .practice-guide,
+  .replay-controls
+),
+#toast {
+  background: var(--ui-enamel);
+  border-color: var(--ui-metal);
+  box-shadow: var(--ui-dark-shadow);
+  color: var(--ui-on-dark);
+}
+
+.status-chips button svg,
+.trophy-pill svg {
+  color: var(--ui-gold);
+}
+
+.status-chips button span,
+.coach-banner small,
+.placement-banner small,
+.prep-banner small,
+.replay-status span {
+  color: var(--ui-on-dark-muted);
+}
+
+.left-tools .square-btn {
+  transform: none;
+}
+
+.tool-label {
+  background: var(--ui-night);
+  color: var(--ui-on-dark);
+  border: 1px solid #ad945d;
+}
+
+.right-tools .native-settings-btn {
+  background: var(--ui-enamel);
+  border: 1px solid var(--ui-metal);
+  border-radius: 9px;
+  box-shadow: var(--ui-dark-shadow);
+  padding: 0;
+}
+
+.attack-btn {
+  /* Keep the installed map icon, but use the game's shared authored button face. */
+  border-image: none;
+  border-radius: 14px 14px 10px 10px;
+}
+
+.attack-btn small {
+  color: #402b16;
+}
+
+.shop-btn {
+  border-color: #31482e;
+}
+
+.resource-bar {
+  background: #172922ef;
+  border-color: var(--ui-metal);
+}
+
+.resource-topline {
+  color: var(--ui-on-dark);
+}
+
+.resource-amount,
+.battle-clock b,
+.destruction b,
+.loot-row b,
+.result-loot b {
+  font-variant-numeric: tabular-nums;
+}
+
+.army-tray {
+  border-color: var(--ui-metal);
+}
+
+.troop-card {
+  background: linear-gradient(155deg, #f6e6c5, #c5b38f);
+  border-color: #d5bf8e;
+  border-bottom-color: #77613f;
+}
+
+.troop-card.selected {
+  border-color: #fff0b5;
+  box-shadow:
+    0 0 0 3px var(--ui-selected),
+    0 0 12px #f1c87572;
+}
+
+.troop-name,
+.troop-key {
+  background: #172d2beb;
+  color: #fff5dc;
+}
+
+.troop-count {
+  text-shadow:
+    0 2px #1a2d26,
+    1px 0 #1a2d26,
+    -1px 0 #1a2d26;
+}
+
+/* A single window frame for all dialogs, including confirmations, research,
+   heroes, the campaign map and settings. The header establishes location and
+   the light document well remains legible for long lists and detailed stats. */
+.modal-backdrop {
+  background: #11231ecb;
+}
+
+.modal,
+.building-context,
+.wall-move-toolbar {
+  background: var(--cream);
+  border-color: var(--ui-metal-dark);
+  color: var(--ink);
+  box-shadow:
+    0 15px 42px #14291fb3,
+    inset 0 1px #fff9;
+}
+
+.modal {
+  border-radius: 14px;
+}
+
+.modal-header,
+.drawer-head {
+  color: var(--ui-on-dark);
+  background: var(--ui-enamel);
+  border-bottom-color: var(--ui-metal);
+  box-shadow: inset 0 -1px #dfc28655;
+}
+
+.modal-header h1,
+.drawer-head h2 {
+  color: var(--ui-on-dark);
+  text-shadow: 0 2px #142921;
+}
+
+.modal-header .window-location {
+  color: var(--ui-gold);
+  text-transform: uppercase;
+  letter-spacing: 1.1px;
+}
+
+.modal-header p {
+  color: var(--ui-on-dark-muted);
+}
+
+:is(.modal-header, .drawer-head) .close-btn {
+  background: #e4d2ab;
+  border-color: #af935e;
+  color: #342c1d;
+}
+
+.modal-body {
+  scrollbar-color: #a58f67 transparent;
+}
+
+.modal-footer,
+.drawer-foot {
+  color: var(--ui-muted);
+  background: var(--ui-paper-shade);
+  border-top-color: var(--ui-line);
+}
+
+.drawer-sheet {
+  background: var(--cream);
+  border-top-color: var(--ui-metal-dark);
+  box-shadow: 0 -8px 26px #12292272;
+}
+
+.drawer-head {
+  border-radius: 14px 14px 0 0;
+}
+
+.drawer-head .tab {
+  color: var(--ui-on-dark-muted);
+}
+
+.drawer-head .tab.active {
+  color: #37291a;
+  background: var(--ui-attack);
+  border-color: var(--ui-metal);
+  box-shadow: inset 0 -2px #8b652f;
+}
+
+.army-category {
+  background: #f2e3c6;
+  border-color: #b09769;
+}
+
+.army-category b {
+  color: var(--ink);
+}
+
+/* Paper cards for the catalog, progression, building management, battle log
+   and reward interfaces. Feature-specific rarity, resource colors and active
+   indicators are left in place. */
+:is(
+  .shop-tile,
+  .training-card,
+  .preset-card,
+  .raid-record,
+  .layout-row,
+  .magic-item,
+  .builder-option,
+  .building-list-item,
+  .progression-tier,
+  .crafted-card,
+  .helper-card,
+  .equipment-detail,
+  .treasury-row,
+  .journey-tier,
+  .starter-challenge,
+  .campaign-card
+) {
+  background: var(--ui-card-paint);
+  border-color: var(--ui-line);
+  box-shadow: var(--ui-paper-shadow);
+}
+
+:is(.shop-tile.unavailable, .army-locked, .campaign-card.locked, .helper-card.locked) {
+  background: var(--ui-paper-muted);
+  border-color: #c6b9a2;
+  box-shadow: none;
+}
+
+.shop-tile.unavailable {
+  opacity: 1;
+}
+
+.shop-tile.unavailable .shop-tile-art img {
+  filter: grayscale(0.65) opacity(0.7);
+}
+
+:is(.crafted-card.on, .helper-card.ready, .progression-tier.current, .journey-tier.reached) {
+  border-color: #739365;
+  background: linear-gradient(155deg, #f8f4e5, #dfe7ce);
+}
+
+:is(.troop-stats > div, .profile-stat, .research-banner, .info-levels, .helper-stats div) {
+  background-color: var(--ui-paper-shade);
+  border-color: var(--ui-line);
+}
+
+:is(
+  .shop-count,
+  .shop-note,
+  .role-tag,
+  .campaign-info > span,
+  .campaign-info p,
+  .campaign-info > div,
+  .campaign-recommendation,
+  .campaign-scout-note,
+  .setting-row p,
+  .settings-note,
+  .save-section p,
+  .drawer-meta,
+  .training-card > small,
+  .army-ready-label,
+  .troop-stats dt,
+  .context-info > small,
+  .context-info > span
+) {
+  color: var(--ui-muted);
+}
+
+:is(.campaign-summary, .campaign-rules) {
+  color: var(--ui-muted);
+}
+
+.campaign-summary > b {
+  color: #81551d;
+}
+
+.campaign-card:not(.locked) .campaign-number {
+  background: var(--ui-forest);
+  border-color: var(--ui-metal);
+  color: var(--ui-on-dark);
+}
+
+.campaign-map-button > .campaign-map {
+  border-color: var(--ui-metal);
+}
+
+.campaign-card.locked .campaign-number {
+  background: #a89d86;
+  border-color: #c7b99d;
+}
+
+.destruction > div {
+  color: var(--ui-gold);
+}
+
+.campaign-stars {
+  color: #98621c;
+  text-shadow: 0 1px #f8dfaa;
+}
+
+.campaign-stars > span {
+  color: #aa9e87;
+}
+
+.troop-info-button {
+  background: var(--ui-paper-shade);
+  color: var(--ink);
+}
+
+.toggle {
+  background: #ad9f86;
+  border-color: #8c7d62;
+}
+
+.toggle.on {
+  background: #4d7652;
+  border-color: #315437;
+}
+
+.setting-row {
+  border-bottom-color: var(--ui-line);
+}
+
+/* The battle/result surfaces use the same frame and action grammar as the
+   village. Keep the battlefield itself unobscured and clear of new panels. */
+:is(.result-modal, .replay-controls) {
+  color: var(--ui-on-dark);
+  border-color: var(--ui-metal);
+  border-radius: 14px;
+}
+
+.result-modal {
+  background: radial-gradient(ellipse at top, #55664b 0, #29453b 42%, #172d2b 90%);
+  box-shadow:
+    0 14px 42px #101d19b3,
+    inset 0 0 0 1px #e3c28b60;
+}
+
+.result-modal h1,
+.result-stars .earned {
+  color: var(--ui-gold);
+  text-shadow: 0 3px #59411f;
+}
+
+.result-eyebrow,
+.result-summary > p,
+.result-note,
+.result-loot small {
+  color: var(--ui-on-dark-muted);
+}
+
+.result-loot {
+  border-color: #b3945f85;
+}
+
+.result-stars {
+  color: #192f2a;
+}
+
+.destruction-bar,
+.loot-track {
+  border-color: var(--ui-metal);
+}
+
+.replay-controls input[type='range'] {
+  accent-color: var(--ui-gold);
+}
+
+@media (max-height: 700px) {
+  /* Preserve the compact camera grid; only the individual cells need enamel. */
+  .camera-tools button {
+    background: var(--ui-enamel);
+    border-color: var(--ui-metal);
+  }
+}
+
+@media (max-height: 600px) and (min-aspect-ratio: 4/3) {
+  .camera-tools button {
+    background: transparent;
+  }
+}
+
+/* Keep compact navigation usable instead of dedicating two rows to pickers. */
+@media (max-width: 700px) and (orientation: portrait) {
+  .campaign-nav {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .campaign-nav > .game-btn {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .campaign-nav select {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+  }
+}
+
+@media (min-width: 375px) and (max-width: 700px) and (orientation: portrait) {
+  .campaign-summary:not(:has([data-action='practice-cargo']))
+    .game-btn:not([data-action='campaign-army']) {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+    white-space: normal;
+    padding-inline: 7px;
+  }
+
+  .campaign-summary .game-btn small {
+    margin-left: 0;
+  }
+}
+
+/* Small screens should still communicate what the Army's icons do. */
+.army-action-compact {
+  display: none;
+}
+
+@media (max-width: 700px) and (min-height: 701px) and (orientation: portrait) {
+  .modern-army-actions .game-btn {
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px 0;
+    min-height: 48px;
+  }
+
+  .army-action-compact {
+    display: block;
+    font-size: 9px;
+    line-height: 1.2;
+  }
+}
+
+.campaign-scout-info .eyebrow {
+  color: var(--ui-muted);
+  text-shadow: none;
+}
+
+.campaign-scout-info h3 {
+  margin-top: 8px;
+}
+
+.campaign-scout-map {
+  border-color: var(--ui-metal);
+}
+
+.army-remove {
+  color: var(--ui-muted);
+  background: var(--ui-paper);
+  border-color: var(--ui-line);
+}
+
+/* Boot and recovery screens lead into the same world-facing palette. */
+#loading {
+  background: radial-gradient(ellipse at center, #395842, var(--ui-night) 80%);
+}
+
+#loading h1,
+.loading-emblem {
+  color: var(--ui-gold);
+}
+
+#loading p,
+#loading small {
+  color: var(--ui-on-dark-muted);
+}
+
+.load-track {
+  background: var(--ui-night);
+  border-color: var(--ui-metal);
+}
+
+.load-track > div {
+  background: var(--ui-attack);
+}
+
+/* Super Troop boosts use their own purple signal, separate from ordinary Add. */
+.game-btn.purple:not(:disabled) {
+  background: linear-gradient(#79588f, #54396c);
+  border-color: #402852;
+  text-shadow: 0 1px #392343;
+  color: var(--ui-on-dark);
+}
+
+/* Maintain readable labels over bright terrain without introducing boxes
+   or changing hit targets in the live playfield. */
+.battle-enemy,
+.battle-clock,
+.destruction,
+.deploy-label {
+  text-shadow:
+    0 1px 2px #172d2b,
+    0 0 5px #172d2b;
+}
+
+/* Regular detail windows provide a back arrow without changing the close
+   control's existing behavior. Both actions retain separate touch targets. */
+.modal-header-actions {
+  display: flex;
+  align-items: flex-start;
+  flex-shrink: 0;
+  gap: 8px;
+  margin-left: 12px;
+}
+
+.modal-header-actions .close-btn {
+  margin-left: 0;
+}
+
+.modal-header .panel-back-btn {
+  width: 41px;
+  height: 41px;
+  background: var(--ui-enamel);
+  border-color: var(--ui-metal);
+  color: var(--ui-on-dark);
+}
+
+@media (max-width: 700px) {
+  .modal-header-actions {
+    gap: 5px;
+    margin-left: 6px;
+  }
+
+  .modal-header .panel-back-btn {
+    width: 35px;
+    height: 35px;
+  }
+}
+
+@media (pointer: coarse) {
+  .modal-header .panel-back-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* A small starter army no longer reserves unused space on portrait phones.
+   Larger forces still scroll within the existing safe-area width. */
+@media (max-width: 700px) and (orientation: portrait) {
+  .bottom-center .army-tray {
+    width: max-content;
+    max-width: 100%;
+    margin-inline: auto;
+  }
+}

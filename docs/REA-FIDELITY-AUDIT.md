@@ -463,3 +463,15 @@ starts in warm and cold baseline replays. The candidate started one
 request was held until 0.8 seconds of playback. A touch restart started one
 new buffer. A paused seek to zero with a pending decode stayed silent after
 resume, as did playback with Sound effects muted after reload.
+
+## Shared interface follow-up
+
+The [shared game interface](UI-ALIGNMENT.md) follow-up uses the observed
+village-to-replay journeys and retained state evidence to consolidate the web
+HUD and window styling. It adds responsive navigation improvements and a common
+location label for game dialogs. A second pass aligns the local gameplay
+wording, checks developed-village windows across five viewport sizes, makes
+detail routes reversible with scroll/focus restoration, and keeps purchase
+confirmations in the correct local workflow. The window geometry, visual
+materials, text refinements and control arrangements are authored web choices; this does not constitute a new
+matched original-client UI capture or change the evidence limits above.

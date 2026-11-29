@@ -439,7 +439,7 @@ test('a campaign thumbnail opens an enlarged scouting preview', async ({ page })
   await expect(page.locator('.campaign-scout [data-action="attack:2"]')).toBeDisabled();
   await expect(page.locator('.campaign-scout-defenses')).not.toContainText('Tesla');
   await page.locator('.campaign-scout [data-action="campaign"]').click();
-  await expect(page.locator('#modal-title')).toHaveText('The Goblin Valley');
+  await expect(page.locator('#modal-title')).toHaveText('Campaign');
 });
 
 test('an army can be filled, emptied per type and grown by holding Add', async ({ page }) => {

@@ -32,20 +32,20 @@ test('a compact phone completes and rearms after its first campaign raid', async
   await coach.getByRole('button', { name: 'Watch' }).tap();
   await expect(page.getByRole('region', { name: 'Goblin raid' })).toBeVisible();
   await page.getByRole('button', { name: 'Back to village' }).tap();
-  await expect(coach).toContainText('Collect what your village made');
+  await expect(coach).toContainText('Collect resources');
   await page.locator('.collect-btn').tap();
-  await expect(coach).toContainText('Put up a new building');
+  await expect(coach).toContainText('Place a building');
   await page.locator('.shop-btn').tap();
   await page.locator('[data-action="build:goldmine"]').tap();
   const point = await goldMinePlacementPoint(page);
   await page.touchscreen.tap(point.x, point.y);
-  await expect(coach).toContainText('Train a troop');
+  await expect(coach).toContainText('Prepare troops');
   const train = page.getByRole('button', { name: 'Train troops' });
   await expect(train).toBeVisible();
   await train.tap();
   await page.locator('[data-action="train:swordsman"]').tap();
   await page.locator('[data-action="close-drawer"]').tap();
-  await expect(coach).toContainText('Raid the valley');
+  await expect(coach).toContainText('Attack a village');
   const homeCamera = () =>
     page.evaluate(() => {
       const scene = window.__game.scene;
@@ -218,14 +218,14 @@ test('starter huts reflect the first builder reservation before and after reload
   await page.locator('[data-action="build:goldmine"]').tap();
   const point = await goldMinePlacementPoint(page);
   await page.touchscreen.tap(point.x, point.y);
-  await expect(page.locator('.coach-banner')).toContainText('Train a troop');
+  await expect(page.locator('.coach-banner')).toContainText('Prepare troops');
   await expect.poll(signs).toEqual([true, false]);
   const deadline = await page.evaluate(() =>
     window.__game.model.state.buildings.find((b) => b.kind === 'goldmine' && b.constructing)!.upgradeEnd!,
   );
   await page.reload();
   await expect(page.locator('#loading')).toBeHidden({ timeout: 30000 });
-  await expect(page.locator('.coach-banner')).toContainText('Train a troop');
+  await expect(page.locator('.coach-banner')).toContainText('Prepare troops');
   await expect.poll(signs).toEqual([true, false]);
   await page.clock.setFixedTime(deadline + 1);
   await expect.poll(hasIdleHuts).toBe(true);

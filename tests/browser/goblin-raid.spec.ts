@@ -34,7 +34,7 @@ for (const viewport of [
     await expect(exit).toContainText('Back to village');
     await expect(exit).toBeInViewport();
     await exit.click();
-    await expect(banner).toContainText('Collect what your village made');
+    await expect(banner).toContainText('Collect resources');
     expect(await page.evaluate(() => window.__game.model.state.goblinRaidSeen)).toBe(true);
     // Nothing was spent or logged.
     expect(await page.evaluate(() => window.__game.model.state.raidLog?.length ?? 0)).toBe(0);

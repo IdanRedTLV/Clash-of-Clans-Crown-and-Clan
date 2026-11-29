@@ -49,7 +49,14 @@ for (const [width, height] of [
         animations: 'disabled',
       });
       await preview();
-      await page.getByRole('button', { name: 'Cancel', exact: true }).tap();
+      await page.getByRole('button', { name: 'Close dialog', exact: true }).tap();
+      await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+      await expect(backup).toBeFocused();
+      expect(await save()).toEqual(before);
+      await preview();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+      await expect(backup).toBeFocused();
       expect(await save()).toEqual(before);
     });
   });

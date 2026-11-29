@@ -220,13 +220,13 @@ test('first-run coaching walks the loop, rings its target, and can be skipped', 
   await page.locator('.coach-watch').click();
   await expect(page.locator('.battle-enemy .eyebrow')).toHaveText('GOBLIN RAID');
   await page.locator('[data-action="replay-exit"]').click();
-  await expect(banner).toContainText('Collect what your village made');
+  await expect(banner).toContainText('Collect resources');
   await expect(page.locator('.collect-btn.coach-target')).toBeVisible();
   await page.waitForTimeout(300);
   await page.screenshot({ path: 'output/playtest/coach-desktop.png' });
 
   await page.locator('[data-action="collect"]').last().click();
-  await expect(banner).toContainText('Put up a new building');
+  await expect(banner).toContainText('Place a building');
   await expect(page.locator('.shop-btn.coach-target')).toBeVisible();
   await expect(page.locator('.collect-btn.coach-target')).toHaveCount(0);
 

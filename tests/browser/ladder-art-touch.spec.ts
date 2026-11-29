@@ -103,7 +103,7 @@ test('a Ladder touch that begins while art is loading cannot deploy when it land
     });
     expect(recording?.stake).toEqual(offer);
     expect(recording?.deployments).toMatchObject([{ kind: 'swordsman' }]);
-    const results = page.getByRole('dialog', { name: 'A brave attempt' });
+    const results = page.getByRole('dialog', { name: 'Defeat' });
     const home = results.getByRole('button', { name: 'Return to village' });
     for (const viewport of [{ width: 568, height: 320 }, { width: 320, height: 568 }]) {
       await page.setViewportSize(viewport);

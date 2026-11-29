@@ -93,7 +93,11 @@ for (const developed of [false, true]) {
       await expect
         .poll(() => page.evaluate(() => window.__game.scene.viewZoom))
         .toBeLessThan(before);
-      if (!developed && width >= 568 && height <= 600 && width / height >= 4 / 3) {
+      if (
+        !developed &&
+        ((width >= 568 && height <= 600 && width / height >= 4 / 3) ||
+          (width <= 700 && height > width))
+      ) {
         const trailingSpace = await page.evaluate(() => {
           const tray = document.querySelector('.bottom-center .army-tray')!.getBoundingClientRect();
           const last = document.querySelector('.train-add')!.getBoundingClientRect();
@@ -217,9 +221,9 @@ test('compact first-run coaching leaves Collect, Shop and Skip actionable', asyn
       m.state.buildings.find((b) => b.kind === 'goldmine').stored = 300;
       m.changed();
     });
-    await expect(page.locator('.coach-banner')).toContainText('Collect what your village made');
+    await expect(page.locator('.coach-banner')).toContainText('Collect resources');
     await page.locator('.collect-btn.coach-target').click();
-    await expect(page.locator('.coach-banner')).toContainText('Put up a new building');
+    await expect(page.locator('.coach-banner')).toContainText('Place a building');
     await page.locator('.shop-btn.coach-target').click();
     await expect(page.locator('.drawer-sheet')).toBeVisible();
     await page.locator('[data-action="close-drawer"]').click();
@@ -281,7 +285,7 @@ test.describe('small portrait onboarding', () => {
       await expect(page.getByRole('region', { name: 'Goblin raid' })).toBeVisible();
       await page.getByRole('button', { name: 'Back to village' }).tap();
       await page.locator('.collect-btn').tap();
-      await expect(coach).toContainText('Put up a new building');
+      await expect(coach).toContainText('Place a building');
       await settings.tap();
       await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
       await page.getByRole('button', { name: 'Close dialog' }).tap();
