@@ -51,7 +51,7 @@ for (const viewport of [
     ).toBeDisabled();
     await expect(tile('Clone Spell').locator('h3')).toHaveText('Clone ★9');
     await expect(tile('Clone Spell').locator('.shop-count')).toHaveText('48 housing copied');
-    const preparation = page.locator('.drawer-foot > span');
+    const preparation = page.locator('.drawer-foot .army-footer-status:has([data-boost-end])');
     const preparationBefore = (await preparation.textContent())!;
     await page.evaluate(() => {
       const m = window.__game.model;

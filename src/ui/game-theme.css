@@ -1202,3 +1202,201 @@
     font-size: 8px;
   }
 }
+
+/* Army catalog: keep trained units visible independently of training eligibility,
+   and make the two-axis strip usable with a finger when a boost card is taller. */
+.army-strip .army-tile {
+  touch-action: pan-x pan-y;
+  min-width: 0;
+}
+.army-strip .army-tile > .shop-tile-art {
+  min-width: 60px;
+  max-width: 100%;
+}
+.army-strip .shop-tile-art img {
+  max-width: 100%;
+}
+.army-prepared-count {
+  position: absolute;
+  z-index: 1;
+  right: -2px;
+  bottom: -1px;
+  padding: 2px 4px;
+  border: 1px solid #a99974;
+  border-radius: 5px;
+  background: #f5edd6;
+  color: #594c33;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.army-tile[data-army-prepared='true'] .army-prepared-count {
+  background: #355d38;
+  color: #fffdf0;
+  border-color: #27482d;
+}
+.army-tile[data-army-prepared='true'] {
+  border-color: #829969;
+}
+.army-tile.army-locked[data-army-prepared='true'] .shop-tile-art img {
+  filter: none;
+}
+.army-tile > h3 {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.army-tile .troop-info-button {
+  max-width: 100%;
+  min-width: 0;
+  line-height: 1.1;
+  white-space: normal;
+}
+.army-tile .shop-count {
+  max-width: 100%;
+  justify-content: center;
+  flex-wrap: wrap;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.army-stats > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.army-stats > span > svg {
+  flex: 0 0 auto;
+}
+.army-tile .army-bulk {
+  width: 100%;
+}
+.army-tile .army-bulk > .army-remove {
+  gap: 3px;
+  padding-inline: 3px;
+}
+.army-tile .army-bulk > .army-remove svg {
+  flex: 0 0 auto;
+}
+.army-tile .army-bulk > .shop-buy.tiny {
+  white-space: normal;
+  padding-inline: 3px;
+  line-height: 1.15;
+}
+.army-tile > .shop-buy:not(.tiny) {
+  white-space: normal;
+  line-height: 1.15;
+  min-width: 0;
+}
+.army-boost-requirement {
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--ui-muted);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.drawer-sheet[data-drawer='army'] .drawer-foot {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.drawer-sheet[data-drawer='army'] .drawer-foot > .army-footer-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 0;
+  flex-basis: auto;
+  opacity: 1;
+}
+.drawer-sheet[data-drawer='army']
+  .drawer-foot.army-over-capacity
+  > .army-footer-status:not([data-siege-reserve]):not(:has([data-boost-end])) {
+  flex-basis: 100%;
+  margin-left: 25px;
+}
+.army-category[data-capacity-state='full'] b,
+.army-category[data-capacity-state='over-capacity'] b {
+  color: #8b4827;
+}
+
+/* Keep text labels on every Army tool, not only on tall touch phones. */
+@media (max-width: 700px) {
+  .modern-army-actions .game-btn {
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 0;
+    min-height: 43px;
+  }
+  .army-action-compact {
+    display: block;
+    font-size: 9px;
+    line-height: 1.1;
+  }
+}
+@media (max-height: 600px) and (max-width: 700px) {
+  .drawer-head.army-head {
+    row-gap: 4px;
+    padding-block: 4px;
+  }
+  .army-head .army-category {
+    min-height: 36px;
+  }
+  .army-head .army-filters {
+    gap: 5px;
+  }
+}
+@media (max-height: 400px) and (max-width: 700px) and (orientation: landscape) {
+  .modern-army-actions {
+    width: 148px;
+    min-width: 148px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-self: start;
+  }
+  .modern-army-actions .game-btn {
+    min-height: 35px;
+    padding-block: 2px;
+  }
+  .modern-army-actions .game-btn > svg {
+    width: 15px;
+    height: 15px;
+  }
+  .army-strip {
+    padding-block: 5px;
+  }
+  .army-strip .army-tile {
+    padding: 4px 6px;
+    gap: 2px 5px;
+  }
+  .army-tile h3 {
+    margin-top: 0;
+  }
+  .army-tile .troop-info-button {
+    min-height: 22px;
+  }
+}
+
+@media (min-height: 551px) {
+  .army-strip .army-tile > h3 {
+    width: 100%;
+    min-height: 2.3em;
+    line-height: 1.1;
+    align-content: center;
+  }
+  .army-strip .army-tile > .shop-count {
+    min-height: 2.2em;
+  }
+}
+@media (max-width: 700px) and (min-height: 551px) and (orientation: portrait) {
+  .army-strip .army-tile {
+    flex-basis: 116px;
+  }
+  .army-strip .army-tile > h3 {
+    font-size: 13px;
+  }
+}
+@media (max-height: 400px) {
+  .drawer-sheet[data-drawer='army'] .drawer-foot {
+    padding-block: 4px calc(5px + env(safe-area-inset-bottom));
+  }
+}

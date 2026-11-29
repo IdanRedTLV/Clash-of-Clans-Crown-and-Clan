@@ -20,7 +20,7 @@ unverified native screen is described as an exact match.
 | 01 | Home village HUD (profile, Town Hall, builders, currency, navigation, camera, Collect, Shop, Army, Attack) | Complete |
 | 02 | First-session coach and tutorial overlay | Complete |
 | 03 | Shop drawer — all seven category tabs and purchase/merge tile states | Complete |
-| 04 | Army drawer — every troop/spell family, filters, shortcuts and preparation states | Pending |
+| 04 | Army drawer — every troop/spell family, filters, shortcuts and preparation states | Complete |
 | 05 | Selected building controls — all building kinds, upgrade and mode states | Pending |
 | 06 | Obstacle and decoration context controls | Pending |
 | 07 | Placement and move previews, cancel/error states | Pending |
@@ -184,3 +184,69 @@ web interface. The production build was not rerun for this individual iteration.
 Commit: `Refine Shop catalog states and category navigation`.
 
 **Next:** 04 — Army drawer, all troop/spell catalog categories and controls.
+
+
+### 04 — Army drawer
+
+The full Army catalog was inspected in starter and Town Hall 18 villages,
+including completed facilities, maximum-size camps, a Super Potion, an active
+Super Troop boost, zero Dark Elixir and imported prepared units. The review
+uses [Army unlocks](ARMY-UNLOCKS.md), [facility upgrades](FACILITY-UPGRADES.md),
+[Super Troop boosts](SUPER-TROOP-BOOSTS.md), [spell progression](SPELL-PROGRESSION.md)
+and the retained [REA findings](REA-FIDELITY-AUDIT.md) as the source of the
+requirements. Elixir troops, Dark Elixir troops, Super Troops, siege machines and
+spells were checked separately, along with the combined catalog and all
+availability/search filters. Changes:
+
+- Every troop and spell card has a clear, live prepared-count badge that stays
+  visible even when the unit cannot be replenished. Training eligibility,
+  full housing, an unavailable facility, and already-prepared units are
+  independent states. Names, level tags, grouped statistics and Add rows are
+  easier to scan. The removal controls are compact minus-one/minus-all buttons
+  with explicit accessible names, eliminating the clipping on every baseline
+  card. Fill quotes preserve the actual number that fits, including 325 units
+  in the late fixture, and bulk Add uses the real housing rules.
+- The seven Army tools retain visible captions on compact phones. A shorter
+  header and three-column toolbar fit all seven tools at 568×320 while normal
+  preparation controls remain accessible. Tall boost and confirmation cards
+  can be reached using both horizontal and vertical touch swipes instead of
+  being locked to horizontal panning.
+- Search and availability/family changes restart at the relevant catalog
+  beginning without remounting the fields. Prepared names the filter that
+  shows carried units, rather than implying that they are available to train.
+  The Troops shortcut returns to the catalog entrance and tools; Spells
+  reveals its first card. Both reset vertical scrolling. Modal returns and
+  ordinary training edits still preserve the previous reader position.
+- Troop/spell meters report their actual weighted housing, including legacy
+  queued units, and refresh during a held Add or Remove. A held action stops
+  at capacity or the last unit without repeating failed actions. The footer
+  shows the independently calculated siege reserve, Power Potion countdown,
+  upgrade and over-capacity information. Preparation remains free and instant.
+- Every Super Troop boost price, requirement, slot limit and item option was
+  reviewed. Currency shortfalls remain reviewable when storage can hold the
+  price and impossible storage-limited offers are disabled. Active boosts
+  show a timer and offer cancellation with a keep/confirm choice. Expired
+  prepared units remain visible and removable.
+
+**Verified:** 60 family/viewport samples across 320×568, 390×844, 568×320,
+844×390 and 1440×960, covering 1,500 card observations and 9,140 button
+observations. All 75 distinct cards (57 troops and 18 spells), 466 unique card
+actions and seven Army toolbar actions were inventoried. No sampled card
+button overflows its tile or clips its text. The model comparisons confirm
+name, prepared count, facility/boost restrictions, Add, Fill, five-unit and
+remove eligibility for each rendered card. All 17 Super Troop quotes and
+cancellation/potion routes were checked. In total, 52 distinct targeted
+Chromium browser cases and 57 unit tests passed, including focus/scroll
+retention, Practice, Last army, facility upgrades and the Power Potion.
+Native touch scrolling and held-at-capacity feedback passed; the touch
+regression passed three successive runs after waiting for kinetic scroll to
+settle. TypeScript and documentation links passed. Vertical scrolling is
+intentionally retained for
+long boost details and the shortest screens. The before/after captures and
+catalog evidence are in `output/ui-page-iterations/04-army/`. No simulation
+rules or newly extracted proprietary assets were added, and the production
+build was not rerun for this individual iteration.
+
+Commit: `Refine Army catalog controls and live capacity feedback`.
+
+**Next:** 05 — Selected building controls, all building kinds and upgrade states.
