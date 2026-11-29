@@ -27,7 +27,7 @@ unverified native screen is described as an exact match.
 | 08 | Edit village mode, wall rows, undo/redo | Complete |
 | 09 | Buildings list | Complete |
 | 10 | Building details | Complete |
-| 11 | Builders | Pending |
+| 11 | Builders | Complete |
 | 12 | Town Hall progression | Pending |
 | 13 | Laboratory | Pending |
 | 14 | Troop details | Pending |
@@ -603,3 +603,55 @@ build was not rerun. Exact native visual and text parity remains unverified.
 Commit: `Refine building details statistics and upgrade feedback`.
 
 **Next:** 11 — Builders.
+
+
+### 11 — Builders
+
+The Builders page now starts with the actual workforce summary and quick
+routes to the building directory and Builder's Huts. The hut route discloses
+its next real price, owned limit and any gem shortfall; at the cap it becomes
+a view of the owned huts rather than implying another purchase. The header
+Close is 44 × 44 or larger. Narrow layouts wrap full names, level steps and
+quotes instead of truncating them, and short landscape keeps the header
+compact enough to scroll the work list.
+
+- Active jobs use the corresponding building or hero portrait, destination
+  level or named special job, live time remaining and progress when a start
+  timestamp exists. Jobs stay ordered by deadline; navigation opens the
+  exact building ID or the specific hero's upgrade, and Back restores the
+  originating hero-job control. The same button nodes survive passive
+  countdowns, wallet quote changes, and movement between recommendation
+  sections. Focus and the scroll anchor are retained when rows reorder; if
+  the focused job completes and disappears, focus returns to Close.
+- Every eligible regular upgrade/new building shows its actual model cost,
+  named payment currency, duration, and clear ready, waiting-for-builder,
+  resource-short or storage-too-small state. The existing five cheapest
+  affordable recommendation rule stays intact, separate from readiness.
+  Busy builders no longer mask a persistent Town Hall merge prerequisite.
+  Grouped options still cycle through the eligible building IDs; new work
+  opens the exact Shop tile and category, and dismissing that Shop returns
+  focus to the Builder counter. Empty job and option lists are explicit.
+  The subtitle and status explanations are authored from the existing
+  model and retained REA evidence.
+
+**Verified:** all eighteen Town Hall tiers were checked in the model. A
+comparable baseline over six representative tiers and four profiles at
+five viewports yielded 120 sheets and 4,535 control observations; the final
+sweep has 4,530 observations, of which 4,110 are option rows and 60 active
+job rows. Clipped names fell from 428 to zero; 120 undersized Close buttons
+fell to zero. No sampled action was unreachable or horizontally overflowing.
+The 44-pixel Close box and icon were hit-tested separately from Chromium's
+expanded mobile touch area. Actual destination checks activated 47 upgrade
+rows and 32 new-building rows plus active/special building and all six hero
+jobs. The new browser cases include live quote changes with preserved node
+identity, job order, directory/Shop navigation, empty work, hut maximum and
+two simulated cutouts. Fourteen distinct browser cases passed, including
+nine existing regression cases. Twenty-one focused unit tests, TypeScript and docs
+links passed. Screenshots and machine-readable observations are in
+`output/ui-page-iterations/11-builders/`. No new assets, economy rule or
+purchase behavior was introduced; the production build was not rerun.
+Exact native visual and text parity remains unverified.
+
+Commit: `Refine builder job queue and upgrade suggestions`.
+
+**Next:** 12 — Town Hall progression.

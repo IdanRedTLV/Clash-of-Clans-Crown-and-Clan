@@ -1,6 +1,6 @@
 import catalog from '../../reference/builder-menu/catalog.json' with { type: 'json' };
 import { craftedModules } from './crafted-defenses';
-import { BUILDINGS, buildPrice, needsBuilder, type BuildingKind } from './data';
+import { BUILDINGS, buildPrice, needsBuilder, type BuildingKind, type Payment } from './data';
 import { isMergedKind } from './native-merges';
 import { HERO_SOURCE, type HeroKind } from './native-hero-data';
 import type { Building, GameModel } from './model';
@@ -24,8 +24,12 @@ export interface BuilderOption {
   /** The buildings of this kind at this level that could start the upgrade, by id. */
   ids: number[];
   cost: number;
-  resource: string;
+  resource: Payment;
+  seconds: number;
   affordable: boolean;
+  /** The next action's real availability, independent of recommendation order. */
+  state: 'ready' | 'builders' | 'resources' | 'storage';
+  missing: number;
 }
 /** The menu's headings, as the client words them. */
 export const BUILDER_MENU_TEXTS = catalog.texts;
@@ -81,14 +85,36 @@ export function builderMenu(m: GameModel) {
       });
   jobs.sort((a, b) => a.end - b.end);
 
-  // Upgrades by kind and level, as the original groups them; new buildings from the Shop.
+  // Group eligible work by kind and level. Keep a resource/builder blocker visible:
+  // these options can become actionable without changing the Town Hall or its prerequisites.
   const groups = new Map<string, BuilderOption>();
+  const blocked = m.busy >= m.builders;
+  const capacity = {
+    gold: m.resourceCap('gold'),
+    elixir: m.resourceCap('elixir'),
+    dark: m.resourceCap('dark'),
+  };
+  const quote = (resource: Payment, cost: number) => {
+    const missing = Math.max(0, cost - m.state[resource]);
+    const state: BuilderOption['state'] =
+      missing && resource !== 'gems' && cost > capacity[resource]
+        ? 'storage'
+        : blocked
+          ? 'builders'
+          : missing
+            ? 'resources'
+            : 'ready';
+    return { affordable: !missing, state, missing };
+  };
   for (const b of m.state.buildings) {
-    // Walls upgrade instantly, without a builder, and stay out of the menu as in the original.
+    // Walls finish instantly and do not reserve a timed builder job.
     if (b.npc || b.upgradeEnd || b.constructing || b.kind === 'wall') continue;
     const issue = m.upgradeIssue(b);
     // Only resources or busy builders may stand in the way: those clear with time.
-    if (issue && !/^Need |builders are busy/.test(issue.reason)) continue;
+    if (issue && issue.kind !== 'builders' && issue.kind !== 'resources') continue;
+    // The model reports builder occupancy before the Town Hall's merge gate.
+    // Do not suggest a Town Hall that would remain blocked after a builder freed up.
+    if (b.kind === 'townhall' && m.townHallMergeIssue(b.level)) continue;
     const key = `${b.kind}:${b.level}`;
     const group = groups.get(key);
     if (group) group.ids.push(b.id);
@@ -101,7 +127,8 @@ export function builderMenu(m: GameModel) {
         ids: [b.id],
         cost,
         resource,
-        affordable: m.state[resource as 'gold'] >= cost,
+        seconds: m.upgradeSeconds(b),
+        ...quote(resource, cost),
       });
     }
   }
@@ -121,7 +148,8 @@ export function builderMenu(m: GameModel) {
       ids: [],
       cost: price.cost,
       resource: price.resource,
-      affordable: m.state[price.resource as 'gold'] >= price.cost,
+      seconds: BUILDINGS[kind].build,
+      ...quote(price.resource, price.cost),
     });
   }
   // Cheapest first, comparing gems at a premium: a gem price is never the easy choice.

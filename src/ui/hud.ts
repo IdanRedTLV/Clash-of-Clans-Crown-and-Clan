@@ -104,6 +104,7 @@ import {
   builderMenu,
   buildingJobDetail,
   type BuilderOption,
+  type BuilderJob,
 } from '../game/builder-menu';
 import Phaser from 'phaser';
 import { pendingHeroRevive } from '../game/revive-targets';
@@ -1236,6 +1237,7 @@ export class HUD {
   /** Element references used by updateLive(); dropped whenever a region is rebuilt. */
   private liveRefs: LiveRefs | null = null;
   private infoActionMarkup = '';
+  private builderMenuKey = '';
   private safeInsets: { top: number; right: number; bottom: number; left: number } | null = null;
   private readonly fullscreen = new Fullscreen();
   private readonly hudEl: HTMLElement;
@@ -2721,13 +2723,15 @@ export class HUD {
         const option = [...menu.suggested, ...menu.other].find(
           (o) => o.kind === kind && o.level === Number(level),
         );
-        if (!option || m.battle) break;
+        if (m.battle) break;
+        if (!option) {
+          this.render();
+          m.notify('That upgrade is no longer available.');
+          break;
+        }
         if (!option.ids.length) {
           // A new building: the Shop, on its own tab.
-          this.panel = null;
-          this.tab = BUILDINGS[option.kind].category;
-          this.showDrawer('shop');
-          this.revealShopTile(`[data-action="build:${option.kind}"]`);
+          this.openBuilderShop(option.kind);
           break;
         }
         // The last building can leave the group when its upgrade starts. Keep
@@ -2742,10 +2746,7 @@ export class HUD {
         break;
       }
       case 'builder-hut':
-        this.panel = null;
-        this.tab = 'All';
-        this.showDrawer('shop');
-        this.revealShopTile('[data-action="build:builder"]');
+        if (!m.battle) this.openBuilderShop('builder');
         break;
       case 'select-building': {
         const id = Number(arg);
@@ -4155,6 +4156,12 @@ export class HUD {
       restoreFocusMark(focused);
       if (this.panel === 'buildings' && document.activeElement?.matches('.building-list-item'))
         document.activeElement.scrollIntoView({ block: 'nearest' });
+      if (this.panel === 'builders' && active.closest('.builder-menu')) {
+        const queue = this.modalEl.querySelector('.builder-menu');
+        if (queue?.contains(document.activeElement))
+          document.activeElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        else this.modalEl.querySelector<HTMLElement>('[data-action="close"]')?.focus({ preventScroll: true });
+      }
     }
     if (result && !this.resultShown) {
       this.resultShown = true;
@@ -5736,34 +5743,193 @@ export class HUD {
           : 'Activate ability';
     return `<button class="troop-card hero-card ${m.activeHero ? 'selected' : ''}" data-hero-state="${ready}:${defeated}:${h!.abilityUsed}:${m.activeHero}" data-action="hero-select" aria-pressed="${m.activeHero}" aria-label="Barbarian King, ${label}" ${disabled ? 'disabled' : ''}><kbd class="troop-key">H</kbd><img src="${heroRosterIcon('king')}" alt=""><span class="troop-level">★ ${h!.level}</span><span class="hero-health"><i style="width:${u ? pct((u.hp / u.maxHp) * 100) : '100%'}"></i></span><span class="troop-name">${label}</span></button>`;
   }
-  /** The client's builder menu: work under way, then suggested and other upgrades. */
+  /** Builder shortcuts open the exact Shop card and return keyboard focus to the counter. */
+  private openBuilderShop(kind: BuildingKind) {
+    this.panel = null;
+    this.tab = kind === 'builder' ? 'All' : BUILDINGS[kind].category;
+    this.showDrawer('shop');
+    this.drawerLauncher = focusMark(this.hudEl.querySelector('[data-action="builders"]'));
+    const selector = `[data-action="build:${kind}"]`;
+    this.revealShopTile(selector);
+    const control = this.drawerEl.querySelector<HTMLButtonElement>(selector);
+    if (control && !control.disabled) control.focus({ preventScroll: true });
+    else
+      this.drawerEl.querySelector<HTMLElement>('.drawer-head h2')?.focus({ preventScroll: true });
+  }
+  private builderOptionText(o: BuilderOption) {
+    const currency = o.resource === 'gems' ? 'Gems' : GEM_TEXTS[o.resource];
+    const shortage = o.missing ? `Need ${n(o.missing)} more ${currency}.` : '';
+    const state =
+      o.state === 'storage'
+        ? 'Storage too small'
+        : o.state === 'builders'
+          ? `Waiting for a builder${o.missing ? ` · Need ${n(o.missing)} ${currency}` : ''}`
+          : o.state === 'resources'
+            ? `Need ${n(o.missing)} ${currency}`
+            : 'Ready to start';
+    const description =
+      o.state === 'storage'
+        ? `Storage cannot hold the required ${n(o.cost)} ${currency}.`
+        : o.state === 'builders'
+          ? `${this.model.builders ? 'All builders are busy.' : 'No builder is available.'}${shortage ? ` ${shortage}` : ''}`
+          : o.state === 'resources'
+            ? `${shortage} Review the upgrade to see available payment options.`
+            : `A builder and the required ${currency} are available.`;
+    return { currency, state, description };
+  }
+  private builderJobProgress(j: BuilderJob) {
+    const m = this.model;
+    const item = j.hero ? m.heroProgress(j.hero) : m.state.buildings.find((b) => b.id === j.id);
+    if (!item?.upgradeEnd || item.upgradeStart === undefined) return null;
+    return Math.round(
+      Math.max(
+        0,
+        Math.min(
+          100,
+          ((m.clock - item.upgradeStart) / Math.max(1, item.upgradeEnd - item.upgradeStart)) * 100,
+        ),
+      ),
+    );
+  }
+  /** Jobs and eligible work use the model's actual timers and quotes. */
   private builderMenu() {
     const m = this.model,
       menu = builderMenu(m);
+    this.builderMenuKey = this.builderMenuSignature(menu);
+    const free = Math.max(0, m.builders - m.busy),
+      count = m.countOf('builder'),
+      limit = m.maxCount('builder');
+    const hutPrice = buildPrice('builder', count),
+      canAdd = count < limit;
+    const action = canAdd ? 'More builders' : 'Builder huts';
+    const hutMissing = Math.max(0, hutPrice.cost - m.state.gems);
+    const hutNote = canAdd
+      ? `${hutPrice.cost ? `${n(hutPrice.cost)} Gems` : 'Free'} · ${count}/${limit} huts${hutMissing ? ` · Need ${n(hutMissing)} more` : ''}`
+      : `${count}/${limit} huts owned`;
     const option = (o: BuilderOption) => {
       const d = BUILDINGS[o.kind],
-        price = `${o.resource === 'gems' ? gem : resource(o.resource as 'gold')} ${n(o.cost)}`;
-      return `<li>${button(
-        `builder-option:${o.kind},${o.level}`,
-        `<img src="${hudAsset(o.kind, Math.max(1, o.level))}" alt=""><span><b>${html(d.name)}${o.ids.length > 1 ? ` <i>×${o.ids.length}</i>` : ''}</b><small>${o.level ? `Level ${o.level} → ${o.level + 1}` : 'New'}</small></span><em class="${o.affordable ? '' : 'short'}">${price}</em>`,
-        'builder-option',
-        `aria-label="${html(d.name)}${o.ids.length > 1 ? `, ${o.ids.length} of them` : ''}: ${o.level ? `level ${o.level} to ${o.level + 1}` : 'new'}, ${n(o.cost)} ${o.resource}${o.affordable ? '' : ', not enough'}"`,
-      )}</li>`;
-    };
-    // Read active job deadlines from the model as potions and helpers move them.
-    const jobs = menu.jobs.length
-      ? `<ul class="builder-list">${menu.jobs
-          .map(
-            (j) =>
-              `<li>${button(
-                j.hero ? `hero-builder-job:${j.hero}` : `select-building:${j.id}`,
-                `${icon('Hammer', 18)}<span><b>${html(j.name)}</b><small>${html(j.detail)}</small></span><em ${j.hero ? `data-hero-timer="${j.hero}"` : `data-upgrade="${j.id}"`}>${time((j.end - m.clock) / 1000)}</em>`,
-                'builder-option working',
-              )}</li>`,
+        view = this.builderOptionText(o);
+      const source = o.level && m.state.buildings.find((b) => b.id === o.ids[0]);
+      const portrait = source
+        ? hudAsset(
+            source.kind,
+            source.level,
+            source.skeletonMode,
+            source.xbowMode,
+            source.infernoMode,
+            source.spellMode ?? source.spellTowerWeapon,
+            source.gearMode,
           )
-          .join('')}</ul>`
-      : `<p class="builder-idle">${icon('Hammer', 16)} All builders are free.</p>`;
-    return `<div class="modal-body builder-menu"><div class="builder-directory-entry">${button('buildings', `${icon('LayoutGrid', 18)} Browse all buildings`, 'game-btn blue')}</div><h3>${html(BUILDER_MENU_TEXTS.inProgress)}</h3>${jobs}${menu.suggested.length ? `<h3>${html(BUILDER_MENU_TEXTS.suggested)}</h3><ul class="builder-list">${menu.suggested.map(option).join('')}</ul>` : ''}${menu.other.length ? `<h3>${html(BUILDER_MENU_TEXTS.other)}</h3><ul class="builder-list">${menu.other.map(option).join('')}</ul>` : ''}<footer class="builder-foot">${button('builder-hut', `${icon('Plus', 18)} More builders`, 'game-btn green', 'aria-label="Builder huts in the Shop"')}</footer></div>`;
+        : hudAsset(o.kind, 1);
+      const level = o.level ? `Level ${o.level} → ${o.level + 1}` : 'New construction';
+      const price = `${resource(o.resource)} ${n(o.cost)} ${view.currency}`;
+      const duration = o.seconds ? time(o.seconds) : 'Instant';
+      return `<li>${button(`builder-option:${o.kind},${o.level}`, `<img src="${portrait}" alt=""><span class="builder-option-main"><b>${html(d.name)}${o.ids.length > 1 ? ` <i>×${o.ids.length}</i>` : ''}</b><small>${level}</small><small class="builder-option-status">${html(view.state)}</small></span><span class="builder-option-facts"><em class="${o.affordable ? '' : 'short'}">${price}</em><small>${icon('Clock3', 13)} ${duration}</small></span>`, 'builder-option', `data-builder-option data-builder-state="${o.state}" aria-label="${html(d.name)}${o.ids.length > 1 ? `, ${o.ids.length} eligible buildings` : ''}: ${level}, ${n(o.cost)} ${view.currency}, ${duration}, ${html(view.state)}" aria-description="${html(view.description)} ${o.ids.length ? 'Locate the building in your village.' : 'Open this building in the Shop.'}"`)}</li>`;
+    };
+    const job = (j: BuilderJob) => {
+      const b = j.hero ? undefined : m.state.buildings.find((b) => b.id === j.id);
+      const portrait = j.hero
+        ? heroRosterIcon(j.hero)
+        : b
+          ? hudAsset(
+              b.kind,
+              b.level,
+              b.skeletonMode,
+              b.xbowMode,
+              b.infernoMode,
+              b.spellMode ?? b.spellTowerWeapon,
+              b.gearMode,
+            )
+          : '';
+      const progress = this.builderJobProgress(j);
+      const label = b?.constructing ? `Construction · Level ${b.level}` : j.detail;
+      return `<li>${button(j.hero ? `hero-builder-job:${j.hero}` : `select-building:${j.id}`, `<img src="${portrait}" alt=""><span class="builder-option-main"><b>${html(j.name)}</b><small>${html(label)}</small>${progress !== null ? `<progress max="100" value="${progress}" data-builder-progress aria-label="${html(j.name)} ${html(label)} progress"></progress>` : ''}</span><span class="builder-option-facts"><em ${j.hero ? `data-hero-timer="${j.hero}"` : `data-upgrade="${j.id}"`}>${time((j.end - m.clock) / 1000)}</em><small>${icon('Clock3', 13)} Time left</small></span>`, 'builder-option working', `data-builder-job="${j.hero ? `hero:${j.hero}` : `building:${j.id}`}" aria-label="${html(j.name)}, ${html(label)}, ${time((j.end - m.clock) / 1000)} left" aria-description="${j.hero ? 'Open this hero in the Hero Hall.' : 'Locate this active job in your village.'}"`)}</li>`;
+    };
+    const jobs = menu.jobs.length
+      ? `<ul class="builder-list" data-builder-section="jobs">${menu.jobs.map(job).join('')}</ul>`
+      : `<p class="builder-idle">${icon('Hammer', 16)} ${m.builders ? 'All builders are free.' : 'No builders are available.'}</p>`;
+    return `<div class="modal-body builder-menu"><div class="builder-overview" data-builder-availability="${free === 0 ? 'busy' : free === m.builders ? 'free' : 'working'}"><span>${icon('Hammer', 22)}<b>${free} / ${m.builders}</b> builders free</span><small>${m.busy ? `${m.busy} ${m.busy === 1 ? 'job' : 'jobs'} in progress` : 'No active jobs'}</small></div><div class="builder-directory-entry">${button('buildings', `${icon('LayoutGrid', 18)} <span>Browse all buildings</span>`, 'game-btn blue')}${button('builder-hut', `${icon('Plus', 18)} <span>${action}<small>${hutNote}</small></span>`, 'game-btn green', `aria-label="Builder huts in the Shop" aria-description="${html(hutNote)}"`)}</div><h3>${html(BUILDER_MENU_TEXTS.inProgress)}</h3>${jobs}<h3>${html(BUILDER_MENU_TEXTS.suggested)}</h3>${menu.suggested.length ? `<ul class="builder-list" data-builder-section="suggested">${menu.suggested.map(option).join('')}</ul>` : `<p class="builder-idle">${menu.other.length ? 'No affordable building upgrades right now.' : 'No available building-level upgrades or construction.'}</p>`}<h3>${html(BUILDER_MENU_TEXTS.other)}</h3>${menu.other.length ? `<ul class="builder-list" data-builder-section="other">${menu.other.map(option).join('')}</ul>` : '<p class="builder-idle">No other building-level options.</p>'}</div>`;
+  }
+  private builderMenuSignature(menu: ReturnType<typeof builderMenu>) {
+    const m = this.model;
+    return JSON.stringify({
+      builders: m.builders,
+      busy: m.busy,
+      huts: [
+        m.countOf('builder'),
+        m.maxCount('builder'),
+        Math.min(m.state.gems, buildPrice('builder', m.countOf('builder')).cost),
+      ],
+      jobs: menu.jobs.map(({ end: _end, ...job }) => job),
+      suggested: menu.suggested,
+      other: menu.other,
+    });
+  }
+  private updateBuilderMenu() {
+    const content = this.modalEl.querySelector<HTMLElement>('.builder-menu');
+    if (!content) return false;
+    const menu = builderMenu(this.model);
+    const key = this.builderMenuSignature(menu);
+    if (key !== this.builderMenuKey) {
+      // A quote changed or a job moved in the deadline order. Preserve focus and
+      // the scroll anchor when the same row moves between recommendation groups.
+      const active = document.activeElement;
+      const mark = content.contains(active) ? focusMark(active) : null;
+      const scroll = content.scrollTop;
+      const before =
+        mark && active instanceof HTMLElement
+          ? active.getBoundingClientRect().top - content.getBoundingClientRect().top
+          : null;
+      const template = document.createElement('template');
+      template.innerHTML = this.builderMenu();
+      const next = template.content.firstElementChild!;
+      // Keep the actual button nodes, including rows that move between the two
+      // recommendation groups. A touch or keyboard target retains its identity.
+      const previousButtons = new Map(
+        Array.from(content.querySelectorAll<HTMLButtonElement>('button[data-action]')).map(
+          (btn) => [btn.dataset.action, btn],
+        ),
+      );
+      for (const incoming of Array.from(
+        next.querySelectorAll<HTMLButtonElement>('button[data-action]'),
+      )) {
+        const old = previousButtons.get(incoming.dataset.action);
+        if (!old) continue;
+        for (const attr of Array.from(old.attributes))
+          if (!incoming.hasAttribute(attr.name)) old.removeAttribute(attr.name);
+        for (const attr of Array.from(incoming.attributes))
+          if (old.getAttribute(attr.name) !== attr.value) old.setAttribute(attr.name, attr.value);
+        if (old.innerHTML !== incoming.innerHTML) old.innerHTML = incoming.innerHTML;
+        incoming.replaceWith(old);
+      }
+      content.replaceChildren(...Array.from(next.childNodes));
+      content.scrollTop = scroll;
+      restoreFocusMark(mark);
+      if (mark && content.contains(document.activeElement) && before !== null) {
+        const after =
+          document.activeElement!.getBoundingClientRect().top - content.getBoundingClientRect().top;
+        content.scrollTop += after - before;
+      } else if (mark)
+        this.modalEl
+          .querySelector<HTMLElement>('[data-action="close"]')
+          ?.focus({ preventScroll: true });
+      return true;
+    }
+    // Only the timers, accessible countdowns, and job bars change on ordinary ticks.
+    for (const j of menu.jobs) {
+      const row = content.querySelector<HTMLButtonElement>(
+        `[data-builder-job="${j.hero ? `hero:${j.hero}` : `building:${j.id}`}"]`,
+      );
+      if (!row) continue;
+      const timeLeft = time((j.end - this.model.clock) / 1000);
+      const name = row.querySelector('.builder-option-main > small')?.textContent ?? j.detail;
+      const label = `${j.name}, ${name}, ${timeLeft} left`;
+      if (row.getAttribute('aria-label') !== label) row.setAttribute('aria-label', label);
+      const progress = row.querySelector<HTMLProgressElement>('[data-builder-progress]');
+      const value = this.builderJobProgress(j);
+      if (progress && value !== null && progress.value !== value) progress.value = value;
+    }
+    return false;
   }
   private treasureTitle() {
     const p = this.treasureConfirm;
@@ -6787,7 +6953,7 @@ export class HUD {
       treasury: 'Star Bonus loot, kept safe in your Clan Castle.',
       shortfall: 'Confirm the gem cost for the missing resources.',
       treasure: 'Buy resources for your village storages.',
-      builders: BUILDER_MENU_TEXTS.hint,
+      builders: 'Track active work and choose your next upgrade.',
       starter: STARTER_END_TEXT,
       crafting: 'Choose a defense and upgrade its modules.',
       helpers: 'Assign Helpers to jobs around the village.',
@@ -8144,6 +8310,8 @@ export class HUD {
     const m = this.model;
     this.audio.musicScene(musicScene(m.battle));
     let refs = (this.liveRefs ??= this.collectLiveRefs());
+    if (this.panel === 'builders' && this.updateBuilderMenu())
+      refs = this.liveRefs = this.collectLiveRefs();
     if (this.panel === 'info') {
       const b = m.state.buildings.find((v) => v.id === m.selected);
       const content = this.modalEl.querySelector<HTMLElement>('.info-action-content');

@@ -108,3 +108,88 @@ it('keeps each upgrading hero’s identity in the builder job list', () => {
     { hero: 'warden', name: 'Grand Warden', detail: 'Level 6', end: m.clock + 2000 },
   ]);
 });
+
+it('separates ready, busy, resource and storage quotes without hiding eligible rows', () => {
+  const m = village();
+  const cannon = m.state.buildings.find((b) => b.kind === 'cannon')!;
+  const read = () =>
+    [...builderMenu(m).suggested, ...builderMenu(m).other].find((o) => o.ids.includes(cannon.id))!;
+  expect(read()).toMatchObject({
+    state: 'ready',
+    affordable: true,
+    missing: 0,
+    seconds: m.upgradeSeconds(cannon),
+  });
+  const workers = m.state.buildings.filter((b) => b.kind === 'builder');
+  for (const [i, b] of workers.entries()) b.upgradeEnd = m.clock + 1000 + i;
+  expect(read()).toMatchObject({ state: 'builders', affordable: true });
+  for (const b of workers) delete b.upgradeEnd;
+  m.state.gold = 0;
+  expect(read()).toMatchObject({
+    state: 'resources',
+    affordable: false,
+    missing: m.upgradeCost(cannon),
+  });
+  m.townhall!.level = 18;
+  const tower = makeBuilding(999, 'multigeartower', 30, 30, 1);
+  m.state.buildings.push(tower);
+  expect(m.upgradeCost(tower)).toBeGreaterThan(m.resourceCap('gold'));
+  const quote = builderMenu(m).other.find((o) => o.ids.includes(tower.id));
+  expect(quote).toMatchObject({
+    state: 'storage',
+    affordable: false,
+    missing: m.upgradeCost(tower),
+  });
+});
+
+it('does not suggest a Town Hall with a merge requirement even when all builders are busy', () => {
+  const m = village();
+  m.townhall!.level = 16;
+  m.state.buildings.push(makeBuilding(999, 'herohall', 30, 30, m.maxLevel('herohall')));
+  expect(m.townHallMergeIssue(16)).toBeTruthy();
+  for (const b of m.state.buildings.filter((b) => b.kind === 'builder'))
+    b.upgradeEnd = m.clock + 1000;
+  expect(m.upgradeIssue(m.townhall!)?.kind).toBe('builders');
+  const menu = builderMenu(m);
+  expect([...menu.suggested, ...menu.other].some((o) => o.kind === 'townhall')).toBe(false);
+});
+
+it('uses the real model upgrade and construction quotes across all eighteen Town Hall tiers', () => {
+  for (let tier = 1; tier <= 18; tier++) {
+    const m = village();
+    m.townhall!.level = tier;
+    m.state.gold = m.state.elixir = m.state.dark = 1e9;
+    m.state.buildings = m.state.buildings.filter(
+      (b) => b.kind === 'townhall' || b.kind === 'builder',
+    );
+    let id = 1000;
+    for (const kind of Object.keys(BUILDINGS) as Building['kind'][])
+      if (
+        kind !== 'townhall' &&
+        kind !== 'builder' &&
+        kind !== 'wall' &&
+        m.maxCount(kind) > 0 &&
+        m.maxLevel(kind) > 0
+      )
+        m.state.buildings.push(makeBuilding(id++, kind, 10, 10, 1));
+    const menu = builderMenu(m);
+    const options = [...menu.suggested, ...menu.other];
+    expect(new Set(options.map((o) => `${o.kind}:${o.level}`)).size).toBe(options.length);
+    expect(menu.suggested.length).toBeLessThanOrEqual(SUGGESTED);
+    for (const o of options) {
+      expect(o.state).toBe('ready');
+      expect(o.affordable).toBe(true);
+      if (o.level) {
+        for (const id of o.ids) {
+          const b = m.state.buildings.find((b) => b.id === id)!;
+          expect(m.upgradeIssue(b)).toBeNull();
+          expect(o.cost).toBe(m.upgradeCost(b));
+          expect(o.seconds).toBe(m.upgradeSeconds(b));
+        }
+      } else {
+        expect(o.seconds).toBe(BUILDINGS[o.kind].build);
+        expect(m.countOf(o.kind)).toBeLessThan(m.maxCount(o.kind));
+      }
+    }
+  }
+});
