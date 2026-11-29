@@ -14185,3 +14185,352 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     display: none;
   }
 }
+
+/* Starter Pass: independent reward track, explicit payout states and navigable challenge groups. */
+.modal[data-panel='starter'] .modal-header > div:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='starter'] .modal-header :is(.close-btn, .panel-back-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.starter-profile-status {
+  font-size: 12px;
+  color: #526138;
+  margin: 0;
+}
+.achievements-body .starter-card .star-bonus-head {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.starter-body {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  gap: 14px;
+}
+.starter-body h2,
+.starter-body h3,
+.starter-body p {
+  margin: 0;
+}
+.starter-body h2 {
+  font-size: 18px;
+  color: #51432d;
+}
+.starter-overview,
+.starter-reward-panel,
+.starter-challenges-section {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.starter-overview {
+  background: #f2ecd8;
+  border: 1px solid #d4c6a5;
+  border-radius: 10px;
+  padding: 12px;
+}
+.starter-overview p,
+.starter-track-hint,
+.starter-challenges-section > p {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #685639;
+}
+.starter-overview [data-starter-reward-summary],
+.starter-overview [data-starter-next] {
+  font-weight: 700;
+  color: #4e6036;
+}
+.starter-summary small {
+  font-size: 12px;
+  color: #685639;
+}
+.starter-track-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.starter-track-tools label,
+.starter-challenges-section label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #685639;
+}
+.starter-body select {
+  min-height: 44px;
+  min-width: 44px;
+  width: 100%;
+  border: 1px solid #b6a57c;
+  background: #fff7df;
+  color: #51432d;
+  border-radius: 7px;
+  padding: 5px 9px;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.starter-track-tools .game-btn {
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 154px;
+}
+.starter-body .starter-track {
+  min-width: 0;
+  width: 100%;
+  scroll-snap-type: none;
+  scroll-behavior: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  align-items: stretch;
+  padding: 4px 2px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #ae9c71 #e7dbbf;
+}
+.starter-body .starter-tier {
+  flex: 0 0 164px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 9px;
+  scroll-snap-align: none;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: #51432d;
+}
+.starter-tier h3 {
+  font-size: 15px;
+  color: #51432d;
+}
+.starter-tier-score {
+  font-size: 12px;
+  font-weight: 700;
+  color: #685639;
+}
+.starter-body .starter-tier .starter-reward-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  width: 100%;
+}
+.starter-reward-label > span:not(.resource-icon) {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.25;
+}
+.starter-reward-label .resource-icon,
+.starter-reward-label img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+.starter-tier-status {
+  font-size: 12px;
+  line-height: 1.3;
+  color: #685639;
+}
+.starter-tier.ready .starter-tier-status,
+.starter-tier.claimed .starter-tier-status {
+  color: #4e6036;
+}
+.starter-body .starter-tier.storage {
+  background: #f7e4cb;
+  border-color: #cba575;
+}
+.starter-tier.storage .starter-tier-status {
+  color: #824724;
+}
+.starter-body .starter-tier.claimed {
+  opacity: 1;
+  background: #e8edcf;
+  border-color: #b6c397;
+}
+.starter-tier-note,
+.starter-tier-receipt {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #685639;
+  min-width: 0;
+}
+.starter-tier-receipt {
+  background: #f4f7e3;
+  border-radius: 5px;
+  padding: 5px;
+  color: #4e6036;
+  font-weight: 700;
+}
+.starter-body .starter-tier .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  width: 100%;
+  padding: 6px;
+  margin-top: auto;
+  font-size: 13px;
+}
+.starter-body [hidden] {
+  display: none !important;
+}
+.starter-challenges-section > header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(112px, 190px);
+  gap: 8px;
+  align-items: end;
+}
+.starter-challenge-group {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.starter-body .starter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  color: #51432d;
+  padding: 8px 0 2px;
+}
+.starter-group small {
+  font-size: 12px;
+  color: #685639;
+}
+.starter-body .starter-challenge {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  min-width: 0;
+  gap: 9px;
+  padding: 11px;
+}
+.starter-body .starter-challenge h4 {
+  color: #51432d;
+  font-size: 15px;
+}
+.starter-body .starter-challenge p,
+.starter-body .starter-challenge small {
+  color: #685639;
+}
+.starter-body .starter-challenge.unavailable {
+  opacity: 1;
+  background: #eee7d7;
+}
+.starter-body .starter-challenge.unavailable .starter-points {
+  background: #756d5e;
+}
+.starter-body .starter-points {
+  min-width: 0;
+  max-width: 86px;
+  font-size: 11px;
+  white-space: normal;
+  text-align: center;
+  padding: 5px 7px;
+}
+.starter-final-receipt {
+  background: #e9edd4;
+  border: 1px solid #bdc69d;
+  border-radius: 9px;
+  padding: 12px;
+  color: #425633;
+}
+.starter-final-receipt h3 {
+  font-size: 16px;
+}
+.starter-final-receipt p {
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 5px 0 8px;
+}
+.starter-final-receipt dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+.starter-final-receipt dl > div {
+  min-width: 0;
+  border-radius: 6px;
+  padding: 6px;
+  background: #f6f6e6;
+}
+.starter-final-receipt dt {
+  font-size: 12px;
+  font-weight: 700;
+}
+.starter-final-receipt dd {
+  font-size: 15px;
+  font-weight: 750;
+  margin: 3px 0;
+}
+.starter-final-receipt small {
+  font-size: 11px;
+}
+.starter-body
+  :is(
+    #starter-summary-heading,
+    #starter-final-heading,
+    [data-starter-tier-heading],
+    [data-starter-group],
+    .starter-track
+  ):focus-visible {
+  outline: 2px solid #9b7026;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+@media (max-width: 430px) {
+  .starter-body {
+    padding: 12px;
+    gap: 10px;
+  }
+  .starter-body .starter-tier {
+    flex-basis: 145px;
+    padding: 8px;
+  }
+  .starter-track-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .starter-track-tools .game-btn {
+    width: 100%;
+    max-width: none;
+  }
+  .starter-final-receipt dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 380px) {
+  .starter-body .starter-challenge {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .starter-body .starter-points {
+    justify-self: start;
+    max-width: none;
+  }
+  .starter-challenges-section > header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .modal[data-panel='starter'] .modal-header {
+    padding-block: 3px;
+  }
+  .modal[data-panel='starter'] .modal-header p {
+    display: none;
+  }
+  .starter-body {
+    padding: 12px;
+  }
+}

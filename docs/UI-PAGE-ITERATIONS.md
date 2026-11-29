@@ -50,7 +50,7 @@ unverified native screen is described as an exact match.
 | 31 | Treasure purchase confirmation | Complete |
 | 32 | Resource shortfall confirmation | Complete |
 | 33 | Achievements / Star Bonus | Complete |
-| 34 | Starter Pass | Pending |
+| 34 | Starter Pass | Complete |
 | 35 | Campaign | Pending |
 | 36 | Scout village preview | Pending |
 | 37 | Practice siege cargo | Pending |
@@ -1846,3 +1846,63 @@ and full-text parity remain unverified; the production build was not rerun.
 Commit: `Refine achievement claims and live Star Bonus reward review`.
 
 **Next:** 34 — Starter Pass.
+
+
+### 34 — Starter Pass
+
+The retained [Starter Challenges data](STARTER-CHALLENGES.md) supplies the
+60 tasks across Town Halls 2–6, 26 reward tiers, 5,000-point final reward
+threshold and automatic final grant when Town Hall 7 finishes. Five tasks
+requiring an unavailable system are distinguished from the 55 supported tasks
+(5,125 supported points out of the catalog's 5,600). The source's reward
+amounts, reveal levels and task definitions remain unchanged.
+
+- The profile summary and pass separate earned points from capped progress,
+  claimed/claimable/storage-blocked tiers, completed/revealed challenges and
+  tasks at later Town Halls. Each tier names its complete reward and exact
+  score requirement. Point-locked, storage-blocked, ready, claimed and inactive
+  states are distinct. Claim controls and the direct reward-tier selector
+  retain thumb-sized targets; the independently scrolling track no longer
+  snaps a subsequent button out of reach in the narrow layouts. Find ready
+  reward locates the first eligible tile. The Town Hall group selector focuses
+  the named group's heading; unavailable tasks retain the reason and supported
+  tasks have local scope notes where the catalog mentions systems such as
+  multiplayer or Builder Base.
+- Resource grants show current whole-unit room and the missing space. Item
+  rewards show inventory and the actual kept/sold amounts, including gem
+  conversion. Manual claims recheck the displayed grant, points, capacity
+  and exact tier index before paying. A stale click leaves rewards unchanged;
+  a successful claim gives only that tier, displays the receipt and retains
+  its horizontal scroll position and focus. Both the reward and progress
+  controls update live without replacing the mounted button. Whole-unit
+  capacity handling leaves a fractional free unit unused, including when
+  the final grant is partial; existing integer rewards are unchanged.
+- The inactive states distinguish Town Hall 1 (not yet unlocked), the
+  completed pass, and a village already past the pass. While a Town Hall 7
+  upgrade completes with the pass open, the final grant receipt lists the
+  actual remaining tiers delivered, resource overflow and item conversions;
+  already claimed tiers are not paid again. The session receipt is not a new
+  save field and no historic receipt is inferred for older saves. The profile
+  no longer links to the ended pass, and Back focuses a surviving profile
+  control rather than the removed Starter Pass launcher. Added navigation,
+  detailed payout review and receipt are local UX choices, not claims about
+  the exact original-client controls.
+
+**Verified:** 59 states × five viewport sizes (295 before/after presentations),
+2,400 baseline and 7,335 final control observations. All 938 undersized or
+clipped controls were corrected, with no remaining sizing, hit-target or
+horizontal overflow failures. The 108 focused unit tests cover each of the
+60 catalog challenges, all 26 tier rewards, exact thresholds, whole-unit
+storage, item conversion and stale review, completed final grant and legacy
+save behavior, plus the existing battle/Practice counting regressions. The
+browser cases exercise all 26 tier jumps/claims, duplicate dispatch, live
+storage and conversion, all five challenge groups and viewport sizes, the
+Town Hall 7 receipt and profile return, and the existing Starter Pass/Awards
+flows. All eight focused Chromium cases, strict/test typechecking and Markdown
+link validation passed. Exact original-client visual and full-text parity remain unverified;
+the production build was not rerun. Evidence is in
+`output/ui-page-iterations/34-starter-pass/`.
+
+Commit: `Refine Starter Pass reward track, challenge navigation and final grant`.
+
+**Next:** 35 — Campaign.

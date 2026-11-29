@@ -80,6 +80,7 @@ import {
   STARTER_TIMED_STARS_SECONDS,
   type StarterChallenge,
   type StarterEvent,
+  type StarterGrant,
   type StarterState,
 } from './starter-challenges';
 import {
@@ -1653,6 +1654,8 @@ export class GameModel {
    * resource, the whole price and the action to retry once bought. The HUD asks first.
    */
   shortfall: ShortfallRequest | null = null;
+  /** This session's actual final grant, for a pass that was open at Town Hall 7. */
+  starterFinalGrants: StarterGrant[] | null = null;
   moving: number | null = null;
   /** The obstacle a Shovel made movable that is being moved, if any. */
   movingObstacle: number | null = null;
@@ -2684,11 +2687,11 @@ export class GameModel {
     return this.starterChallenges.reduce((n, c) => n + (c.done ? c.def.score : 0), 0);
   }
   /** Why a tier cannot be claimed now, or null. */
-  starterTierIssue(index: number) {
+  private starterTierIssueAt(index: number, points: number) {
     const tier = STARTER_TIERS[index];
     if (!tier || !this.starterActive) return 'Unavailable';
     if (this.state.starter?.claimed.includes(index)) return 'Claimed';
-    if (this.starterPoints < tier.score) return `${tier.score.toLocaleString()} points`;
+    if (points < tier.score) return `${tier.score.toLocaleString()} points`;
     const { kind, amount } = tier.reward;
     if (
       (kind === 'gold' || kind === 'elixir') &&
@@ -2697,31 +2700,84 @@ export class GameModel {
       return 'Storage Full';
     return null;
   }
-  get starterClaimable() {
-    return STARTER_TIERS.filter((_, i) => this.starterTierIssue(i) === null).length;
+  starterTierIssue(index: number) {
+    return this.starterTierIssueAt(index, this.starterPoints);
   }
-  /** Pays a tier's reward. Resources are clamped to storage and items beyond their limit sold. */
-  private payStarterTier(index: number) {
-    const { kind, amount, item } = STARTER_TIERS[index].reward;
-    // Up to the storages' room; a balance already above it (an import) is never lowered.
-    if (kind === 'gold' || kind === 'elixir')
-      this.state[kind] = Math.max(
-        this.state[kind],
-        Math.min(this.resourceCap(kind), this.state[kind] + amount),
-      );
-    else if (kind === 'gems') this.state.gems += amount;
+  get starterTierIssues() {
+    const points = this.starterPoints;
+    return STARTER_TIERS.map((_, index) => this.starterTierIssueAt(index, points));
+  }
+  get starterClaimable() {
+    return this.starterTierIssues.filter((issue) => issue === null).length;
+  }
+  /** The whole-unit resource grant, or items kept/sold, at the current destination. */
+  starterRewardGrant(index: number): StarterGrant | null {
+    const reward = STARTER_TIERS[index]?.reward;
+    if (!reward) return null;
+    const { kind, amount, item } = reward;
+    if (kind === 'gold' || kind === 'elixir') {
+      const held = this.state[kind],
+        capacity = this.resourceCap(kind);
+      const kept = Math.min(amount, Math.max(0, Math.floor(capacity - held)));
+      return { index, reward, kept, lost: amount - kept, sold: 0, gems: 0, held, capacity };
+    }
+    if (kind === 'gems')
+      return {
+        index,
+        reward,
+        kept: amount,
+        lost: 0,
+        sold: 0,
+        gems: amount,
+        held: this.state.gems,
+        capacity: null,
+      };
+    const magic = MAGIC_ITEM_KINDS.find((k) => MAGIC_ITEMS[k].name === item);
+    const held = magic ? this.magicItemCount(magic) : 0,
+      capacity = magic ? MAGIC_ITEMS[magic].max : 0;
+    const kept = Math.min(amount, Math.max(0, capacity - held)),
+      sold = amount - kept;
+    return {
+      index,
+      reward,
+      kept,
+      lost: 0,
+      sold,
+      gems: sold * (magic ? MAGIC_ITEMS[magic].gemValue : 0),
+      held,
+      capacity,
+    };
+  }
+  /** Pays precisely the quoted whole units, preserving surplus balances. */
+  private payStarterTier(index: number): StarterGrant {
+    const grant = this.starterRewardGrant(index)!;
+    const { kind, amount, item } = grant.reward;
+    if (kind === 'gold' || kind === 'elixir') this.state[kind] += grant.kept;
+    else if (kind === 'gems') this.state.gems += grant.gems;
     else {
       const magic = MAGIC_ITEM_KINDS.find((k) => MAGIC_ITEMS[k].name === item);
       if (magic) this.addMagicItem(magic, amount);
     }
     (this.state.starter ??= emptyStarter()).claimed.push(index);
+    return grant;
   }
-  claimStarterTier(index: number) {
+  claimStarterTier(index: number, reviewed?: StarterGrant) {
     if (this.battle || this.starterTierIssue(index) !== null) return false;
-    this.payStarterTier(index);
-    const { kind, amount, item } = STARTER_TIERS[index].reward;
+    const current = this.starterRewardGrant(index)!;
+    if (
+      reviewed &&
+      (reviewed.index !== index ||
+        reviewed.kept !== current.kept ||
+        reviewed.sold !== current.sold ||
+        reviewed.gems !== current.gems)
+    ) {
+      this.notify('The reward preview changed. Review the current reward before claiming.');
+      return false;
+    }
+    const grant = this.payStarterTier(index);
+    const { kind, amount, item } = grant.reward;
     this.notify(
-      `Starter reward claimed: ${kind === 'item' ? `${amount}× ${item}` : `${amount.toLocaleString()} ${kind}`}.`,
+      `Starter reward claimed: ${kind === 'item' ? `${grant.kept}× ${item}${grant.sold ? ` · ${grant.sold} sold for ${grant.gems} gems` : ''}` : `${amount.toLocaleString()} ${kind}`}.`,
     );
     this.changed();
     return true;
@@ -2730,8 +2786,9 @@ export class GameModel {
   private endStarter() {
     if (this.state.starter?.ended) return;
     const starter = (this.state.starter ??= emptyStarter());
+    this.starterFinalGrants = [];
     for (let i = 0; i < STARTER_TIERS.length; i++)
-      if (!starter.claimed.includes(i)) this.payStarterTier(i);
+      if (!starter.claimed.includes(i)) this.starterFinalGrants.push(this.payStarterTier(i));
     starter.ended = true;
     this.notify('The Starter Challenges are complete: every reward is yours!');
   }

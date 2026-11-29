@@ -38,7 +38,7 @@ They only cost points, since Town Hall 7 grants every tier anyway.
 
 A tier can be claimed once its points are earned. Gold and Elixir need room in the storages for the whole amount ("Storage Full" otherwise). Gems are added, and a magic item beyond its limit is sold for its gems, as the Trader does. When the Town Hall goes from 6 to 7, every unclaimed tier is paid: resources up to the storages' room, items sold when there is none. A balance already above the room is never lowered, and a village already past Town Hall 7 never sees the Starter Pass.
 
-The Awards button's badge counts claimable tiers with the achievements, and the profile shows a Starter Pass card (points and a Challenges button) while it runs. The panel shows the points, the reward track and the revealed challenges by Town Hall, done ones last. The track scrolls sideways, so a phone keeps every tier without the dialog scrolling. Its Claim buttons are 44 px tall.
+The Awards button's badge counts claimable tiers with the achievements, and the profile shows a Starter Pass card (points, claimed/ready tiers and a Challenges button) while it runs. The active panel distinguishes the 5,000-point final reward threshold from the actual total earned (up to 5,125 points from the 55 supported challenges), and lists all 26 reward tiers and revealed challenges by Town Hall, done ones last. The track scrolls sideways with a direct reward-tier selector and Find ready reward action; each challenge group is also reachable by selector. A tier shows its exact reward, point or storage requirement, current room, and whether an item will be kept or sold for gems. The Claim action rechecks that displayed payout, records the actual receipt, and retains the tile's position/focus. Storage and item capacity changes patch the mounted controls. The reward and challenge controls are thumb-sized. When Town Hall 7 finishes while the page is open, the final receipt records the actual remaining tiers granted, including resource amounts that did not fit and the gems from item sales. The profile entry then disappears. An already-ended or older imported village never receives the grant a second time. The receipt and explicit payout review are local UI choices, not documented native-client behavior. Whole-unit resource grants leave fractional room below one unit unused.
 
 ## Saves
 
@@ -58,3 +58,6 @@ The Awards button's badge counts claimable tiers with the achievements, and the 
 - save validation.
 
 `tests/browser/starter-challenges.spec.ts` runs at 390 and 1440 px. It opens the panel from Awards, claims a tier and checks the touch-sized Claim button, the sideways track and the page's own width. `achievements.spec.ts` now counts Starter Pass tiers in the Awards badge.
+
+The [Starter Pass page audit](UI-PAGE-ITERATIONS.md#34--starter-pass)
+checks all reward and challenge states, navigation and completion behavior.

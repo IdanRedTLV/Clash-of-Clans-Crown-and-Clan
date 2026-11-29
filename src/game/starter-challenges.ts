@@ -27,6 +27,18 @@ export const STARTER_FIRST_TOWN_HALL = Math.min(...STARTER_CHALLENGES.map((c) =>
 export const STARTER_END_TOWN_HALL = catalog.endTownHall;
 export const STARTER_MAX_POINTS = STARTER_TIERS.at(-1)!.score;
 
+/** Exact outcome of one reward with the current storage and inventory, before or after payout. */
+export interface StarterGrant {
+  index: number;
+  reward: StarterTier['reward'];
+  kept: number;
+  lost: number;
+  sold: number;
+  gems: number;
+  held: number;
+  capacity: number | null;
+}
+
 /** Social task types this offline village cannot count. */
 const UNAVAILABLE: Record<string, string> = {
   HaveClan: 'Needs a clan',

@@ -350,8 +350,9 @@ import {
   STARTER_MAX_POINTS,
   STARTER_TIERS,
   STARTER_TITLE,
-  type StarterTier,
+  type StarterGrant,
 } from '../game/starter-challenges';
+import { starterPassView, starterRewardName, starterChallengeScope } from './starter-pass-view';
 type Panel =
   | 'magic-items'
   | 'trader'
@@ -1476,6 +1477,10 @@ export class HUD {
         if (this.panel === 'journey' && t.id === 'journey-jump') this.journeyJump = Number(t.value);
         if (this.panel === 'progression' && t.id === 'progression-jump')
           this.jumpToProgressionTier(Number(t.value));
+        if (this.panel === 'starter' && t.id === 'starter-reward-jump')
+          this.focusStarterTier(Number(t.value));
+        if (this.panel === 'starter' && t.id === 'starter-group-jump')
+          this.focusStarterGroup(Number(t.value));
         if (t.id === 'import-file' && t.files?.[0]) void this.import(t.files[0]);
         if (t.id === 'import-replay-file' && t.files?.[0]) void this.importReplay(t.files[0]);
         if (t.id === 'replay-progress') {
@@ -1877,6 +1882,14 @@ export class HUD {
     this.modalScrollBody()?.scrollTo(...previous.scroll);
     restoreFocusMark(previous.focus);
     if (
+      previous.panel === 'achievements' &&
+      previous.focus?.action === 'starter' &&
+      !this.modalEl.querySelector('[data-action="starter"]')
+    )
+      this.modalEl
+        .querySelector<HTMLElement>('[data-action="achievement-jump:awards"]')
+        ?.focus({ preventScroll: true });
+    if (
       previous.panel === 'trader' &&
       previous.focus?.action?.startsWith('trader-manage:') &&
       !this.modalEl.querySelector(`[data-action="${previous.focus.action}"]`)
@@ -1888,6 +1901,12 @@ export class HUD {
     if (previous && !this.model.battle) this.restorePanel(previous);
   }
   private show(panel: Panel, returning = false) {
+    if (panel === 'starter' && this.panel !== panel && !returning) {
+      this.starterReceipt = undefined;
+      this.starterRewardJump = 0;
+      this.starterGroupJump = this.model.townhallLevel;
+      this.starterDisplayedGrants.clear();
+    }
     if (panel === 'achievements' && this.panel !== panel && !returning) {
       this.achievementReceipt = undefined;
       this.bonusReceipt = undefined;
@@ -2791,10 +2810,21 @@ export class HUD {
         } else this.show('blacksmith');
         break;
       }
-      case 'starter-claim':
-        m.claimStarterTier(Number(arg));
-        this.render();
+      case 'starter-next-ready': {
+        if (this.panel !== 'starter') break;
+        const next = starterPassView(m).tiers.find((t) => t.status === 'ready');
+        if (next) this.focusStarterTier(next.index);
         break;
+      }
+      case 'starter-claim': {
+        if (this.panel !== 'starter') break;
+        const index = Number(arg),
+          reviewed = this.starterDisplayedGrants.get(index);
+        if (reviewed && m.claimStarterTier(index, reviewed)) this.starterReceipt = reviewed;
+        this.render();
+        if (m.starterActive) this.focusStarterTier(index);
+        break;
+      }
       case 'item-sell':
       case 'item-rune':
       case 'item-potion': {
@@ -4328,6 +4358,7 @@ export class HUD {
   /** Makes `data` the village: resets transient state, then saves it and says whether it stuck. */
   private async applyVillage(data: Save, done: string | Promise<string>) {
     this.model.state = data;
+    this.model.starterFinalGrants = null;
     this.model.clearSlotHistory();
     this.presetNames.clear();
     this.model.returnHome();
@@ -4692,6 +4723,10 @@ export class HUD {
     }
     const drawerBody = this.drawerEl.querySelector('.drawer-body');
     const modalScroll = this.modalScrollBody()?.scrollTop ?? 0;
+    const starterTrackScroll =
+      this.modalEl.querySelector<HTMLElement>('.starter-track')?.scrollLeft ?? 0;
+    const previousStarterState =
+      this.modalEl.querySelector<HTMLElement>('.starter-body')?.dataset.starterState;
     for (const strip of Array.from(this.modalEl.querySelectorAll<HTMLElement>('.cookbook-body .quick-composition-strip')))
       if (!strip.closest('[hidden]')) this.cookbookStripScroll.set(strip.id, strip.scrollLeft);
     const armyDrawer = this.drawerPanel === 'army';
@@ -4809,6 +4844,8 @@ export class HUD {
       // A different window starts at its own beginning; a live update must
       // not move the reader. Back/confirmation routes restore their own view.
       this.modalScrollBody()?.scrollTo(0, updatingOpenDialog ? modalScroll : 0);
+      if (this.panel === 'starter' && updatingOpenDialog)
+        this.modalEl.querySelector<HTMLElement>('.starter-track')?.scrollTo(starterTrackScroll, 0);
       rebuilt = true;
     }
     if (rebuilt) this.liveRefs = null;
@@ -4885,6 +4922,17 @@ export class HUD {
           document.activeElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         else this.modalEl.querySelector<HTMLElement>('[data-action="close"]')?.focus({ preventScroll: true });
       }
+    }
+    if (
+      this.panel === 'starter' &&
+      previousStarterState === 'active' &&
+      this.modalEl.querySelector<HTMLElement>('.starter-body')?.dataset.starterState === 'ended'
+    ) {
+      const target =
+        this.modalEl.querySelector<HTMLElement>('#starter-final-heading') ??
+        this.modalEl.querySelector<HTMLElement>('#starter-summary-heading');
+      target?.scrollIntoView({ block: 'nearest' });
+      target?.focus({ preventScroll: true });
     }
     if (result && !this.resultShown) {
       this.resultShown = true;
@@ -10718,51 +10766,236 @@ export class HUD {
     const m = this.model;
     return m.achievementsReady + (m.starterActive ? m.starterClaimable : 0);
   }
+  private starterReceipt?: StarterGrant;
+  private starterDisplayedGrants = new Map<number, StarterGrant>();
+  private starterRewardJump = 0;
+  private starterGroupJump = 2;
   /** The Starter Pass summary in the profile, while it runs (Town Halls below 7). */
   private starterCard() {
     const m = this.model;
     if (!m.starterActive) return '';
     const points = m.starterPoints,
-      ready = m.starterClaimable;
-    return `<div class="starter-card"><div class="star-bonus-head">${icon('Flag', 20)}<b>${STARTER_TITLE}</b><small>${n(Math.min(points, STARTER_MAX_POINTS))} / ${n(STARTER_MAX_POINTS)} points</small></div><span class="journey-bar" role="progressbar" aria-label="Starter Pass points" aria-valuemin="0" aria-valuemax="${STARTER_MAX_POINTS}" aria-valuenow="${Math.min(points, STARTER_MAX_POINTS)}"><i style="width:${Math.min(100, (points / STARTER_MAX_POINTS) * 100)}%"></i></span>${button('starter', `${icon('ListChecks', 16)} Challenges${ready ? `<span class="notification">${ready}</span>` : ''}`, 'game-btn blue')}</div>`;
+      ready = m.starterClaimable,
+      claimed = m.state.starter?.claimed.length ?? 0;
+    return `<div class="starter-card"><div class="star-bonus-head">${icon('Flag', 20)}<b>${STARTER_TITLE}</b><small>${n(points)} / ${n(STARTER_MAX_POINTS)} points</small></div><span class="journey-bar" role="progressbar" aria-label="Starter Pass points" aria-valuemin="0" aria-valuemax="${STARTER_MAX_POINTS}" aria-valuenow="${Math.min(points, STARTER_MAX_POINTS)}"><i style="width:${Math.min(100, (points / STARTER_MAX_POINTS) * 100)}%"></i></span><p class="starter-profile-status">${claimed} / ${STARTER_TIERS.length} rewards claimed · ${ready} ready</p>${button('starter', `${icon('ListChecks', 16)} Challenges${ready ? `<span class="notification">${ready}</span>` : ''}`, 'game-btn blue')}</div>`;
   }
-  private starterReward(tier: StarterTier) {
-    const { kind, amount, item } = tier.reward;
-    if (kind !== 'item') return `${resource(kind === 'gems' ? 'gem' : kind)} ${n(amount)}`;
-    const magic = MAGIC_ITEM_KINDS.find((k) => MAGIC_ITEMS[k].name === item);
-    const art = magic && MAGIC_ITEMS[magic].icon;
-    return `${art ? `<img src="/${art.path}" alt="" width="28" height="28" loading="lazy">` : icon('Sparkles', 18)} ${amount}× ${html(item ?? '')}`;
+  private starterReward(grant: StarterGrant) {
+    const { kind, amount, item } = grant.reward,
+      name = starterRewardName(grant);
+    if (kind !== 'item')
+      return `${resource(kind === 'gems' ? 'gem' : kind)} <span>${n(amount)} ${html(name)}</span>`;
+    const magic = MAGIC_ITEM_KINDS.find((k) => MAGIC_ITEMS[k].name === item),
+      art = magic && MAGIC_ITEMS[magic].icon;
+    return `${art ? `<img src="/${art.path}" alt="" width="28" height="28" loading="lazy">` : icon('Sparkles', 18)} <span>${n(amount)}× ${html(name)}</span>`;
   }
-  /** Points, the reward track (scrolling sideways on phones) and the revealed challenges. */
-  private starterPass() {
-    const m = this.model,
-      points = m.starterPoints;
-    const tiers = STARTER_TIERS.map((tier, i) => {
-      const issue = m.starterTierIssue(i);
-      const state = issue === 'Claimed' ? 'claimed' : issue === null ? 'ready' : 'locked';
-      return `<li class="starter-tier ${state}" data-tier="${i}"><small>${n(tier.score)}</small><span>${this.starterReward(tier)}</span>${issue === null ? button(`starter-claim:${i}`, 'Claim', 'game-btn green') : `<em>${issue === 'Claimed' ? icon('Check', 14) : ''}${html(issue === 'Claimed' ? 'Claimed' : issue)}</em>`}</li>`;
-    }).join('');
-    const groups = new Map<number, typeof m.starterChallenges>();
-    for (const c of m.starterChallenges)
-      groups.set(c.def.townhall, [...(groups.get(c.def.townhall) ?? []), c]);
-    const challenges = [...groups.entries()]
-      .sort(([a], [b]) => b - a)
+  private starterStatus(view: ReturnType<typeof starterPassView>) {
+    if (view.state === 'locked') return 'Complete the Town Hall 2 upgrade to unlock the pass.';
+    if (view.state === 'ended')
+      return view.claimed === view.tiers.length
+        ? 'The Starter Pass has ended. All remaining reward tiers were granted at Town Hall 7, subject to storage room and item limits.'
+        : 'This saved pass is marked complete. No more claims are available.';
+    if (view.state === 'past')
+      return 'This village is past the Starter Pass Town Hall range. No additional rewards are available.';
+    if (view.state === 'battle') return 'Return to the village to claim rewards.';
+    return 'No time limit. Completing challenges unlocks rewards; reaching Town Hall 7 grants every remaining tier.';
+  }
+  private starterSummaryTitle(view: ReturnType<typeof starterPassView>) {
+    return view.state === 'ended'
+      ? 'Starter Pass complete'
+      : view.state === 'active'
+        ? 'Your progress'
+        : 'Starter Pass unavailable';
+  }
+  private starterGrantText(grant: StarterGrant) {
+    const name = starterRewardName(grant);
+    if (grant.reward.kind === 'item')
+      return `${n(grant.kept)}× ${name} kept${grant.sold ? ` · ${n(grant.sold)} sold for ${n(grant.gems)} gems` : ''}.`;
+    return `${n(grant.kept)} ${name} received${grant.lost ? ` · ${n(grant.lost)} did not fit` : ''}.`;
+  }
+  private starterTierStatus(row: ReturnType<typeof starterPassView>['tiers'][number]) {
+    if (row.status === 'claimed') return 'Claimed';
+    if (row.status === 'ready') return 'Ready to claim';
+    if (row.status === 'points') return `Need ${n(row.needed)} more points`;
+    if (row.status === 'storage') return `Storage Full · Need ${n(row.missingRoom)} more room`;
+    return 'Unavailable';
+  }
+  private starterTierNote(row: ReturnType<typeof starterPassView>['tiers'][number]) {
+    const grant = row.grant;
+    if (row.status === 'claimed' || row.status === 'inactive') return '';
+    if (grant.reward.kind === 'gold' || grant.reward.kind === 'elixir') {
+      const room = Math.max(0, Math.floor((grant.capacity ?? 0) - grant.held));
+      return grant.reward.amount > (grant.capacity ?? 0)
+        ? `Storage capacity ${n(grant.capacity ?? 0)} · Upgrade storage for this reward.`
+        : `Storage room: ${n(room)} · Reward needs ${n(grant.reward.amount)}.`;
+    }
+    if (grant.reward.kind === 'item')
+      return `Inventory: ${n(grant.held)} / ${n(grant.capacity ?? 0)} · ${n(grant.kept)} kept${grant.sold ? `, ${n(grant.sold)} converted to ${n(grant.gems)} gems` : ''}.`;
+    return `Gem wallet: ${n(grant.held)} · ${n(grant.gems)} added on claim.`;
+  }
+  private starterClaimLabel(row: ReturnType<typeof starterPassView>['tiers'][number]) {
+    return `Claim reward tier ${row.index + 1}: ${n(row.grant.reward.amount)} ${starterRewardName(row.grant)}`;
+  }
+  private focusStarterTier(index: number) {
+    if (!Number.isInteger(index) || index < 0 || index >= STARTER_TIERS.length) return;
+    this.starterRewardJump = index;
+    const select = this.modalEl.querySelector<HTMLSelectElement>('#starter-reward-jump');
+    if (select) select.value = String(index);
+    const tile = this.modalEl.querySelector<HTMLElement>(`[data-tier="${index}"]`);
+    // Reveal the entire card horizontally, then the heading vertically, independent of body scroll.
+    tile?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    const heading = tile?.querySelector<HTMLElement>('[data-starter-tier-heading]');
+    heading?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    heading?.focus({ preventScroll: true });
+  }
+  private focusStarterGroup(th: number) {
+    const heading = this.modalEl.querySelector<HTMLElement>(`[data-starter-group="${th}"]`);
+    if (!heading) return;
+    this.starterGroupJump = th;
+    heading.scrollIntoView({ block: 'start' });
+    heading.focus({ preventScroll: true });
+  }
+  private starterFinalReceipt() {
+    const grants = this.model.starterFinalGrants;
+    if (!this.model.state.starter?.ended || !grants) return '';
+    const gold = grants.filter((g) => g.reward.kind === 'gold'),
+      elixir = grants.filter((g) => g.reward.kind === 'elixir');
+    const sum = (rows: StarterGrant[], key: 'kept' | 'lost' | 'gems') =>
+      rows.reduce((a, g) => a + g[key], 0);
+    return `<section class="starter-final-receipt"><h3 tabindex="-1" id="starter-final-heading">Automatic grant · ${n(grants.length)} remaining tiers</h3><p>Actual rewards received on the Town Hall 7 upgrade; previously claimed tiers are not paid again.</p><dl><div><dt>Gold</dt><dd data-final-kept="gold">${n(sum(gold, 'kept'))}</dd><small>${n(sum(gold, 'lost'))} did not fit</small></div><div><dt>Elixir</dt><dd data-final-kept="elixir">${n(sum(elixir, 'kept'))}</dd><small>${n(sum(elixir, 'lost'))} did not fit</small></div><div><dt>Gems (including sales)</dt><dd data-final-kept="gems">${n(sum(grants, 'gems'))}</dd></div>${grants
+      .filter((g) => g.reward.kind === 'item')
       .map(
-        ([th, list]) =>
-          `<h3 class="starter-group">Town Hall ${th}</h3>${list
-            .sort(
-              (a, b) =>
-                Number(a.done) - Number(b.done) ||
-                Number(!!a.unavailable) - Number(!!b.unavailable),
-            )
-            .map(
-              ({ def, progress, done, unavailable }) =>
-                `<article class="starter-challenge${done ? ' done' : ''}${unavailable ? ' unavailable' : ''}" data-challenge="${def.id}"><div><h4>${html(def.title)}</h4><p>${html(def.info)}</p>${unavailable ? `<small class="item-note">${html(unavailable)}</small>` : `<span class="journey-bar" role="progressbar" aria-label="${html(def.title)}" aria-valuemin="0" aria-valuemax="${def.quantity}" aria-valuenow="${progress}"><i style="width:${(progress / def.quantity) * 100}%"></i></span><small>${n(progress)} / ${n(def.quantity)}</small>`}</div><b class="starter-points">${done ? icon('Check', 14) : ''}${def.score}</b></article>`,
-            )
-            .join('')}`,
+        (g) =>
+          `<div data-final-item="${g.index}"><dt>${html(starterRewardName(g))}</dt><dd>${n(g.kept)} kept</dd><small>${g.sold ? `${n(g.sold)} sold for ${n(g.gems)} gems` : 'No items sold'}</small></div>`,
+      )
+      .join('')}</dl></section>`;
+  }
+  private starterPass() {
+    const view = starterPassView(this.model),
+      autoGrants = this.model.state.starter?.ended ? (this.model.starterFinalGrants ?? []) : [];
+    this.starterDisplayedGrants = new Map(
+      view.tiers.filter((t) => t.status === 'ready').map((t) => [t.index, t.grant]),
+    );
+    const tiers = view.tiers
+      .map((row) => {
+        const status = this.starterTierStatus(row),
+          note = this.starterTierNote(row),
+          receipt =
+            autoGrants.find((g) => g.index === row.index) ??
+            (this.starterReceipt?.index === row.index ? this.starterReceipt : undefined);
+        return `<li class="starter-tier ${row.status}" data-tier="${row.index}" data-starter-tier-state="${row.status}"><h3 tabindex="-1" data-starter-tier-heading>Tier ${row.index + 1}</h3><small class="starter-tier-score">${n(row.tier.score)} points</small><span class="starter-reward-label">${this.starterReward(row.grant)}</span><b class="starter-tier-status" data-starter-tier-status>${html(status)}</b><p class="starter-tier-note" data-starter-tier-note ${note ? '' : 'hidden'}>${html(note)}</p>${button(`starter-claim:${row.index}`, 'Claim', `game-btn ${row.status === 'ready' ? 'green' : 'stone'}`, `data-starter-claim ${row.status === 'ready' ? '' : 'disabled'} ${row.status === 'claimed' || row.status === 'inactive' ? 'hidden' : ''} aria-label="${html(this.starterClaimLabel(row))}" aria-description="${html(status + (note ? ' · ' + note : ''))}"`)}${receipt ? `<p class="starter-tier-receipt" role="status">${html(this.starterGrantText(receipt))}</p>` : ''}</li>`;
+      })
+      .join('');
+    const groups = view.groups
+      .map(
+        (group) =>
+          `<section class="starter-challenge-group"><h3 class="starter-group" tabindex="-1" data-starter-group="${group.th}">Town Hall ${group.th} <small data-starter-group-count>${group.done} / ${group.total} complete</small></h3>${group.rows.map(({ def, progress, done, unavailable }) => `<article class="starter-challenge${done ? ' done' : ''}${unavailable ? ' unavailable' : ''}" data-challenge="${def.id}" data-starter-challenge-state="${unavailable ? 'unavailable' : done ? 'done' : 'progress'}"><div><h4>${html(def.title)}</h4><p>${html(def.info)}</p>${unavailable ? `<small class="item-note">${html(unavailable)} · No progress in this village</small>` : `<span class="journey-bar" role="progressbar" aria-label="${html(def.title)}" aria-valuemin="0" aria-valuemax="${def.quantity}" aria-valuenow="${progress}"><i style="width:${(progress / def.quantity) * 100}%"></i></span><small data-starter-challenge-progress>${n(progress)} / ${n(def.quantity)}${done ? ' · Complete' : ''}</small>${starterChallengeScope(def) ? `<small class="starter-scope">${html(starterChallengeScope(def))}</small>` : ''}`}</div><b class="starter-points" data-starter-challenge-points>${done ? 'Earned ' : ''}${n(def.score)} pts</b></article>`).join('')}</section>`,
       )
       .join('');
-    return `<div class="modal-body starter-body"><div class="starter-summary"><b>${n(Math.min(points, STARTER_MAX_POINTS))}</b><small>/ ${n(STARTER_MAX_POINTS)} points</small><span class="journey-bar" role="progressbar" aria-label="Starter Pass points" aria-valuemin="0" aria-valuemax="${STARTER_MAX_POINTS}" aria-valuenow="${Math.min(points, STARTER_MAX_POINTS)}"><i style="width:${Math.min(100, (points / STARTER_MAX_POINTS) * 100)}%"></i></span></div><ol class="starter-track" aria-label="Rewards">${tiers}</ol><p class="treasury-note">Every reward not yet claimed is granted when your Town Hall reaches 7.</p>${challenges}</div>`;
+    return `<div class="modal-body starter-body" data-starter-state="${view.state}"><section class="starter-overview"><h2 tabindex="-1" id="starter-summary-heading">${this.starterSummaryTitle(view)}</h2><p data-starter-status>${html(this.starterStatus(view))}</p>${view.active ? `<div class="starter-summary"><b data-starter-points>${n(view.points)}</b><small>/ ${n(view.target)} points for final reward</small><span class="journey-bar" role="progressbar" aria-label="Starter Pass points" aria-valuemin="0" aria-valuemax="${view.target}" aria-valuenow="${view.progress}" data-starter-progress><i style="width:${(view.progress / view.target) * 100}%"></i></span></div>` : ''}<p data-starter-reward-summary>${view.claimed} / ${view.tiers.length} rewards claimed${view.active ? ` · ${view.ready} ready · ${view.blocked} waiting for storage` : ''}</p>${view.active ? `<p data-starter-challenge-summary>${view.completed} / ${view.revealed} revealed challenges complete · ${view.unrevealed} at later Town Halls · ${view.unavailable} unavailable here</p><p data-starter-next>${view.next ? `${n(view.next.needed)} more points for tier ${view.next.index + 1}.` : 'Final reward threshold reached.'}</p>` : ''}</section>${this.starterFinalReceipt()}<section class="starter-reward-panel"><h2>Reward track</h2><div class="starter-track-tools"><label for="starter-reward-jump">Go to reward tier<select id="starter-reward-jump">${view.tiers.map((row) => `<option value="${row.index}" ${row.index === this.starterRewardJump ? 'selected' : ''}>Tier ${row.index + 1} · ${n(row.tier.score)} pts · ${html(starterRewardName(row.grant))}</option>`).join('')}</select></label>${button('starter-next-ready', 'Find ready reward', `game-btn ${view.ready ? 'blue' : 'stone'}`, `${view.ready ? '' : 'disabled'}`)}</div><ol class="starter-track" aria-label="Rewards" tabindex="0">${tiers}</ol><p class="starter-track-hint">Swipe the track or choose a reward tier above. Magic items beyond their inventory limits convert to gems.</p></section>${view.active ? `<section class="starter-challenges-section"><header><h2>Challenges</h2><label for="starter-group-jump">Town Hall group<select id="starter-group-jump">${view.groups.map((group) => `<option value="${group.th}" ${group.th === this.starterGroupJump ? 'selected' : ''}>Town Hall ${group.th}</option>`).join('')}</select></label></header><p>Each new Town Hall reveals more challenges. Completed challenges grant their points; ${n(view.availablePoints)} points come from supported challenges, and some require unavailable online features.</p>${groups}</section>` : ''}</div>`;
+  }
+  private patchStarter() {
+    const body = this.modalEl.querySelector<HTMLElement>('.starter-body');
+    if (!body) return;
+    const view = starterPassView(this.model);
+    if (
+      body.dataset.starterState !== view.state ||
+      (view.active && body.querySelectorAll('[data-challenge]').length !== view.revealed)
+    ) {
+      if (!this.pressedActions.size) this.render();
+      return;
+    }
+    setText(body.querySelector('[data-starter-points]'), n(view.points));
+    const progress = body.querySelector<HTMLElement>('[data-starter-progress]');
+    if (progress) {
+      progress.setAttribute('aria-valuenow', String(view.progress));
+      const bar = progress.querySelector<HTMLElement>('i');
+      if (bar) bar.style.width = `${(view.progress / view.target) * 100}%`;
+    }
+    setText(
+      body.querySelector('[data-starter-reward-summary]'),
+      `${view.claimed} / ${view.tiers.length} rewards claimed${view.active ? ` · ${view.ready} ready · ${view.blocked} waiting for storage` : ''}`,
+    );
+    setText(
+      body.querySelector('[data-starter-challenge-summary]'),
+      `${view.completed} / ${view.revealed} revealed challenges complete · ${view.unrevealed} at later Town Halls · ${view.unavailable} unavailable here`,
+    );
+    setText(
+      body.querySelector('[data-starter-next]'),
+      view.next
+        ? `${n(view.next.needed)} more points for tier ${view.next.index + 1}.`
+        : 'Final reward threshold reached.',
+    );
+    this.starterDisplayedGrants = new Map(
+      view.tiers.filter((t) => t.status === 'ready').map((t) => [t.index, t.grant]),
+    );
+    const next = body.querySelector<HTMLButtonElement>('[data-action="starter-next-ready"]');
+    if (next) {
+      const focused = next === document.activeElement;
+      next.disabled = !view.ready;
+      next.classList.toggle('blue', !!view.ready);
+      next.classList.toggle('stone', !view.ready);
+      if (focused && next.disabled)
+        body.querySelector<HTMLElement>('#starter-reward-jump')?.focus({ preventScroll: true });
+    }
+    for (const row of view.tiers) {
+      const tile = body.querySelector<HTMLElement>(`[data-tier="${row.index}"]`);
+      if (!tile) continue;
+      for (const status of ['ready', 'points', 'storage', 'claimed', 'inactive'])
+        tile.classList.toggle(status, row.status === status);
+      tile.dataset.starterTierState = row.status;
+      const status = this.starterTierStatus(row),
+        note = this.starterTierNote(row);
+      setText(tile.querySelector('[data-starter-tier-status]'), status);
+      const noteEl = tile.querySelector<HTMLElement>('[data-starter-tier-note]');
+      if (noteEl) {
+        noteEl.hidden = !note;
+        setText(noteEl, note);
+      }
+      const control = tile.querySelector<HTMLButtonElement>('[data-starter-claim]');
+      if (control) {
+        const focused = control === document.activeElement;
+        control.hidden = row.status === 'claimed' || row.status === 'inactive';
+        control.disabled = row.status !== 'ready';
+        control.classList.toggle('green', row.status === 'ready');
+        control.classList.toggle('stone', row.status !== 'ready');
+        control.setAttribute('aria-description', status + (note ? ' · ' + note : ''));
+        if (focused && control.disabled)
+          tile
+            .querySelector<HTMLElement>('[data-starter-tier-heading]')
+            ?.focus({ preventScroll: true });
+      }
+    }
+    if (view.active)
+      for (const group of view.groups) {
+        setText(
+          body.querySelector(`[data-starter-group="${group.th}"] [data-starter-group-count]`),
+          `${group.done} / ${group.total} complete`,
+        );
+        for (const { def, progress, done, unavailable } of group.rows) {
+          const el = body.querySelector<HTMLElement>(`[data-challenge="${def.id}"]`);
+          if (!el) continue;
+          el.classList.toggle('done', done);
+          el.dataset.starterChallengeState = unavailable
+            ? 'unavailable'
+            : done
+              ? 'done'
+              : 'progress';
+          const meter = el.querySelector<HTMLElement>('[role="progressbar"]');
+          if (meter) {
+            meter.setAttribute('aria-valuenow', String(progress));
+            const bar = meter.querySelector<HTMLElement>('i');
+            if (bar) bar.style.width = `${(progress / def.quantity) * 100}%`;
+          }
+          setText(
+            el.querySelector('[data-starter-challenge-progress]'),
+            `${n(progress)} / ${n(def.quantity)}${done ? ' · Complete' : ''}`,
+          );
+          setText(
+            el.querySelector('[data-starter-challenge-points]'),
+            `${done ? 'Earned ' : ''}${n(def.score)} pts`,
+          );
+        }
+      }
   }
   private achievements() {
     const m = this.model,
@@ -11316,6 +11549,7 @@ export class HUD {
     for (const el of refs.boostTimers)
       setText(el, time(Math.max(0, Number(el.dataset.boostEnd) - m.clock) / 1000));
     if (this.panel === 'achievements') this.patchStarBonus();
+    if (this.panel === 'starter') this.patchStarter();
     if (refs.obstacleTimes.length) {
       const byId = new Map(m.obstacles.map((o) => [o.id, o]));
       for (const el of refs.obstacleTimes) {
