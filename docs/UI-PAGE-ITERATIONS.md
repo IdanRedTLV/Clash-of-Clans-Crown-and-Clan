@@ -31,7 +31,7 @@ unverified native screen is described as an exact match.
 | 12 | Town Hall progression | Complete |
 | 13 | Laboratory | Complete |
 | 14 | Troop details | Complete |
-| 15 | Spell details | Pending |
+| 15 | Spell details | Complete |
 | 16 | Quick armies | Pending |
 | 17 | Cookbook | Pending |
 | 18 | Recipe confirmation | Pending |
@@ -812,4 +812,49 @@ original-client visual and text parity remains unverified.
 
 Commit: `Refine troop details, research navigation and training feedback`.
 
-**Next:** 15 — Spell details.
+## 15 — Spell details
+
+The eighteen spell details now follow the same information and action
+structure as the troop details. The earlier page displayed effect stats
+but omitted live preparation state and a direct return to the inspected
+Army tile, and the permanent research quote was only available after
+opening the Laboratory.
+
+- Completed Spell Factory or Dark Spell Factory requirements, current
+  spell housing, prepared count and room for another spell are read from
+  the model. The permanent research card reports the actual level, next
+  level, currency, cost, time, Laboratory requirement and running timer;
+  a temporary Power Potion never substitutes its combat level for the
+  permanent research quote.
+- Eight spell descriptions are clarified. The current Haste guide no
+  longer incorrectly applies the old half-speed value to favorite-target
+  troops; it reports the full 3.5–7 tiles/s increase, with the historical
+  reduced values retained for older recordings. Rage retains its
+  distinct preferred-target boost. Ice Block explicitly leaves enemy
+  buildings active in current rules; old recordings retain the previous
+  description. Clone and Recall show distinct targeting, eligibility
+  and priority facts, consistent with their implemented behavior.
+- Brew spells returns to the precise Army catalog tile with compatible
+  filters, drawer scroll and focus. Research spell opens the precise
+  Laboratory card, while Back restores the spell details and its scroll
+  position, including the early Laboratory gate. Close returns to the
+  launcher. A shared scrollable detail region and separate fixed action
+  footer keep both actions available without covering any stat rows.
+
+**Verified:** the before/after sweep covered 450 presentations (18 spells,
+five village states, five viewports) with 3,400 before / 3,550 final
+stat row observations and 900 before / 1,350 final control observations.
+The 450 missing preparation states are now present; no stat or body
+overflow, duplicate labels, overlapping or unreachable controls were
+observed. The action sweep verified Info, Research, Back, Brew and Close
+for every spell. The focused browser cases include power-potion and
+research timers, dark Elixir upgrades, source combat facts, filtered
+returns and safe-area cutouts. 26 distinct focused browser cases and 93 unit
+tests passed. Evidence is in
+`output/ui-page-iterations/15-spell-details/`. No new artwork, gameplay
+or payment rules were introduced; the production build was not rerun.
+Exact original-client visual and text parity remains unverified.
+
+Commit: `Refine spell details, source effects and research navigation`.
+
+**Next:** 16 — Quick armies.

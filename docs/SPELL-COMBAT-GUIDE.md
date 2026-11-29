@@ -18,7 +18,7 @@ are unchanged.
 | --- | --- |
 | Poison | Maximum DPS, movement/attack slows and reduced Hero damage; keep defenders in the ramping cloud. |
 | Earthquake | First-cast damage as a share of maximum building HP, tier-dependent ground-defender damage, diminishing building damage and increasing effectiveness against walls. |
-| Haste | Ordinary and favorite-target movement boosts, no damage boost, pulse window and one-second linger; heroes use half the ordinary movement boost. |
+| Haste | Full movement boost for ordinary and favorite-target troops, no damage boost, pulse window and one-second linger; heroes use half the ordinary movement boost. |
 | Skeleton | Summon count, first group, spawn duration, ground attack targets, shield-break replacement, each body's HP and DPS; protect the arriving squad from area damage. |
 | Bat | Summon count, first group, spawn duration, ground/air attack targets, HP, DPS, hit damage and attack interval; protect the defense-seeking swarm from area defenses. |
 | Totem | Chained summon HP and initial stun; a stationary decoy draws fire while losing health. |
@@ -28,8 +28,11 @@ are unchanged.
 
 Haste's pulse window is the span between its first and last pulse, excluding cast
 startup and the final lingering boost. Its ordinary movement increase rises from
-3.5 to 7 tiles/s; troops with a favorite target use 1.75 to 3.5 tiles/s through the
-shared `rageModifiers` adapter. Poison's movement-slow fact describes ordinary
+3.5 to 7 tiles/s. For current rules (replay version 275 onward) troops with
+a favorite target receive the same full increase. Older replay inspection
+retains their 1.75 to 3.5 tiles/s through the shared `rageModifiers` adapter.
+Rage still distinguishes its ordinary and favorite-target movement values.
+Poison's movement-slow fact describes ordinary
 defending troops; defending Heroes retain their existing movement scaling and take
 5% of the ordinary damage rate. Earthquake's first-cast percentage does not promise
 the same damage from later casts or substitute the distinct Wall curve.
@@ -57,3 +60,16 @@ button's touch target and scrolling, dialog closing and browser errors. Original
 spell art remains visible in screenshots under ignored `output/playtest/`.
 These DOM checks pause the village animation loop after boot and Army opening;
 existing spell-combat and production checks retain real gameplay.
+
+
+The [Spell details UI follow-up](UI-PAGE-ITERATIONS.md#15--spell-details)
+checks all eighteen spell families and five village states. It adds the
+real completed-factory and spell-housing status, prepared count, permanent
+research quote and running research timer; the separate Power Potion
+preview continues to show effective combat stats. Brew returns to the
+inspected Army tile, and Research opens the matching Laboratory entry.
+These two actions stay reachable beneath the scrolling facts. Current
+Clone and Recall eligibility, Invisibility targeting, Ice Block's
+building immunity and Haste's full troop speed are described using the
+combat rules rather than obsolete text. Archived Haste and Ice Block
+inspection retains its appropriate rule-specific facts.

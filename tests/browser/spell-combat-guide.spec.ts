@@ -51,7 +51,7 @@ const profiles = [
     tactic: 'without increasing damage or attack speed',
     facts: [
       ['Movement increase', '+3.5 tiles/s', '+7 tiles/s'],
-      ['Movement increase with favorite target', '+1.75 tiles/s', '+3.5 tiles/s'],
+      ['Movement increase with favorite target', '+3.5 tiles/s', '+7 tiles/s'],
       ['Pulse window', '10 s', '30 s'],
       ['Effect lingers', '1 s', '1 s'],
     ],

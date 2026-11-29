@@ -25,6 +25,8 @@ import { troopLauncherStats } from '../game/native-troop-launcher';
 import { superDragonBurstStats } from '../game/native-super-dragon';
 import { spellCombatGuide } from './spell-combat-guide';
 import { troopDetailAvailability, troopDetailDescription } from './troop-details';
+import { spellDetailAvailability, spellDetailDescription } from './spell-details';
+import { rageModifiers } from '../game/native-rage';
 import { isSiege, superOriginal, superMinimum, superLicence } from '../game/special-troops';
 import { phoenixLifeFraction } from '../game/native-status';
 import { nativeUnitStats } from '../game/native-units';
@@ -95,6 +97,7 @@ import {
   HEAL_HERO_MULTIPLIER,
   SPELL_PULSE_INTERVAL,
   RAGE_LINGER,
+  SPELL_SOURCE,
 } from '../game/spell-progression';
 import { OBSTACLES, type Obstacle } from '../game/obstacles';
 import { DECORATIONS, DECORATION_KINDS, DECORATION_TEXTS } from '../game/decorations';
@@ -2743,7 +2746,11 @@ export class HUD {
         break;
       case 'army': {
         if (this.panel === 'troop-info') {
-          this.returnToTroopArmy(this.inspectedTroop);
+          this.returnToUnitArmy(this.inspectedTroop);
+          break;
+        }
+        if (this.panel === 'spell-info') {
+          this.returnToUnitArmy(this.inspectedSpell);
           break;
         }
         const family = this.actionSource?.dataset.armyFamily as ArmyFamily | undefined;
@@ -7508,24 +7515,26 @@ export class HUD {
     }</div>`;
   }
   /** Return to the actual inspected tile, preserving a compatible catalog filter and scroll. */
-  private returnToTroopArmy(kind: TroopKind) {
+  private returnToUnitArmy(kind: ResearchKind) {
+    const spell = isSpellKind(kind);
     if (this.drawerBefore?.panel === 'army' && !this.model.battle) this.closePanel();
     else this.showDrawer('army');
-    if (!this.armyShown(kind, false)) {
-      this.armyFilter = { query: '', show: 'all', family: 'all' };
+    if (!this.armyShown(kind, spell)) {
+      this.armyFilter = { query: '', show: 'all', family: spell ? 'spells' : 'all' };
       this.render();
     }
     const info = this.drawerEl.querySelector<HTMLButtonElement>(
-      `[data-action="troop-info:${kind}"]`,
+      `[data-action="${spell ? 'spell' : 'troop'}-info:${kind}"]`,
     );
     info?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     info?.focus({ preventScroll: true });
   }
-  private troopInfoResearch(kind: TroopKind) {
+  private unitInfoResearch(kind: ResearchKind) {
     const m = this.model;
-    const original = superOriginal(kind);
+    const spell = isSpellKind(kind);
+    const original = spell ? undefined : superOriginal(kind);
     const base = original ?? kind;
-    const name = TROOPS[base].name;
+    const name = isSpellKind(base) ? SPELLS[base].name : TROOPS[base].name;
     const q = this.researchQuote(base);
     const available = m.laboratory;
     const requiredTownHall = unlockTownHall('laboratory');
@@ -7539,13 +7548,13 @@ export class HUD {
             ? `Research unlocks at Town Hall ${requiredTownHall}.`
             : buildingLab
               ? 'Complete Laboratory construction to begin research.'
-              : 'Build a Laboratory to research this troop.'
+              : `Build a Laboratory to research this ${spell ? 'spell' : 'troop'}.`
           : q.gated
             ? q.reason
             : m.state.research
               ? 'The Laboratory is busy.'
               : 'Open the Laboratory to review this upgrade.';
-    return `<section class="troop-detail-research" data-troop-research-kind="${base}"><span class="eyebrow">PERMANENT RESEARCH</span><strong>${html(original ? name + ' · ' : '')}Level ${q.level}${q.max ? ' · Max' : ` → ${q.nextLevel}`}</strong><small>${html(note)}${q.active && m.state.research ? ` · <b data-research>${time((m.state.research.end - m.clock) / 1000)}</b> remaining` : ''}</small>${q.max || q.active ? '' : `<span class="troop-research-quote">${resource(q.researchResource)} <b>${n(q.cost)} ${q.currency}</b> · ${time(m.researchSeconds(base))} · Lab level ${q.requiredLab}</span>`}</section>`;
+    return `<section class="troop-detail-research" data-${spell ? 'spell' : 'troop'}-research-kind="${base}"><span class="${spell ? 'detail-research-label' : 'eyebrow'}">PERMANENT RESEARCH</span><strong>${html(original ? name + ' · ' : '')}Level ${q.level}${q.max ? ' · Max' : ` → ${q.nextLevel}`}</strong><small>${html(note)}${q.active && m.state.research ? ` · <b data-research>${time((m.state.research.end - m.clock) / 1000)}</b> remaining` : ''}</small>${q.max || q.active ? '' : `<span class="troop-research-quote">${resource(q.researchResource)} <b>${n(q.cost)} ${q.currency}</b> · ${time(m.researchSeconds(base))} · Lab level ${q.requiredLab}</span>`}</section>`;
   }
   private troopInfo() {
     const kind = this.inspectedTroop,
@@ -7720,13 +7729,18 @@ export class HUD {
       const view = troopDetailAvailability(this.model, kind);
       return `<div class="troop-availability" data-troop-availability="${view.state}"><strong>${icon(view.state === 'ready' ? 'Check' : view.state === 'locked' ? 'LockKeyhole' : 'Info', 15)} ${html(view.label)}</strong><span>${html(view.detail)}</span><small>${n(view.prepared)} prepared${view.boostEnd ? ` · Boost active · <b data-boost-end="${view.boostEnd}">${time((view.boostEnd - this.model.clock) / 1000)}</b> left` : ''}</small></div>`;
     })();
-    return `<div class="modal-body troop-info-body" data-troop-kind="${kind}"><div class="troop-info-scroll" id="troop-details-scroll" role="region" aria-label="Troop statistics and requirements" tabindex="0"><div class="troop-info-hero"><img src="${asset(kind)}" alt="${html(d.name)}"><div><span class="eyebrow">${direct ? d.role : 'SUMMONER'} · LEVEL ${displayLevel}</span><h2>${html(d.name)}</h2><p>${html(description)}</p>${availability}</div></div>${boostNote}<dl class="troop-stats">${rows.map(([label, value], i) => `<div data-troop-stat-group="${i < core ? 'core' : 'ability'}"><dt>${html(label)}</dt><dd>${html(value)}</dd></div>`).join('')}</dl><p class="troop-tactic">${icon('Info', 20)}<span>${html(tactic)}</span></p>${this.model.battle ? '' : this.troopInfoResearch(kind)}</div><div class="troop-info-actions">${button('army', `${icon('Swords', 18)} Train troops`, 'game-btn green', `title="Return to ${html(d.name)} in the Army catalog" aria-description="Opens the Army catalog at this troop"`)}${this.model.battle ? '' : button(`research-view:${original ?? kind}`, `${icon('FlaskConical', 18)} ${original ? 'Research base troop' : 'Research troop'}`, 'game-btn blue', `aria-label="${original ? 'Research base troop' : 'Research troop'}: ${html(TROOPS[original ?? kind].name)}"`)}</div></div>`;
+    return `<div class="modal-body troop-info-body" data-troop-kind="${kind}"><div class="troop-info-scroll" id="troop-details-scroll" role="region" aria-label="Troop statistics and requirements" tabindex="0"><div class="troop-info-hero"><img src="${asset(kind)}" alt="${html(d.name)}"><div><span class="eyebrow">${direct ? d.role : 'SUMMONER'} · LEVEL ${displayLevel}</span><h2>${html(d.name)}</h2><p>${html(description)}</p>${availability}</div></div>${boostNote}<dl class="troop-stats">${rows.map(([label, value], i) => `<div data-troop-stat-group="${i < core ? 'core' : 'ability'}"><dt>${html(label)}</dt><dd>${html(value)}</dd></div>`).join('')}</dl><p class="troop-tactic">${icon('Info', 20)}<span>${html(tactic)}</span></p>${this.model.battle ? '' : this.unitInfoResearch(kind)}</div><div class="troop-info-actions">${button('army', `${icon('Swords', 18)} Train troops`, 'game-btn green', `title="Return to ${html(d.name)} in the Army catalog" aria-description="Opens the Army catalog at this troop"`)}${this.model.battle ? '' : button(`research-view:${original ?? kind}`, `${icon('FlaskConical', 18)} ${original ? 'Research base troop' : 'Research troop'}`, 'game-btn blue', `aria-label="${original ? 'Research base troop' : 'Research troop'}: ${html(TROOPS[original ?? kind].name)}"`)}</div></div>`;
   }
   private spellInfo() {
     const kind = this.inspectedSpell,
       level = this.model.battle ? this.model.spellLevel(kind) : this.model.armySpellLevel(kind),
       d = this.model.spellStats(kind, level),
-      guide = spellCombatGuide(kind, level),
+      battle = this.model.battle,
+      currentRules = !battle || !!battle.nativeContentExpansion,
+      guide = spellCombatGuide(kind, level, {
+        fullHaste: !battle || !!battle.nativeHasteTroopSpeed,
+        iceBlockBuildingImmunity: !battle || !!battle.nativeIceBlockBuildingImmunity,
+      }),
       boostNote =
         level > this.model.spellLevel(kind)
           ? `<p class="hero-stats-note potion-level">Power Potion · Researched level ${this.model.spellLevel(kind)} · <b data-boost-end="${this.model.state.boosts!.army!.end}">${time(this.model.boostLeft('army'))}</b> left</p>`
@@ -7739,9 +7753,11 @@ export class HUD {
         'Targets',
         guide?.targets ??
           (kind === 'freeze'
-            ? 'Defences and defending troops'
-            : kind === 'clone' || kind === 'recall'
-              ? 'Your own troops'
+            ? 'Defenses and defending troops'
+            : kind === 'clone'
+              ? 'Eligible friendly troops'
+              : kind === 'recall'
+                ? currentRules ? 'Deployed friendly troops and heroes' : 'Your own troops'
               : kind === 'jump'
                 ? 'Walls beneath the ring'
                 : kind === 'revive'
@@ -7752,15 +7768,30 @@ export class HUD {
     if (guide) rows.push(...guide.facts);
     else if (kind === 'jump')
       rows.push(['Damage', 'None'], ['Breach holds for', `${jumpSeconds(level)}s`]);
-    else if (kind === 'clone')
+    else if (kind === 'clone') {
       rows.push(
         ['Damage', 'None'],
         ['Housing copied', `${cloneHousing(level)}`],
         ['Each copy lives', `${CLONE_LIFETIME}s`],
       );
-    else if (kind === 'recall')
+      if (currentRules)
+        rows.push([
+          'Ineligible targets',
+          !battle || battle.nativePetCloneImmunity
+            ? 'Heroes, pets, Siege Machines and Totems'
+            : 'Heroes, Siege Machines and Totems',
+        ]);
+    } else if (kind === 'recall') {
       rows.push(['Damage', 'None'], ['Housing recalled', `${recallHousing(level)}`]);
-    else if (kind === 'revive')
+      if (currentRules) {
+        rows.push(
+          ['Recall priority', 'Heroes, then larger troops'],
+          ['Ineligible targets', 'Siege Machines, Totems and Clone copies'],
+        );
+        if (!battle || battle.nativeRecallPetCapacity)
+          rows.push(['Accompanying pets', 'May use extra housing']);
+      }
+    } else if (kind === 'revive')
       rows.push(
         ['Damage', 'None'],
         ['Hero returns with', `${Math.round(reviveFraction(level) * 100)}%`],
@@ -7775,7 +7806,7 @@ export class HUD {
         ['Pulses', `${HEAL_PULSES} · every ${SPELL_PULSE_INTERVAL}s`],
         ['Spell duration', `${damageNumber(d.duration)}s`],
       );
-    else
+    else {
       rows.push(
         ['Damage increase', `+${d.damageBoost}%`],
         ['Movement increase', `+${d.speedBoost / 8} tiles/s`],
@@ -7783,6 +7814,11 @@ export class HUD {
         ['Effect lingers', `${RAGE_LINGER}s after the last pulse`],
         ['Hero effectiveness', '50% of each boost'],
       );
+      if (!battle || battle.nativeRageRules) {
+        const preferred = rageModifiers(nativeRow('spells', SPELL_SOURCE.rage, level), false, true);
+        rows.push(['Movement increase with favorite target', `+${damageNumber(preferred.speed)} tiles/s`]);
+      }
+    }
     const tactic =
       guide?.tactic ??
       (kind === 'jump'
@@ -7790,7 +7826,9 @@ export class HUD {
         : kind === 'clone'
           ? 'Copy what is already winning, not what is about to die. Copies are made at full health and fade after half a minute whatever happens to them.'
           : kind === 'recall'
-            ? 'Take troops back out of a corner they cannot win and send them somewhere better. Recalled troops return to your hand at full count; Clone copies have nowhere to go and are lost.'
+            ? currentRules
+              ? 'Recall eligible troops and heroes to redeploy them elsewhere. Heroes are selected first, then larger troops; Clone copies, Totems and Siege Machines are not recalled.'
+              : 'Take troops back out of a corner they cannot win and send them somewhere better. Recalled troops return to your hand at full count; Clone copies have nowhere to go and are lost.'
             : kind === 'revive'
               ? 'Cast it where your hero fell. The hero stands back up part way healed, keeping whatever ability charge it had left.'
               : kind === 'freeze'
@@ -7798,7 +7836,11 @@ export class HUD {
                 : kind === 'heal'
                   ? 'Place Healing where damaged troops will stay. Each spell heals independently, so overlapping rings stack. Heroes receive 55% of the healing; defeated troops cannot be revived.'
                   : 'Lead your troops with the ring. Damage and movement increase without changing attack speed. Overlapping Rage spells do not add their boosts, and the stronger spell or hero ability boost takes effect.');
-    return `<div class="modal-body troop-info-body spell-info-body"><div class="troop-info-hero"><img src="${hudAsset(kind)}" alt="${d.name}"><div><span class="eyebrow">${d.role} · LEVEL ${level}</span><h2>${d.name}</h2><p>${d.description}</p></div></div>${boostNote}<dl class="troop-stats">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl><p class="troop-tactic">${icon('Info', 20)}<span>${tactic}</span></p>${button(`research-view:${kind}`, `${icon('FlaskConical', 18)} Research spell`, 'game-btn green')}</div>`;
+    const availability = battle ? '' : (() => {
+      const view = spellDetailAvailability(this.model, kind);
+      return `<div class="troop-availability" data-spell-availability="${view.state}"><strong>${icon(view.state === 'ready' ? 'Check' : view.state === 'locked' ? 'LockKeyhole' : 'Info', 15)} ${html(view.label)}</strong><span>${html(view.detail)}</span><small>${n(view.prepared)} prepared</small></div>`;
+    })();
+    return `<div class="modal-body troop-info-body spell-info-body" data-spell-kind="${kind}"><div class="troop-info-scroll" id="spell-details-scroll" role="region" aria-label="Spell effects and requirements" tabindex="0"><div class="troop-info-hero"><img src="${hudAsset(kind)}" alt="${html(d.name)}"><div><span class="eyebrow">${d.role} · LEVEL ${level}</span><h2>${html(d.name)}</h2><p>${html(spellDetailDescription(kind, d.description, currentRules))}</p>${availability}</div></div>${boostNote}<dl class="troop-stats">${rows.map(([label, value], i) => `<div data-troop-stat-group="${i < 4 ? 'core' : 'ability'}"><dt>${html(label)}</dt><dd>${html(value)}</dd></div>`).join('')}</dl><p class="troop-tactic">${icon('Info', 20)}<span>${html(tactic)}</span></p>${battle ? '' : this.unitInfoResearch(kind)}</div><div class="troop-info-actions">${button('army', `${icon('Sparkles', 18)} Brew spells`, 'game-btn green', `title="Return to ${html(d.name)} in the Army catalog" aria-description="Opens the Army catalog at this spell"`)}${battle ? '' : button(`research-view:${kind}`, `${icon('FlaskConical', 18)} Research spell`, 'game-btn blue', `title="Review ${html(d.name)} research"`)}</div></div>`;
   }
   private surrender() {
     const b = this.model.battle!;

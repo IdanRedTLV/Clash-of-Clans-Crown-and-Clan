@@ -14,9 +14,15 @@ interface SpellCombatGuide {
 const number = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
 
 /** The newer spells have distinct effects; none should inherit Rage's information rows. */
-export function spellCombatGuide(kind: SpellKind, level: number): SpellCombatGuide | undefined {
+export function spellCombatGuide(
+  kind: SpellKind,
+  level: number,
+  rules: { fullHaste?: boolean; iceBlockBuildingImmunity?: boolean } = {},
+): SpellCombatGuide | undefined {
   const row = nativeRow('spells', SPELL_SOURCE[kind], level);
   const hits = Math.max(1, num(row, 'NumberOfHits', 1));
+  const fullHaste = rules.fullHaste !== false;
+  const iceBlockBuildingImmunity = rules.iceBlockBuildingImmunity !== false;
   switch (kind) {
     case 'lightning':
       return {
@@ -59,14 +65,18 @@ export function spellCombatGuide(kind: SpellKind, level: number): SpellCombatGui
           ['Movement increase', `+${number(rageModifiers(row, false, false).speed)} tiles/s`],
           [
             'Movement increase with favorite target',
-            `+${number(rageModifiers(row, false, true).speed)} tiles/s`,
+            `+${number(rageModifiers(row, false, !fullHaste).speed)} tiles/s`,
           ],
           ['Damage increase', `${num(row, 'DamageBoostPercent')}%`],
           ['Pulse window', `${number((hits - 1) * seconds(row, 'TimeBetweenHitsMS'))} s`],
           ['Effect lingers', `${seconds(row, 'BoostTimeMS')} s`],
         ],
         tactic:
-          'Speed troops through danger without increasing damage or attack speed. Troops with a favorite target receive the smaller movement boost; heroes receive half the ordinary movement boost. Siege machines are unaffected.',
+          'Speed troops through danger without increasing damage or attack speed. ' +
+          (fullHaste
+            ? 'Troops with a favorite target receive the full movement boost; '
+            : 'Troops with a favorite target receive the smaller movement boost; ') +
+          'heroes receive half the ordinary movement boost. Siege machines are unaffected.',
       };
     case 'earthquake':
       return {
@@ -166,9 +176,16 @@ export function spellCombatGuide(kind: SpellKind, level: number): SpellCombatGui
         facts: [
           ['Freeze duration', `${seconds(row, 'FreezeTimeMS')} s`],
           ['Damage blocked', `${num(ability, 'ShieldProtectionPercent')}%`],
+          ...(iceBlockBuildingImmunity
+            ? [['Enemy buildings', 'Unaffected'] as [string, string]]
+            : []),
         ],
         tactic:
-          'Protect troops through heavy fire. Affected troops stop moving and attacking while the ice blocks most damage; nearby enemies also freeze. Siege machines are unaffected.',
+          'Protect troops through heavy fire. Affected troops stop moving and attacking while the ice blocks most damage; nearby defending troops also freeze. ' +
+          (iceBlockBuildingImmunity
+            ? 'Enemy buildings stay active. '
+            : 'Nearby enemy buildings also freeze. ') +
+          'Siege machines are unaffected.',
       };
     }
     case 'angry': {

@@ -7759,7 +7759,7 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
 }
 
 /* Troop details: an authored overview, combat rows and reachable return/research actions. */
-.modal[data-panel='troop-info'] .troop-info-body {
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-body {
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -7777,26 +7777,26 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   scrollbar-width: thin;
   padding: 24px;
 }
-.modal[data-panel='troop-info'] .modal-header > div {
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .modal-header > div {
   min-width: 0;
   flex: 1;
   overflow-wrap: anywhere;
 }
-.modal[data-panel='troop-info'] .troop-info-hero {
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-hero {
   align-items: flex-start;
 }
-.modal[data-panel='troop-info'] .troop-info-hero > img {
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-hero > img {
   flex-shrink: 0;
 }
-.modal[data-panel='troop-info'] .troop-info-hero > div {
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-hero > div {
   min-width: 0;
   flex: 1;
 }
-.modal[data-panel='troop-info'] .troop-info-hero h2,
-.modal[data-panel='troop-info'] .troop-info-hero p {
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-hero h2,
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-hero p {
   overflow-wrap: anywhere;
 }
-.modal[data-panel='troop-info'] .troop-info-hero h2 {
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-hero h2 {
   line-height: 1.1;
 }
 .troop-availability {
@@ -7821,15 +7821,15 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
 .troop-availability > strong svg {
   flex-shrink: 0;
 }
-.troop-availability[data-troop-availability='ready'] {
+.troop-availability:is([data-troop-availability='ready'], [data-spell-availability='ready']) {
   background: #e0e9d6;
   border-color: #9db18f;
 }
-.troop-availability[data-troop-availability='ready'] > strong {
+.troop-availability:is([data-troop-availability='ready'], [data-spell-availability='ready']) > strong {
   color: #3c6943;
 }
-.troop-availability[data-troop-availability='locked'] > strong,
-.troop-availability[data-troop-availability='full'] > strong {
+.troop-availability:is([data-troop-availability='locked'], [data-spell-availability='locked']) > strong,
+.troop-availability:is([data-troop-availability='full'], [data-spell-availability='full']) > strong {
   color: #80542d;
 }
 .troop-availability > small {
@@ -7837,17 +7837,17 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   font-size: 10px;
   font-weight: 700;
 }
-.modal[data-panel='troop-info'] .troop-stats {
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-stats {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.modal[data-panel='troop-info'] .troop-stats > div {
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-stats > div {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.modal[data-panel='troop-info'] .troop-stats dd {
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-stats dd {
   line-height: 1.22;
 }
-.modal[data-panel='troop-info'] .troop-stats > [data-troop-stat-group='ability'] {
+.modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-stats > [data-troop-stat-group='ability'] {
   border-left: 3px solid #b6a77c;
 }
 .troop-detail-research {
@@ -7862,7 +7862,7 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   overflow-wrap: anywhere;
   color: #504330;
 }
-.troop-detail-research .eyebrow {
+.troop-detail-research :is(.eyebrow, .detail-research-label) {
   color: #78694e;
   text-shadow: none;
   font-size: 10px;
@@ -7921,11 +7921,11 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   .troop-info-actions {
     padding: 8px 16px;
   }
-  .modal[data-panel='troop-info'] .troop-info-hero > img {
+  .modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-hero > img {
     width: 78px;
     height: 110px;
   }
-  .modal[data-panel='troop-info'] .troop-info-hero h2 {
+  .modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-hero h2 {
     font-size: 22px;
   }
   .troop-availability {
@@ -7947,18 +7947,18 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     gap: 12px 16px;
     padding: 12px 16px;
   }
-  .modal[data-panel='troop-info'] .troop-info-hero {
+  .modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-hero {
     grid-row: 1 / span 5;
     align-items: center;
   }
-  .modal[data-panel='troop-info'] .troop-info-hero > div {
+  .modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-hero > div {
     width: 100%;
   }
-  .modal[data-panel='troop-info'] .troop-info-hero > img {
+  .modal:is([data-panel='troop-info'], [data-panel='spell-info']) .troop-info-hero > img {
     width: 78px;
     height: 84px;
   }
-  .modal[data-panel='troop-info'] .hero-stats-note,
+  .modal:is([data-panel='troop-info'], [data-panel='spell-info']) .hero-stats-note,
   .troop-detail-research {
     grid-column: 2;
     min-width: 0;
@@ -7988,10 +7988,10 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   }
 }
 @media (max-width: 360px) {
-  .modal[data-panel='troop-info'] .modal-header {
+  .modal:is([data-panel='troop-info'], [data-panel='spell-info']) .modal-header {
     padding: 14px 12px 12px;
   }
-  .modal[data-panel='troop-info'] .modal-header h1 {
+  .modal:is([data-panel='troop-info'], [data-panel='spell-info']) .modal-header h1 {
     font-size: 22px;
   }
   .troop-info-actions .game-btn {
