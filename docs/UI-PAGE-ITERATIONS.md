@@ -34,7 +34,7 @@ unverified native screen is described as an exact match.
 | 15 | Spell details | Complete |
 | 16 | Quick armies | Complete |
 | 17 | Cookbook | Complete |
-| 18 | Recipe confirmation | Pending |
+| 18 | Recipe confirmation | Complete |
 | 19 | Defense merge details | Pending |
 | 20 | Defense merge review | Pending |
 | 21 | Hero Hall | Pending |
@@ -960,4 +960,52 @@ text parity remains unverified.
 
 Commit: `Refine Cookbook recipe states, filters and slot actions`.
 
-**Next:** 18 — Recipe confirmation.
+## 18 — Recipe confirmation
+
+The previous review only named the recipe and listed lineup warnings.
+It now shows the actual prepared army versus the proposed replacement,
+including the troop, spell and separate siege capacities, counts gained
+or removed, any queued preparation that will be cleared, and the
+existing free preparation behavior. The comparison uses retained
+recipe data and the live model rather than an assumed composition.
+
+- The current and resulting hero lineup previews show the actual
+  equipment and assigned pets, including retained loadouts, filled
+  Hero Hall slots, pets reassigned from another hero, and heroes
+  unavailable while upgrading. The exact model substitution notes are
+  listed independently. If no changes are currently needed, the
+  review says so; it does not automatically apply the recipe.
+- The excluded Clan Castle composition has a named disclosure.
+  Cancel and Use army remain in a fixed decision footer while the
+  army, heroes and notes scroll. Close, disclosure and both actions
+  are at least 44 pixels; the landscape review uses a compact header
+  and summary. Confirm is disabled for a live preparation blocker or
+  a recipe that is no longer offered at the current Town Hall.
+- Cancel, Close and Escape return without applying the recipe.
+  The originating Cookbook filter, scroll position and action focus
+  are restored where still available. If a blocker arises during
+  review, the disabled Use action is replaced as a focus destination
+  by its recipe heading. If the recipe has disappeared, focus returns
+  to the Cookbook filter or tab.
+
+**Verified:** 745 before/after review presentations across five
+viewport sizes (all 37 recipes in four hero/preparation states and
+five stale-recipe presentations). The baseline's 745 undersized
+Close observations fell to zero; 2,975 final control observations
+(2,235 before), 8,520 unit comparison rows and 2,620 hero rows fit
+and were readable. The 740 valid recipe presentations now show the
+composition preview. The action sweep enabled the applicable Super
+Troop boost fixtures and exercised Cancel and Use for 35 eligible
+recipes; the remaining two preparation blockers left the current
+army unchanged. The model projection was checked in 111 recipe/hero
+fixtures against actual application where eligible, including
+equipment and pets. Nine distinct focused browser cases and 84 unit
+tests passed. Evidence is in
+`output/ui-page-iterations/18-recipe-confirmation/`. No gameplay,
+recipe, purchase or save rules were changed; the production build
+was not rerun. Exact original-client visual and text parity remains
+unverified.
+
+Commit: `Refine recipe confirmation comparisons and return controls`.
+
+**Next:** 19 — Defense merge details.

@@ -28,6 +28,8 @@ import { troopDetailAvailability, troopDetailDescription } from './troop-details
 import { spellDetailAvailability, spellDetailDescription } from './spell-details';
 import { quickArmyCapacity, quickArmySlot, quickArmyNameNote } from './quick-armies';
 import { COOKBOOK_FILTERS, cookbookMatches, cookbookRecipeView, type CookbookFilter } from './cookbook';
+import { recipeReviewView } from './recipe-review';
+import type { PresetHero } from '../game/army';
 import { rageModifiers } from '../game/native-rage';
 import { isSiege, superOriginal, superMinimum, superLicence } from '../game/special-troops';
 import { phoenixLifeFraction } from '../game/native-status';
@@ -7277,7 +7279,7 @@ export class HUD {
       'spell-info': 'Spell effects, targets and upgrade requirements.',
       'army-presets': 'Save and equip army compositions.',
       cookbook: 'Browse recipes for your Town Hall and save your favorites.',
-      'recipe-confirm': ARMY_RECIPE_TEXTS.autofix,
+      'recipe-confirm': 'Review the army and hero lineup before replacing your prepared army.',
       'merge-details': 'Check the requirements and locate eligible defenses.',
       'merge-confirm': 'Check the two defenses and the cost before starting.',
       'battle-log': 'Review your last 20 attacks and watch replays.',
@@ -7546,7 +7548,6 @@ export class HUD {
   private returnToRecipe() {
     const pending = this.recipeConfirmation;
     this.recipeConfirmation = undefined;
-    // Reset the confirmation body's scroll before restoring the Cookbook position.
     this.show('cookbook');
     if (!pending) return;
     const card = this.modalEl.querySelector<HTMLElement>(`[data-recipe="${pending.id}"]`);
@@ -7554,19 +7555,52 @@ export class HUD {
       this.cookbookFilter = 'all';
       this.patchCookbookFilter();
     }
-    this.modalEl.querySelector('.modal-body')?.scrollTo(0, pending.scroll);
-    this.modalEl
-      .querySelector<HTMLElement>(`[data-action="recipe-use:${pending.id}"]`)
-      ?.focus({ preventScroll: true });
+    const body = this.modalEl.querySelector('.cookbook-body');
+    if (card) {
+      body?.scrollTo(0, pending.scroll);
+      const use = card.querySelector<HTMLButtonElement>(`[data-action="recipe-use:${pending.id}"]`);
+      const target = use && !use.disabled ? use : card.querySelector<HTMLElement>('.recipe-head h3');
+      if (target && body) {
+        const rect = target.getBoundingClientRect(), bounds = body.getBoundingClientRect();
+        if (rect.top < bounds.top || rect.bottom > bounds.bottom)
+          target.scrollIntoView({ block: 'nearest' });
+        target.focus({ preventScroll: true });
+        return;
+      }
+    }
+    // The recipe might have disappeared, e.g. when the Town Hall upgraded during review.
+    body?.scrollTo(0, 0);
+    const filter = this.modalEl.querySelector<HTMLSelectElement>('#cookbook-filter');
+    if (filter) filter.focus({ preventScroll: true });
+    else this.focusPresetTab();
+  }
+  private reviewLineup(title: string, key: 'current' | 'after', heroes: readonly PresetHero[]) {
+    const m = this.model;
+    return `<section class="recipe-review-lineup" data-review-lineup="${key}"><h4>${title}</h4>${heroes.length ? heroes.map(hero => {
+      const upgrade = m.heroProgress(hero.kind)?.upgradeEnd;
+      const equipment = hero.items.map(slug => nativeItemName(slug));
+      const pet = hero.pet ? PET_DISPLAY[hero.pet] : 'No pet assigned';
+      return `<article class="recipe-review-hero" data-review-hero="${hero.kind}" data-review-items="${html(hero.items.join(','))}" data-review-pet="${hero.pet ?? ''}" data-review-mode="${hero.wardenMode ?? ''}"><img src="${heroRosterIcon(hero.kind)}" alt=""><div><strong>${HERO_SOURCE[hero.kind]}</strong>${upgrade ? '<small class="recipe-review-warning">Unavailable while upgrading</small>' : ''}<small>Equipment: ${equipment.length ? equipment.map(html).join(' · ') : 'None'}</small><small>Pet: ${html(pet)}</small>${hero.wardenMode ? `<small>${hero.wardenMode === 'air' ? 'Air' : 'Ground'} mode</small>` : ''}</div></article>`;
+    }).join('') : '<p>No heroes selected in this village.</p>'}</section>`;
   }
   private confirmRecipe() {
     const m = this.model;
     const recipe = m.armyRecipes.find(({ id }) => id === this.recipeConfirmation?.id);
-    const issue = recipe
-      ? m.armyPreparationIssue(recipe.army, recipe.spells)
-      : 'This recipe is no longer available.';
-    const changes = recipe ? m.presetHeroPlan(recipe).changes : [];
-    return `<div class="modal-body confirm-body">${recipe ? `<h2>${html(recipe.name)}</h2><p>Using this recipe replaces your current army.</p>` : ''}${changes.length ? `<ul>${changes.map((change) => `<li>${html(change)}</li>`).join('')}</ul>` : ''}${issue ? `<p role="status">${html(issue)}</p>` : ''}<div class="confirm-actions">${button('recipe-confirm-cancel', 'Cancel', 'game-btn stone')}${button('recipe-confirm-use', 'Use army', 'game-btn green', issue ? 'disabled' : '')}</div></div>`;
+    const review = recipe ? recipeReviewView(m, recipe) : undefined;
+    const issue = recipe ? review!.issue : 'This recipe is no longer available.';
+    const content = recipe && review ? (() => {
+      const family = (kind: 'troops' | 'spells' | 'siege', title: string) => {
+        const units = review.units.filter(unit => unit.family === kind);
+        if (!units.length) return '';
+        return `<section class="recipe-review-unit-group" aria-label="${title}"><h4>${title}</h4>${units.map(unit => {
+          const name = isSpellKind(unit.kind) ? SPELLS[unit.kind].name : TROOPS[unit.kind].name;
+          const change = unit.after - unit.before;
+          return `<div class="recipe-review-unit" data-review-unit="${unit.kind}" data-review-family="${kind}" data-before="${unit.before}" data-after="${unit.after}"><img src="${hudAsset(unit.kind)}" alt=""><strong>${html(name)}</strong><div class="recipe-review-count"><b aria-label="${unit.before} prepared, ${unit.after} after use">${n(unit.before)} → ${n(unit.after)}</b><small data-delta="${change > 0 ? 'added' : change < 0 ? 'removed' : 'same'}">${change > 0 ? `+${n(change)} added` : change < 0 ? `−${n(-change)} removed` : 'Unchanged'}</small></div></div>`;
+        }).join('')}</section>`;
+      };
+      return `<section class="recipe-review-intro"><span class="eyebrow">TOWN HALL ${m.townhallLevel} · RECIPE</span><h2>${html(recipe.name)}</h2><p>Use replaces your prepared army. No resources or gems are spent.</p></section>${issue ? `<p class="recipe-review-blocked" role="status">${html(issue)}</p>` : ''}<section class="recipe-review-section" data-recipe-comparison><h3>Army composition</h3><p class="recipe-review-caption">Prepared now → after using the recipe</p><div class="recipe-review-capacities">${review.capacities.map(cap => `<div class="quick-capacity" data-review-capacity="${cap.kind}" data-before="${cap.before}" data-after="${cap.amount}" data-limit="${cap.limit}" data-capacity-state="${cap.state}"><small>${cap.label}</small><b>${n(cap.before)} → ${n(cap.amount)}</b><small>Capacity ${n(cap.limit)}</small><span class="quick-capacity-meter" aria-hidden="true"><i style="width:${cap.percent}%"></i></span>${cap.state === 'over-capacity' ? '<small class="quick-capacity-note">Above capacity</small>' : ''}</div>`).join('')}</div>${review.queuedTroops || review.queuedSpells ? `<p class="recipe-review-queue" data-review-queue>Waiting preparation will be cleared: ${n(review.queuedTroops)} troop spaces · ${n(review.queuedSpells)} spell spaces.</p>` : ''}${family('troops','Troops')}${family('spells','Spells')}${family('siege','Siege machines')}</section><section class="recipe-review-section"><h3>Hero lineup and equipment</h3><div class="recipe-review-hero-grid">${this.reviewLineup('Current lineup','current',review.currentHeroes)}${this.reviewLineup('After using recipe','after',review.afterHeroes)}</div><div class="recipe-review-notes"><h4>Lineup adjustments</h4>${review.notes.length ? `<ul>${review.notes.map(note => `<li data-review-note>${html(note)}</li>`).join('')}</ul>` : '<p>No substitutions are currently needed.</p>'}</div></section>${this.castleComposition(recipe.castle,true,`castle-review-${recipe.id}`)}`;
+    })() : `<section class="recipe-review-intro"><h2>Recipe no longer available</h2><p role="status">${html(issue ?? 'This recipe is no longer available.')}</p><p>Return to the Cookbook to choose a recipe for your current Town Hall. Your army has not changed.</p></section>`;
+    return `<div class="modal-body recipe-review-body" data-review-state="${issue ? recipe ? 'blocked' : 'stale' : review?.notes.length ? 'review' : 'ready'}">${content}</div><footer class="recipe-review-footer">${issue ? '<small class="recipe-review-warning">Cannot prepare this recipe. Review the requirements above.</small>' : '<small>Cancel does not apply this recipe.</small>'}<div class="confirm-actions recipe-review-actions">${button('recipe-confirm-cancel','Cancel','game-btn stone')}${button('recipe-confirm-use', 'Use army','game-btn green',`${issue ? 'disabled' : ''} aria-description="${html(issue ?? 'Replace your current army and apply the reviewed lineup')}"`)}</div></footer>`;
   }
   private recipeCard(recipe: ArmyRecipe) {
     const m = this.model, view = cookbookRecipeView(m, recipe);
@@ -7578,7 +7612,7 @@ export class HUD {
     const save = free >= 0
       ? `<div class="recipe-save-choice">${button(`recipe-save:${recipe.id}`, `${icon('Save',16)} ${ARMY_RECIPE_TEXTS.save}`, 'game-btn stone', `title="Save recipe in Quick army slot ${free+1}" aria-description="Save recipe in Quick army slot ${free+1}"`)}<small>Save to slot ${free+1}</small></div>`
       : `<div class="cookbook-overwrite"><p>Save over a Quick army slot · Undo available in Quick armies</p><div class="recipe-slots">${[0,1,2].map(slot => `<div class="recipe-slot-choice">${button(`recipe-save:${recipe.id},${slot}`, String(slot+1), 'game-btn stone', `aria-label="Save over ${html(presets[slot]!.name)}" title="Replace Quick army slot ${slot+1}"`)}<small>${html(presets[slot]!.name)}</small></div>`).join('')}</div></div>`;
-    return `<article class="preset-card recipe-card" data-recipe="${recipe.id}" data-recipe-state="${view.state}" data-recipe-guide="${!!recipe.guide}" aria-labelledby="recipe-heading-${recipe.id}"><div class="recipe-head"><h3 id="recipe-heading-${recipe.id}">${html(recipe.name)}</h3><small>${html(creator)} · ${armySpace(recipe.army)} troop · ${spellSpace(recipe.spells)} spell spaces${siege ? ` · ${siege} siege` : ''}</small></div><div class="recipe-state-row"><strong class="recipe-state-label">${html(stateLabel)}</strong>${view.savedSlots.length ? `<span class="recipe-saved-note">Saved in slot${view.savedSlots.length === 1 ? '' : 's'} ${view.savedSlots.map(slot => slot+1).join(', ')}</span>` : ''}</div>${this.quickCapacity(recipe.army,recipe.spells)}${view.issue ? `<p class="quick-status-message bad">${html(view.issue)} You can still save this recipe for later.</p>` : view.changes.length ? `<p class="quick-status-message">${view.changes.length} lineup or loadout ${view.changes.length === 1 ? 'note' : 'notes'} to review before using this army.</p>` : '<p class="quick-status-message">All preparation and lineup requirements are met.</p>'}<div class="preset-actions cookbook-card-actions">${button(`recipe-use:${recipe.id}`, `${icon('Check',16)} ${view.issue ? ARMY_RECIPE_TEXTS.cannotTrain : 'Use army'}`, 'game-btn green', `${view.issue ? 'disabled' : ''} aria-description="${html(view.issue ?? (view.changes.length ? 'Review lineup changes before replacing your army' : 'Replace the current prepared army'))}"`)}${recipe.guide ? `<a class="game-btn stone" href="${html(recipe.guide)}" target="_blank" rel="noopener noreferrer" title="Opens the creator’s video in a new tab">${icon('Play',16)} Watch guide</a>` : ''}${save}</div>${this.quickArmyComposition(recipe.army,recipe.spells,`recipe-${recipe.id}`)}${recipe.heroes.length ? this.presetHeroes(recipe,ARMY_RECIPE_TEXTS.autofix) : ''}${this.castleComposition(recipe.castle,true,`castle-${recipe.id}`)}</article>`;
+    return `<article class="preset-card recipe-card" data-recipe="${recipe.id}" data-recipe-state="${view.state}" data-recipe-guide="${!!recipe.guide}" aria-labelledby="recipe-heading-${recipe.id}"><div class="recipe-head"><h3 id="recipe-heading-${recipe.id}" tabindex="-1">${html(recipe.name)}</h3><small>${html(creator)} · ${armySpace(recipe.army)} troop · ${spellSpace(recipe.spells)} spell spaces${siege ? ` · ${siege} siege` : ''}</small></div><div class="recipe-state-row"><strong class="recipe-state-label">${html(stateLabel)}</strong>${view.savedSlots.length ? `<span class="recipe-saved-note">Saved in slot${view.savedSlots.length === 1 ? '' : 's'} ${view.savedSlots.map(slot => slot+1).join(', ')}</span>` : ''}</div>${this.quickCapacity(recipe.army,recipe.spells)}${view.issue ? `<p class="quick-status-message bad">${html(view.issue)} You can still save this recipe for later.</p>` : view.changes.length ? `<p class="quick-status-message">${view.changes.length} lineup or loadout ${view.changes.length === 1 ? 'note' : 'notes'} to review before using this army.</p>` : '<p class="quick-status-message">All preparation and lineup requirements are met.</p>'}<div class="preset-actions cookbook-card-actions">${button(`recipe-use:${recipe.id}`, `${icon('Check',16)} ${view.issue ? ARMY_RECIPE_TEXTS.cannotTrain : 'Use army'}`, 'game-btn green', `${view.issue ? 'disabled' : ''} aria-description="${html(view.issue ?? (view.changes.length ? 'Review lineup changes before replacing your army' : 'Replace the current prepared army'))}"`)}${recipe.guide ? `<a class="game-btn stone" href="${html(recipe.guide)}" target="_blank" rel="noopener noreferrer" title="Opens the creator’s video in a new tab">${icon('Play',16)} Watch guide</a>` : ''}${save}</div>${this.quickArmyComposition(recipe.army,recipe.spells,`recipe-${recipe.id}`)}${recipe.heroes.length ? this.presetHeroes(recipe,ARMY_RECIPE_TEXTS.autofix) : ''}${this.castleComposition(recipe.castle,true,`castle-${recipe.id}`)}</article>`;
   }
   private battleLog() {
     const log = this.model.state.raidLog ?? [];

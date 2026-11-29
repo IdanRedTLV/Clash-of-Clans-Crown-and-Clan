@@ -99,3 +99,13 @@ spell, siege and excluded Castle previews. The slot actions show
 their actual destination and saved names, including Undo on an
 overwrite; the catalog order, model preparation rules, hero
 substitution plan and 37 retained recipes are unchanged.
+
+
+The [recipe confirmation UI follow-up](UI-PAGE-ITERATIONS.md#18--recipe-confirmation)
+previews the prepared versus proposed troop/spell/siege composition,
+the resulting hero, equipment and pet lineup, and the exact existing
+substitution notes before applying. A live capacity/gate failure or
+a recipe that leaves the current Town Hall's catalog prevents
+confirmation. Cancel, Close and Escape restore the Cookbook position
+and the available focus target. The model's application rules remain
+unchanged.
