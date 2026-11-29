@@ -3422,18 +3422,27 @@ export class GameModel {
    * Why a building cannot start its next level now, in the order `upgrade` checks, or null when
    * it can. A required building gives the card a destination for its shortcut.
    */
-  upgradeIssue(b: Building): { reason: string; requiredBuilding?: BuildingKind } | null {
-    if (b.upgradeEnd) return { reason: 'Already upgrading.' };
+  upgradeIssue(
+    b: Building,
+  ): {
+    kind: 'running' | 'maximum' | 'townhall' | 'prerequisite' | 'builders' | 'resources';
+    reason: string;
+    requiredBuilding?: BuildingKind;
+  } | null {
+    if (b.upgradeEnd) return { kind: 'running', reason: 'Already upgrading.' };
     if (b.level >= BUILDINGS[b.kind].maxLevel)
-      return { reason: 'This building is at its maximum level.' };
+      return { kind: 'maximum', reason: 'This building is at its maximum level.' };
     if (b.level >= this.maxLevel(b.kind))
-      return { reason: `Upgrade your Town Hall to raise this past level ${b.level}.` };
+      return {
+        kind: 'townhall',
+        reason: `Upgrade your Town Hall to raise this past level ${b.level}.`,
+      };
     if (b.kind === 'townhall') {
       const reason = this.townHallHeroHallIssue(b.level);
-      if (reason) return { reason, requiredBuilding: 'herohall' };
+      if (reason) return { kind: 'prerequisite', reason, requiredBuilding: 'herohall' };
     }
     if (b.kind !== 'wall' && this.busy >= this.builders)
-      return { reason: `All ${this.builders} builders are busy.` };
+      return { kind: 'builders', reason: `All ${this.builders} builders are busy.` };
     if (b.kind === 'townhall') {
       const issue = this.townHallMergeIssue(b.level);
       if (issue) {
@@ -3442,13 +3451,18 @@ export class GameModel {
           townHallMergeInputs(b.level + 1).find((input) =>
             issue.includes(BUILDINGS[input.kind].name),
           )?.kind;
-        return { reason: issue, ...(merge ? { requiredBuilding: merge } : {}) };
+        return {
+          kind: 'prerequisite',
+          reason: issue,
+          ...(merge ? { requiredBuilding: merge } : {}),
+        };
       }
     }
     const resource = BUILDINGS[b.kind].resource,
       cost = this.upgradeCost(b);
     if (this.state[resource] < cost)
       return {
+        kind: 'resources',
         reason: `Need ${(cost - this.state[resource]).toLocaleString()} more ${resource === 'dark' ? 'dark elixir' : resource}.`,
       };
     return null;

@@ -831,6 +831,8 @@ type LiveRefs = {
   armyCounts: HTMLElement[];
   armyCapacityButtons: HTMLElement[];
   siegeReserve: HTMLElement | null;
+  contextJob: HTMLProgressElement | null;
+  contextCollect: HTMLButtonElement | null;
   starBonusButton: HTMLButtonElement | null;
   queue: HTMLElement | null;
   replayStatus: HTMLElement | null;
@@ -986,6 +988,7 @@ export class HUD {
   private focusBefore: FocusMark | null = null;
   /** The control that opened the current drawer, focused again when it closes. */
   private drawerLauncher: FocusMark | null = null;
+  private drawerContextReturn: number | null = null;
   private drawerBefore: { panel: Drawer; left: number; top: number } | null = null;
   private panelTrail: PanelReturn[] = [];
   private shortfallReturn?: PanelReturn;
@@ -997,6 +1000,8 @@ export class HUD {
   private lastAnchorTop = -1;
   /** The card the last anchor position was written to; a rebuilt card must be placed again. */
   private anchorCard: HTMLElement | null = null;
+  private observedAnchor: HTMLElement | null = null;
+  private anchorResize?: ResizeObserver;
   private anchorWidth = 470;
   private anchorHeight = 120;
   private anchorFloor = 150;
@@ -1330,6 +1335,7 @@ export class HUD {
   }
   destroy() {
     this.campaignMapObserver?.disconnect();
+    this.anchorResize?.disconnect();
     this.stopRepeat();
     this.cancelDrawerDrag?.();
     this.stopLiveTimer?.();
@@ -1374,6 +1380,17 @@ export class HUD {
   }
   positionContext() {
     const card = this.contextEl.querySelector<HTMLElement>('.building-context[data-anchor]');
+    if (card !== this.observedAnchor) {
+      this.anchorResize?.disconnect();
+      this.observedAnchor = card;
+      if (card && typeof ResizeObserver !== 'undefined') {
+        this.anchorResize ??= new ResizeObserver(() => {
+          this.anchorCard = null;
+          this.positionContext();
+        });
+        this.anchorResize.observe(card);
+      }
+    }
     if (!card) {
       this.anchorCard = null;
       this.lastAnchorLeft = -1;
@@ -1389,12 +1406,14 @@ export class HUD {
       this.lastAnchorTop = -1;
       this.anchorWidth = card.offsetWidth || 470;
       this.anchorHeight = card.offsetHeight || 120;
-      this.anchorFloor = card.classList.contains('wall-context')
-        ? Math.max(
-            150,
-            (document.querySelector('.resources')?.getBoundingClientRect().bottom ?? 0) + 8,
-          )
-        : 150;
+      this.anchorFloor =
+        card.classList.contains('wall-context') || card.classList.contains('selected-building')
+          ? Math.max(
+              window.innerHeight > 550 ? 125 : 64,
+              (document.querySelector('.resources')?.getBoundingClientRect().bottom ?? 0) + 8,
+              (document.querySelector('.player-hud')?.getBoundingClientRect().bottom ?? 0) + 8,
+            )
+          : 150;
     }
     const b = this.model.state.buildings.find((v) => v.id === Number(card.dataset.anchor));
     const o = this.model.selectedObstacle;
@@ -1565,8 +1584,15 @@ export class HUD {
         : undefined;
     // Another panel replaces an unanswered gem offer.
     if (panel !== 'shortfall') this.model.shortfall = null;
-    // Keep the selected building behind its Details or Hero Hall panel so the
-    // same context and launcher are available when the panel closes.
+    // A direct contextual route (including a resource offer) must return to
+    // the same selected building or wall group. No placement is in progress
+    // when this card supplies the launcher, so cancellation is unnecessary.
+    const fromBuildingContext = !!(
+      this.actionSource?.closest('.selected-building, .wall-context') &&
+      this.contextEl.contains(this.actionSource) &&
+      this.model.selected !== null &&
+      !this.model.placement && !this.model.wallMove
+    );
     const preserveSelection =
       returning ||
       panel === 'info' ||
@@ -1584,8 +1610,10 @@ export class HUD {
     this.panel = panel;
     if (panel) {
       this.drawerPanel = null;
-      this.model.cancel();
-      if (preserveSelection) this.model.selected = selected;
+      if (!fromBuildingContext) {
+        this.model.cancel();
+        if (preserveSelection) this.model.selected = selected;
+      }
     }
     this.render();
     if (!this.model.battle) {
@@ -1646,6 +1674,10 @@ export class HUD {
       return;
     }
     if (drawer === 'shop') this.shopTabScroll.clear();
+    this.drawerContextReturn = drawer === 'army' &&
+      this.actionSource?.closest('.selected-building') &&
+      this.contextEl.contains(this.actionSource)
+      ? this.model.selected : null;
     if (fromCampaign) {
       this.rememberCampaign();
       if (drawer === 'army' && !this.model.armyReady) {
@@ -1688,9 +1720,16 @@ export class HUD {
       this.stopRepeat();
     }
     const previous = this.drawerPanel === 'army' ? this.armyReturn : undefined;
+    const selected = this.drawerPanel === 'army' ? this.drawerContextReturn : null;
+    this.drawerContextReturn = null;
     this.armyReturn = undefined;
     this.repeatAttack = undefined;
     this.drawerPanel = null;
+    if (!previous && selected !== null && !this.model.battle && !this.model.placement &&
+      this.model.state.buildings.some(b => b.id === selected)) {
+      this.model.selected = selected;
+      this.model.changed();
+    }
     if (!previous || this.model.battle) this.render();
     else if (previous.panel === 'battle-log') this.returnToBattleLog(previous);
     else {
@@ -2370,9 +2409,13 @@ export class HUD {
         if (arg === 'gold' || arg === 'elixir' || arg === 'dark')
           this.revealShopTile(`[data-pack="${arg}-10"]`);
         break;
-      case 'army':
+      case 'army': {
+        const family = this.actionSource?.dataset.armyFamily as ArmyFamily | undefined;
+        if (family && ['all', 'elixir', 'dark', 'siege', 'spells'].includes(family))
+          this.armyFilter = { query: '', show: 'all', family };
         this.showDrawer('army');
         break;
+      }
       case 'campaign-army':
         this.showDrawer('army', true);
         break;
@@ -3491,13 +3534,20 @@ export class HUD {
     if (hudMarkup !== this.hudMarkup) {
       this.hudEl.innerHTML = hudMarkup;
       this.hudMarkup = hudMarkup;
+      // The wallet may grow a new resource row without changing the selected card.
+      this.anchorCard = null;
       rebuilt = true;
       this.syncLoops(this.hudEl);
     }
     this.hudBattle = b;
     const contextMarkup = this.context();
     if (contextMarkup !== this.contextMarkup) {
+      const oldCard = this.contextEl.querySelector<HTMLElement>('.building-context[data-anchor]');
+      const oldAnchor = oldCard?.dataset.anchor,
+        oldTop = oldCard?.scrollTop ?? 0;
       this.contextEl.innerHTML = contextMarkup;
+      const next = this.contextEl.querySelector<HTMLElement>('.building-context[data-anchor]');
+      if (next && next.dataset.anchor === oldAnchor && oldTop) next.scrollTop = oldTop;
       this.contextMarkup = contextMarkup;
       rebuilt = true;
     }
@@ -4155,10 +4205,11 @@ export class HUD {
       `aria-label="Switch Town Hall Guardian (currently ${GUARDIAN_NAMES[kind]})" ${b.improving === 'guardian' ? 'disabled' : ''}`,
     )}${
       next
-        ? button(
+        ? this.contextPaidButton(
             'guardian-upgrade',
-            `<span>${icon('ArrowBigUp', 19)} Guardian ${next.level}</span><small>${resource(next.resource)} ${n(next.cost)}</small>`,
-            'game-btn green',
+            `${icon('ArrowBigUp', 19)} Guardian ${next.level}`,
+            next,
+            'green',
           )
         : ''
     }`;
@@ -4212,17 +4263,17 @@ export class HUD {
       const quote = mergeQuote(result);
       html += button(
         `merge:${result}.${b.id}`,
-        `<span>${icon('Layers', 19)} ${BUILDINGS[result].name}</span><small>${resource(quote.resource)} ${n(quote.cost)}</small>`,
+        `<span>${icon('Layers', 19)} ${BUILDINGS[result].name}</span>${this.contextQuoteFacts(quote)}`,
         'game-btn blue',
         `aria-label="Merge into ${BUILDINGS[result].name}"`,
       );
     }
     const charge = superchargeQuote(b.kind, b.supercharge ?? 0);
     if (charge && b.level >= BUILDINGS[b.kind].maxLevel && m.townhallLevel >= charge.townhall)
-      html += button(
+      html += this.contextPaidButton(
         `supercharge:${b.id}`,
-        `<span>${icon('Zap', 19)} Supercharge ${charge.charge}</span><small>${resource(charge.resource)} ${n(charge.cost)}</small>`,
-        'game-btn blue',
+        `${icon('Zap', 19)} Supercharge ${charge.charge}`,
+        charge,
       );
     if (isGearable(b.kind) && !b.geared) {
       const quote = gearUpQuote(b.kind);
@@ -4230,11 +4281,7 @@ export class HUD {
         (v) => v.kind === b.kind && (v.geared || v.improving === 'gearup'),
       ).length;
       if (quote && b.level >= quote.level && geared < quote.limit)
-        html += button(
-          `gear-up:${b.id}`,
-          `<span>${icon('Gauge', 19)} Gear Up</span><small>${resource(quote.resource)} ${n(quote.cost)}</small>`,
-          'game-btn blue',
-        );
+        html += this.contextPaidButton(`gear-up:${b.id}`, `${icon('Gauge', 19)} Gear Up`, quote);
     }
     return html;
   }
@@ -4306,7 +4353,7 @@ export class HUD {
               'game-btn blue',
               'aria-label="Rotate Air Sweeper 45 degrees" title="Rotate clockwise · R"',
             )
-          : b.kind === 'skeletontrap'
+          : b.kind === 'skeletontrap' && !b.constructing
             ? button(
                 'skeleton-mode',
                 `${icon(b.skeletonMode === 'air' ? 'Wind' : 'Swords', 21)}<span>${b.skeletonMode === 'air' ? 'Air' : 'Ground'}</span>`,
@@ -4325,7 +4372,7 @@ export class HUD {
                     'spelltower-mode',
                     `${icon('Sparkles', 21)}<span>${SPELL_TOWER_LABEL[b.spellMode ?? 'rage']}</span>`,
                     'game-btn blue',
-                    `aria-label="Change the Spell Tower spell" ${spellTowerModes(b.level).length < 2 ? 'disabled' : ''}`,
+                    `aria-label="Change the Spell Tower spell" ${spellTowerModes(b.level).length < 2 ? 'disabled title="Upgrade Spell Tower to unlock more spells" aria-description="Upgrade Spell Tower to unlock more spells"' : ''}`,
                   )
                 : b.kind === 'multigeartower' && !b.constructing
                   ? button(
@@ -4349,18 +4396,178 @@ export class HUD {
     const production = producedResource(b.kind);
     const capped = b.level >= d.maxLevel;
     const gated = !capped && b.level >= m.maxLevel(b.kind);
-    return `<div class="building-context" data-anchor="${b.id}"><img class="context-art" src="${hudAsset(b.kind, b.level, b.skeletonMode, b.xbowMode, b.infernoMode, b.spellMode ?? b.spellTowerWeapon, b.gearMode)}" alt=""><div class="context-info"><small>${d.category.toUpperCase()}</small><h2>${d.name}</h2><span>Level ${b.level} <i>·</i> ${d.trap ? `${icon('ShieldCheck', 13)} ${b.upgradeEnd ? 'Inactive' : 'Armed'}` : `${icon('Heart', 13)} ${n(b.maxHp)} HP`}</span></div><div class="context-actions">${button('info', `${icon('Info', 21)}<span>Info</span>`, 'game-btn stone')}${button(`move:${b.id}`, `${icon('Move', 21)}<span>Move</span>`, 'game-btn stone')}${rotate}${
-      b.upgradeEnd
-        ? button(
-            `finish:${b.id}`,
-            `<small data-upgrade="${b.id}">${time((b.upgradeEnd - m.clock) / 1000)}</small><span>Finish ${gem} <i data-finish="${b.id}">${m.finishCost(b)}</i></span>`,
-          )
-        : capped
-          ? '<span class="max-level">★ Max level</span>'
-          : gated
-            ? `<span class="max-level locked">${icon('LockKeyhole', 14)} ${requiredTownHall(b.kind, b.level + 1) ? `Town Hall ${requiredTownHall(b.kind, b.level + 1)}` : 'Village tier maximum'}</span>`
-            : this.upgradeControl(b)
-    }${this.itemButtons(b, capped || gated)}${b.kind === 'blacksmith' ? button('blacksmith', `${icon('Anvil', 20)} Equipment`, 'game-btn blue') : ''}${b.kind === 'clancastle' && !b.constructing && !b.npc ? button('treasury', `${icon('Landmark', 20)} Treasury${TREASURY_RESOURCES.some((k) => m.treasury[k] > 0 && m.treasury[k] >= m.treasuryCapacity[k]) ? '<span class="notification">!</span>' : ''}`, 'game-btn blue') : ''}${b.kind === 'herohall' ? button('heroes', `${icon('ShieldCheck', 20)} Heroes`, 'game-btn blue', 'id="hero-hall-heroes"') : ''}${b.kind === 'herohall' && m.journeyOpen ? button('journey', `${icon('Map', 20)} Journey${m.journeyClaimable.length ? '<span class="notification">!</span>' : ''}`, 'game-btn orange') : ''}${b.kind === 'pethouse' ? button('pets', `${icon('PawPrint', 20)} Pets`, 'game-btn blue') : ''}${b.kind === 'helperhut' ? button('helpers', `${icon('Users', 20)} Helpers${m.helpersIdle ? '<span class="notification">!</span>' : ''}`, 'game-btn blue') : ''}${b.kind === 'townhall' ? button('progression', `${icon('Layers', 20)} Progression`, 'game-btn blue') : ''}${this.mergeButtons(b)}${this.guardianButtons(b)}${this.craftingButton(b)}${b.kind === 'townhall' && !b.upgradeEnd && townHallWeaponUpgrade(b.level, b.weaponLevel ?? 1) ? button(`th-weapon:${b.id}`, `<span>${icon('Zap', 19)} Weapon ${(b.weaponLevel ?? 1) + 1}</span><small>${resource(townHallWeaponUpgrade(b.level, b.weaponLevel ?? 1)!.resource)} ${n(townHallWeaponUpgrade(b.level, b.weaponLevel ?? 1)!.cost)}</small>`, 'game-btn green') : ''}${b.kind === 'laboratory' ? button('research', `${icon('FlaskConical', 20)} Research`, 'game-btn blue') : ''}${b.kind === 'barracks' || b.kind === 'camp' || b.kind === 'spellfactory' ? button('army', `${icon('Swords', 20)} Train`, 'game-btn blue') : ''}${production ? button(`collect-building:${b.id}`, `${resource(production)} Collect`, 'game-btn gold') : ''}</div><button class="context-close" data-action="cancel" aria-label="Close building">${icon('X', 18)}</button></div>`;
+    const job = b.upgradeEnd
+      ? b.constructing
+        ? 'Construction in progress'
+        : b.improving
+          ? `${buildingJobDetail(b)} in progress`
+          : `Upgrading to level ${b.level + 1}`
+      : '';
+    const state = b.upgradeEnd
+      ? b.constructing
+        ? 'constructing'
+        : (b.improving ?? 'upgrading')
+      : capped
+        ? 'maximum'
+        : gated
+          ? 'townhall'
+          : 'ready';
+    const weapon =
+      b.kind === 'townhall' && !b.upgradeEnd
+        ? townHallWeaponUpgrade(b.level, b.weaponLevel ?? 1)
+        : null;
+    const hall = requiredTownHall(b.kind, b.level + 1);
+    const jobProgress = job
+      ? `<small class="context-job-label">${html(job)}</small><progress class="context-job-progress" max="100" value="${this.contextJobProgress(b)}" data-context-job="${b.id}" aria-label="${html(job)}"></progress>`
+      : '';
+    const upgrade = b.upgradeEnd
+      ? this.contextFinishButton(b)
+      : capped
+        ? '<span class="max-level context-cap">★ Max level</span>'
+        : gated
+          ? `<span class="max-level locked context-cap">${icon('LockKeyhole', 14)} ${hall ? `Requires Town Hall ${hall}` : 'Village tier maximum'}</span>`
+          : this.upgradeControl(b);
+    return `<section class="building-context selected-building" data-anchor="${b.id}" data-building-kind="${b.kind}" data-building-state="${state}" aria-label="${html(d.name)} controls"><img class="context-art" src="${hudAsset(b.kind, b.level, b.skeletonMode, b.xbowMode, b.infernoMode, b.spellMode ?? b.spellTowerWeapon, b.gearMode)}" alt=""><div class="context-info"><small>${d.category.toUpperCase()}</small><h2>${d.name}</h2><span>Level ${b.level} <i>·</i> ${d.trap ? `${icon('ShieldCheck', 13)} ${b.upgradeEnd ? 'Inactive' : 'Armed'}` : `${icon('Heart', 13)} ${n(b.maxHp)} HP`}</span>${jobProgress}</div><div class="context-actions">${button('info', `${icon('Info', 21)}<span>Info</span>`, 'game-btn stone')}${button(`move:${b.id}`, `${icon('Move', 21)}<span>Move</span>`, 'game-btn stone')}${rotate}${upgrade}${this.itemButtons(b, capped || gated)}${b.kind === 'blacksmith' ? button('blacksmith', `${icon('Anvil', 20)} Equipment`, 'game-btn blue') : ''}${b.kind === 'clancastle' && !b.constructing && !b.npc ? button('treasury', `${icon('Landmark', 20)} Treasury${TREASURY_RESOURCES.some((k) => m.treasury[k] > 0 && m.treasury[k] >= m.treasuryCapacity[k]) ? '<span class="notification">!</span>' : ''}`, 'game-btn blue') : ''}${b.kind === 'herohall' ? button('heroes', `${icon('ShieldCheck', 20)} Heroes`, 'game-btn blue', 'id="hero-hall-heroes"') : ''}${b.kind === 'herohall' && m.journeyOpen ? button('journey', `${icon('Map', 20)} Journey${m.journeyClaimable.length ? '<span class="notification">!</span>' : ''}`, 'game-btn orange') : ''}${b.kind === 'pethouse' ? button('pets', `${icon('PawPrint', 20)} Pets`, 'game-btn blue') : ''}${b.kind === 'helperhut' ? button('helpers', `${icon('Users', 20)} Helpers${m.helpersIdle ? '<span class="notification">!</span>' : ''}`, 'game-btn blue') : ''}${b.kind === 'townhall' ? button('progression', `${icon('Layers', 20)} Progression`, 'game-btn blue') : ''}${this.mergeButtons(b)}${this.guardianButtons(b)}${this.craftingButton(b)}${weapon ? this.contextPaidButton(`th-weapon:${b.id}`, `${icon('Zap', 19)} Weapon ${weapon.level}`, weapon, 'green') : ''}${b.kind === 'laboratory' ? button('research', `${icon('FlaskConical', 20)} Research`, 'game-btn blue') : ''}${this.contextArmyButton(b)}${production ? this.contextCollectButton(b) : ''}</div><button class="context-close" data-action="cancel" aria-label="Close building">${icon('X', 18)}</button></section>`;
+  }
+
+  private contextArmyButton(b: Building) {
+    const family: ArmyFamily | undefined =
+      b.kind === 'barracks'
+        ? 'elixir'
+        : b.kind === 'darkbarracks'
+          ? 'dark'
+          : b.kind === 'spellfactory' || b.kind === 'darkspellfactory'
+            ? 'spells'
+            : b.kind === 'workshop'
+              ? 'siege'
+              : b.kind === 'camp'
+                ? 'all'
+                : undefined;
+    if (!family) return '';
+    const label =
+      family === 'spells'
+        ? 'Spells'
+        : family === 'siege'
+          ? 'Siege'
+          : family === 'all'
+            ? 'Army'
+            : 'Train';
+    const name =
+      family === 'all'
+        ? 'Manage army from camp'
+        : family === 'spells'
+          ? 'Prepare spells'
+          : family === 'siege'
+            ? 'Prepare siege machines'
+            : `Train ${family === 'dark' ? 'Dark Elixir' : 'Elixir'} troops`;
+    return button(
+      'army',
+      `${icon(family === 'spells' ? 'Sparkles' : 'Swords', 20)} ${label}`,
+      'game-btn blue',
+      `data-army-family="${family}" aria-label="${name}"`,
+    );
+  }
+  private contextJobProgress(b: Building) {
+    if (!b.upgradeEnd || b.upgradeStart === undefined) return 0;
+    return Math.round(
+      Math.max(
+        0,
+        Math.min(
+          100,
+          ((this.model.clock - b.upgradeStart) / Math.max(1, b.upgradeEnd - b.upgradeStart)) * 100,
+        ),
+      ),
+    );
+  }
+  private contextFinishButton(b: Building) {
+    const m = this.model,
+      price = m.finishCost(b),
+      short = m.state.gems < price;
+    const reason = short ? `Need ${n(price - m.state.gems)} more gems` : 'Finish this job now';
+    return button(
+      `finish:${b.id}`,
+      `<small data-upgrade="${b.id}">${time((b.upgradeEnd! - m.clock) / 1000)}</small><span>Finish ${gem} <i data-finish="${b.id}">${price}</i></span><small class="context-quote-note" data-finish-note>${short ? 'Need gems' : ''}</small>`,
+      `game-btn ${short ? 'stone' : 'green'} context-finish`,
+      `data-context-finish="${b.id}" data-quote-state="${short ? 'short' : 'ready'}" ${short ? 'disabled' : ''} aria-label="Finish ${html(BUILDINGS[b.kind].name)} for ${price} gems" aria-description="${reason}" title="${reason}"`,
+    );
+  }
+  private contextCollectionView(b: Building) {
+    const m = this.model,
+      kind = producedResource(b.kind)!;
+    const stored = Math.floor(b.stored),
+      room = Math.max(0, m.resourceCap(kind) - m.state[kind]);
+    const amount = b.upgradeEnd ? 0 : Math.min(stored, room);
+    const state = b.upgradeEnd ? 'paused' : !stored ? 'waiting' : !amount ? 'blocked' : 'ready';
+    const label =
+      state === 'paused'
+        ? 'Paused'
+        : state === 'waiting'
+          ? 'Producing'
+          : state === 'blocked'
+            ? 'Storage full'
+            : `${n(amount)} ready`;
+    const description =
+      state === 'paused'
+        ? 'Resources are kept until the building is ready.'
+        : state === 'waiting'
+          ? 'Nothing to collect yet.'
+          : state === 'blocked'
+            ? `Storage cannot hold the ${n(stored)} stored ${GEM_TEXTS[kind]}.`
+            : `Collect ${n(amount)} ${GEM_TEXTS[kind]}${amount < stored ? `; ${n(stored - amount)} will remain stored` : ''}.`;
+    return { kind, state, label, description };
+  }
+  private contextCollectButton(b: Building) {
+    const { kind, state, label, description } = this.contextCollectionView(b);
+    return button(
+      `collect-building:${b.id}`,
+      `<span>${resource(kind)} Collect</span><small data-context-collect-label>${html(label)}</small>`,
+      `game-btn ${state === 'ready' ? 'gold' : 'stone'} context-collect`,
+      `data-context-collect="${b.id}" data-collect-state="${state}" aria-label="Collect" aria-description="${html(description)}" title="${html(description)}"`,
+    );
+  }
+  private contextQuoteFacts(
+    quote: { resource: GemResource; cost: number; seconds: number },
+    builders = false,
+  ) {
+    const m = this.model;
+    return `<small class="upgrade-facts"><span title="${GEM_TEXTS[quote.resource]}">${resource(quote.resource)} ${n(quote.cost)}</span><span title="Duration">${icon('Clock3', 12)} ${time(quote.seconds)}</span>${builders ? `<span title="Free builders">${icon('Hammer', 12)} ${Math.max(0, m.builders - m.busy)}/${m.builders}</span>` : ''}</small>`;
+  }
+  private contextPaidButton(
+    action: string,
+    label: string,
+    quote: { resource: GemResource; cost: number; seconds: number },
+    tone = 'blue',
+  ) {
+    const m = this.model;
+    const { state, canPurchase } = shopPurchasePresentation({
+      resource: quote.resource,
+      cost: quote.cost,
+      balance: m.state[quote.resource],
+      capacity: m.resourceCap(quote.resource),
+      busy: m.busy >= m.builders,
+    });
+    const note =
+      state === 'busy'
+        ? 'Builders busy'
+        : state === 'storage'
+          ? 'Upgrade storage'
+          : state === 'short'
+            ? `Need ${GEM_TEXTS[quote.resource]}`
+            : '';
+    const reason =
+      state === 'busy'
+        ? 'All builders are busy.'
+        : state === 'storage'
+          ? 'Upgrade storage to hold the quoted amount.'
+          : state === 'short'
+            ? `Not enough ${GEM_TEXTS[quote.resource]} — review a gem offer.`
+            : 'Ready to start';
+    return button(
+      action,
+      `<span>${label}</span>${this.contextQuoteFacts(quote)}${note ? `<small class="context-quote-note">${note}</small>` : ''}`,
+      `game-btn ${state === 'ready' ? tone : 'stone'} context-paid`,
+      `data-quote-state="${state}" ${canPurchase ? '' : 'disabled'} aria-description="${html(reason)}" title="${html(reason)}"`,
+    );
   }
 
   /**
@@ -4372,7 +4579,9 @@ export class HUD {
     const book = b.upgradeEnd ? m.booksFor({ building: b.id })[0] : undefined;
     const hammer =
       !b.upgradeEnd && !b.constructing && !blocked && m.magicItemCount('hammer-of-building') > 0;
-    return `${book ? button(`book-building:${b.id}`, `${icon('BookOpen', 20)}<span>${MAGIC_ITEMS[book].name.replace('Book of ', 'Book: ')}</span>`, 'game-btn blue', `aria-label="Finish with the ${MAGIC_ITEMS[book].name}"`) : ''}${hammer ? button(`hammer-building:${b.id}`, `${icon('Hammer', 20)}<span>Hammer</span>`, 'game-btn blue', `aria-label="Upgrade instantly with the Hammer of Building" ${m.busy >= m.builders ? 'disabled' : ''}`) : ''}${b.kind === 'townhall' ? button('magic-items', `${icon('Sparkles', 20)}<span>Items</span>`, 'game-btn stone', 'aria-label="Magic items"') : ''}`;
+    const issue = hammer ? m.upgradeIssue(b) : null;
+    const hammerBlocked = !!issue && issue.kind !== 'resources';
+    return `${book ? button(`book-building:${b.id}`, `${icon('BookOpen', 20)}<span>${MAGIC_ITEMS[book].name.replace('Book of ', 'Book: ')}</span>`, 'game-btn blue', `aria-label="Finish with the ${MAGIC_ITEMS[book].name}"`) : ''}${hammer ? button(`hammer-building:${b.id}`, `${icon('Hammer', 20)}<span>Hammer</span>`, 'game-btn blue', `aria-label="Upgrade instantly with the Hammer of Building" ${hammerBlocked ? 'disabled' : ''} ${hammerBlocked ? `aria-description="${html(issue!.reason)}" title="${html(issue!.reason)}"` : ''}`) : ''}${b.kind === 'townhall' ? button('magic-items', `${icon('Sparkles', 20)}<span>Items</span>`, 'game-btn stone', 'aria-label="Magic items"') : ''}`;
   }
   /**
    * Upgrade with everything that decides it in view: cost, duration and free builders, and the
@@ -4382,17 +4591,26 @@ export class HUD {
     const m = this.model,
       d = BUILDINGS[b.kind];
     const issue = m.upgradeIssue(b);
-    const free = m.builders - m.busy;
-    const facts = `<small class="upgrade-facts">${resource(d.resource)} ${n(m.upgradeCost(b))} <i>·</i> ${icon('Clock3', 12)} ${time(m.upgradeSeconds(b))} <i>·</i> ${icon('Hammer', 12)} ${free}/${m.builders}</small>`;
+    const quote = { resource: d.resource, cost: m.upgradeCost(b), seconds: m.upgradeSeconds(b) };
+    const storage = issue?.kind === 'resources' && quote.cost > m.resourceCap(quote.resource);
+    const canPurchase = !issue || (issue.kind === 'resources' && !storage);
+    const state = storage
+      ? 'storage'
+      : issue?.kind === 'resources'
+        ? 'short'
+        : (issue?.kind ?? 'ready');
+    const reason = issue
+      ? `${issue.reason}${storage ? ' Upgrade storage to hold this amount.' : ''}`
+      : '';
     const target = issue?.requiredBuilding
       ? m.state.buildings.find((v) => v.kind === issue.requiredBuilding)
       : undefined;
-    return `<span class="upgrade-control">${button(
+    return `<div class="upgrade-control" data-quote-state="${state}">${button(
       `upgrade:${b.id}`,
-      `<span>${icon('ArrowBigUp', 19)} Upgrade</span>${facts}`,
+      `<span>${icon('ArrowBigUp', 19)} Upgrade to ${b.level + 1}</span>${this.contextQuoteFacts(quote, true)}`,
       `game-btn ${issue ? 'stone' : 'green'}`,
-      issue ? `aria-describedby="upgrade-blocker-${b.id}"` : '',
-    )}${issue ? `<small class="upgrade-blocker" id="upgrade-blocker-${b.id}" role="note">${icon('Info', 12)} ${html(issue.reason)}${target ? ` ${button(`select-building:${target.id}`, `Show ${BUILDINGS[target.kind].name}`, 'replay-link')}` : ''}</small>` : ''}</span>`;
+      `${canPurchase ? '' : 'disabled'} ${issue ? `aria-describedby="upgrade-blocker-${b.id}" title="${html(reason)}"` : ''}`,
+    )}${issue ? `<small class="upgrade-blocker" id="upgrade-blocker-${b.id}" role="note">${icon('Info', 12)} ${html(reason)}${target ? ` ${button(`select-building:${target.id}`, `Show ${BUILDINGS[target.kind].name}`, 'replay-link')}` : issue.requiredBuilding ? ` ${button('progression', 'See requirements', 'replay-link')}` : ''}</small>` : ''}</div>`;
   }
   private wallMoveContext() {
     const m = this.model,
@@ -4443,7 +4661,7 @@ export class HUD {
         `<span>${icon('ArrowBigUp', 18)} Upgrade ${quote.walls.length > 1 ? quote.walls.length : ''}</span><small>${resource(kind)} ${n(quote.cost)}</small>`,
         // Short of the price: grey like the Shop's unaffordable tiles, still tappable for gems.
         `game-btn ${quote.short ? 'stone' : 'green'}`,
-        `${quote.issue && !quote.short ? 'disabled' : ''} aria-label="Upgrade ${quote.walls.length} ${quote.walls.length === 1 ? 'wall' : 'walls'} with ${kind}"${quote.issue ? ` title="${html(quote.issue)}"` : ''}`,
+        `${quote.issue && !quote.short ? 'disabled' : ''} aria-label="Upgrade ${quote.walls.length} ${quote.walls.length === 1 ? 'wall' : 'walls'} with ${kind}"${quote.issue ? ` title="${html(quote.issue)}" aria-description="${html(quote.issue)}"` : ''}`,
       );
     const levelText = low === high ? `Level ${low}` : `Levels ${low}–${high}`;
     const note = !gold.walls.length
@@ -4454,7 +4672,9 @@ export class HUD {
         ? 'Gold and Elixir upgrades need a free builder.'
         : gold.skipped
           ? `${gold.walls.length} of ${walls.length} walls can upgrade; capped or unfinished walls stay as they are.`
-          : 'Instant upgrade · Requires one free builder';
+          : gold.issue && !gold.short && (low < 4 || pink.issue && !pink.short)
+            ? 'Upgrade storage to hold the quoted amount, or select fewer walls.'
+            : 'Instant upgrade · Requires one free builder';
     return `<div class="building-context wall-context" data-anchor="${anchor.id}">
       <img class="context-art" src="${hudAsset('wall', anchor.level)}" alt="">
       <div class="context-info"><small>${m.wallAxis ? `WALL ROW ${m.wallAxis === 'x' ? '↘' : '↙'}` : 'WALLS'}</small><h2>${walls.length === 1 ? 'Wall' : `${walls.length} Walls`}</h2><span>${levelText} · ${walls.length} selected</span></div>
@@ -7178,6 +7398,8 @@ export class HUD {
       armyCounts: all('[data-army-count]'),
       armyCapacityButtons: all('[data-army-capacity]'),
       siegeReserve: one('[data-siege-reserve]'),
+      contextJob: one<HTMLProgressElement>('[data-context-job]'),
+      contextCollect: one<HTMLButtonElement>('[data-context-collect]'),
       starBonusButton: one<HTMLButtonElement>('.star-bonus [data-action="star-bonus"]'),
       queue: one('[data-queue]'),
       replayStatus: one('.replay-transport .replay-status strong'),
@@ -7491,7 +7713,50 @@ export class HUD {
       }
       for (const el of refs.finishes) {
         const b = byId.get(Number(el.dataset.finish));
-        if (b?.upgradeEnd) setText(el, String(m.finishCost(b)));
+        if (b?.upgradeEnd) {
+          const cost = m.finishCost(b);
+          setText(el, String(cost));
+          const finish = el.closest<HTMLButtonElement>('[data-context-finish]');
+          if (finish) {
+            const short = m.state.gems < cost,
+              state = short ? 'short' : 'ready';
+            const reason = short
+              ? `Need ${n(cost - m.state.gems)} more gems`
+              : 'Finish this job now';
+            if (finish.disabled !== short) finish.disabled = short;
+            if (finish.dataset.quoteState !== state) finish.dataset.quoteState = state;
+            finish.classList.toggle('stone', short);
+            finish.classList.toggle('green', !short);
+            const label = `Finish ${BUILDINGS[b.kind].name} for ${cost} gems`;
+            for (const [key, value] of [
+              ['aria-label', label],
+              ['aria-description', reason],
+              ['title', reason],
+            ])
+              if (finish.getAttribute(key) !== value) finish.setAttribute(key, value);
+            setText(finish.querySelector('[data-finish-note]'), short ? 'Need gems' : '');
+          }
+        }
+      }
+    }
+    if (refs.contextJob) {
+      const b = m.state.buildings.find((v) => v.id === Number(refs.contextJob!.dataset.contextJob));
+      if (b?.upgradeEnd) {
+        const value = this.contextJobProgress(b);
+        if (refs.contextJob.value !== value) refs.contextJob.value = value;
+      }
+    }
+    if (refs.contextCollect) {
+      const collect = refs.contextCollect;
+      const b = m.state.buildings.find((v) => v.id === Number(collect.dataset.contextCollect));
+      if (b) {
+        const { state, label, description } = this.contextCollectionView(b);
+        if (collect.dataset.collectState !== state) collect.dataset.collectState = state;
+        collect.classList.toggle('gold', state === 'ready');
+        collect.classList.toggle('stone', state !== 'ready');
+        setText(collect.querySelector('[data-context-collect-label]'), label);
+        for (const key of ['aria-description', 'title'])
+          if (collect.getAttribute(key) !== description) collect.setAttribute(key, description);
       }
     }
     if (m.state.research) {

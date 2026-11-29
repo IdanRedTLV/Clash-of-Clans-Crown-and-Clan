@@ -21,7 +21,7 @@ unverified native screen is described as an exact match.
 | 02 | First-session coach and tutorial overlay | Complete |
 | 03 | Shop drawer — all seven category tabs and purchase/merge tile states | Complete |
 | 04 | Army drawer — every troop/spell family, filters, shortcuts and preparation states | Complete |
-| 05 | Selected building controls — all building kinds, upgrade and mode states | Pending |
+| 05 | Selected building controls — all building kinds, upgrade and mode states | Complete |
 | 06 | Obstacle and decoration context controls | Pending |
 | 07 | Placement and move previews, cancel/error states | Pending |
 | 08 | Edit village mode, wall rows, undo/redo | Pending |
@@ -250,3 +250,69 @@ build was not rerun for this individual iteration.
 Commit: `Refine Army catalog controls and live capacity feedback`.
 
 **Next:** 05 — Selected building controls, all building kinds and upgrade states.
+
+
+### 05 — Selected building controls
+
+The contextual card was reviewed for all 50 supported home-village building
+kinds: producers, storages, the Town Hall, army facilities, defenses, traps,
+walls, merged defenses and late-game facilities. Requirements and quoted
+prices, durations, modes and limits were checked against the simulation and
+retained [facility progression](FACILITY-PROGRESSION.md),
+[Town Hall tiers](TOWNHALL-TIERS.md), [wall upgrades](WALL-UPGRADES.md) and
+[building presentation](BUILDING-PRESENTATION.md) evidence.
+
+- The anchored building card now has bounded, wrapping action rows, a real
+  44-pixel close control and safe-area-aware sizing. The baseline 844×390
+  layouts had 43 non-close controls outside their card, including two off the
+  screen. The revised card stays inside the available width while preserving
+  the artwork, building name, level and health/armed state. Its position
+  respects the actual wallet height when room permits, and live content
+  growth triggers a remeasurement instead of letting the card drift.
+- The next level, quoted price, duration and free builders are grouped without
+  clipping. A structured issue category distinguishes Town Hall/prerequisite,
+  busy-builder, storage and wallet blocks. Impossible purchases are disabled;
+  ordinary resource shortfalls that fit storage still offer the gem review.
+  Hammer availability follows the actual prerequisites but can bypass a
+  currency shortage. A required building can be located from the blocker.
+- Construction, normal upgrades, Gear Up, weapon, Guardian, supercharge and
+  module jobs display their own identity, actual progress, live remaining
+  time and finish-gem quote. The Finish button becomes available when the
+  declining price can be paid; Book actions remain independent. Special paid
+  improvements use the same wallet and builder feedback. Merge actions remain
+  entry points to review rather than direct purchases.
+- Producer cards show the exact collectible amount and explain waiting,
+  storage restrictions and paused production without changing the collection
+  rules or replacing the card during a passive income tick. Partial
+  collection leaves the excess stored, as before.
+- Each Army facility has a useful shortcut: Barracks, Dark Barracks, Army
+  Camp, Spell Factory, Dark Spell Factory and Workshop reveal the relevant
+  catalog family. Completed mode controls remain available, but a constructing
+  Skeleton Trap no longer offers an impossible toggle. Context-origin dialogs
+  and Army drawers return to the selected building, and a canceled wall
+  shortfall retains its row selection.
+- Wall quantity, currency and Ring controls retain the established selection
+  tools and their 44-pixel targets; long prices wrap without horizontal
+  overflow. Blockers retain the model's actual reasons.
+
+**Verified:** 1,500 contextual card observations across five sizes (320×568,
+390×844, 568×320, 844×390 and 1440×960) and six QA fixture profiles (funded,
+maximum, running, empty wallet, all builders busy, Town Hall gated). These
+include synthetic running-job snapshots to exercise presentation independently
+of whether every kind legally has an initial construction timer. The audit
+checks the model's quote and availability and the card's actual button hit
+areas, including scrolling where necessary. It records 7,465 button
+observations across 35 action families. Every sampled button fits and all
+available targets are reachable. Actual purchase, shortfall, facility,
+Guardian, weapon, Gear Up, supercharge, collection and modal-return flows are
+covered by 32 distinct focused Chromium browser cases. Notch-safe portrait
+and landscape bounds, mode changes, wall purchase and selection, Book/Hammer
+use and related facility routes passed; 33 unit tests, TypeScript and
+documentation links passed. The before/after captures and inventory are
+in `output/ui-page-iterations/05-building/`. The model's issue category is
+presentation metadata; no purchase or simulation rule was changed. The
+production build was not rerun in this individual iteration.
+
+Commit: `Refine selected building controls and upgrade states`.
+
+**Next:** 06 — Obstacle and decoration context controls.
