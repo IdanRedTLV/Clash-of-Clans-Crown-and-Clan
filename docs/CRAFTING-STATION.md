@@ -43,6 +43,17 @@ work. The three defenses share the empty platform's existing game registration, 
 kind or tier keeps the base in place. The earlier authored SVGs remain in
 `art/source/crafted-defenses-v1` as historical inputs.
 
+## Interface
+
+The Crafting Station's three cards show each defense's independent level and
+visual tier, current and next module values, cost, time, town hall requirement
+and actual resource/builder availability. Switching is free, including while
+an alternate defense's module is upgrading. The running row shows a live
+countdown, progress, the gem finish cost and any usable Book. Resource
+shortfalls that fit storage open the existing gem confirmation; stale offers
+are rechecked before any debit. See the [page-level UI iteration](UI-PAGE-ITERATIONS.md#26--crafting-station)
+for the full state, control and transaction audit.
+
 ## Not implemented
 
 - Crafting phases ending and new defenses rotating in.

@@ -42,7 +42,7 @@ unverified native screen is described as an exact match.
 | 23 | Pet House | Complete |
 | 24 | Hero's Journey | Complete |
 | 25 | Helper Hut | Complete |
-| 26 | Crafting Station | Pending |
+| 26 | Crafting Station | Complete |
 | 27 | Magic items | Pending |
 | 28 | Weekly Deals | Pending |
 | 29 | Epic Equipment | Pending |
@@ -1405,3 +1405,58 @@ The production build was not rerun.
 Commit: `Refine Helper Hut assignments, level quotes and conversion receipts`.
 
 **Next:** 26 — Crafting Station.
+
+
+### 26 — Crafting Station
+
+This pass uses the retained [Crafting Station evidence](CRAFTING-STATION.md):
+all three defenses and their nine independent module tables, the pinned
+client's Town Hall and timing facts, actual damage/health/effect projections,
+visual tier thresholds and the existing station/builder model. The local
+one-module-at-a-time rule is unchanged; Sparky Stones and rotating crafting
+phases remain unimplemented.
+
+- The fixed index shows the deployed defense, free builders and gem balance,
+  and jumps to each defense. The empty platform explains its 1,000 hitpoints
+  and lack of attack. The wrong/missing/constructing station states have
+  working Open, Shop, progression or Locate routes. Each card identifies its
+  independent total level and visual tier, displays the real range, cadence
+  and special effect, and previews the current and next module values,
+  including a visual-tier transition where applicable. Free switching
+  preserves every module level and does not interrupt work on another defense.
+- Every module presents the exact resource, price, duration and Town Hall
+  gate, current storage and balance, and the real blocking reason. A shortfall
+  within storage capacity can finally open the already implemented gem review;
+  cancel restores the original module and successful review focuses its running
+  row. The offer rechecks station identity, module level, Town Hall,
+  builder/station occupancy and storage before debiting gems, preventing an
+  outdated offer from charging for a job that can no longer start. No cost or
+  upgrade time was changed.
+- The running module has the live timer, progress bar, actual finish-gem
+  quote and preferred available Book, even when a different defense is on the
+  platform. Finish and Book actions affect the exact running target and return
+  focus to its next upgrade or maximum-level row. The live funding and timer
+  patches update the existing controls rather than rebuilding the whole page.
+- The narrow layout wraps the former overflowing card headers, large prices,
+  and multi-line stats. Portrait and short-landscape layouts keep the defense
+  index reachable, and every button, including Close, is at least 44 pixels.
+
+**Verified:** 197 states × five viewport sizes (985 before/after presentations),
+10,585 baseline and 14,430 final control observations. The baseline's 985
+undersized Close observations and 131 overflowing narrow states fell to zero.
+The 155 focused unit tests compare every one of the 81 module transitions,
+all nine module funding paths and stale-offer conditions with the model,
+including effect values, visual tiers and existing item/combat rules. The
+browser sweep exercises all 81 purchases and gem finishes, every Place and
+jump action, all nine resource reviews, cancellation, actual shortfall payment
+for each resource, zero-gem and blocked offers, timer/progress, both Book
+routes, facility navigation, and existing art-tier/reload tests. All twelve focused browser cases, strict
+and test typechecking, and Markdown link validation passed. Screenshots and
+the full control audit are in `output/ui-page-iterations/26-crafting-station/`.
+Exact original-client visual and full-text parity remain unverified; the
+interface retains the authored Crown & Clan design. The production build was
+not rerun.
+
+Commit: `Refine Crafting Station module quotes, upgrade reviews and timers`.
+
+**Next:** 27 — Magic items.

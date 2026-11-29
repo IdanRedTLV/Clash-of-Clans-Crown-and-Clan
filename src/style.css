@@ -11773,3 +11773,312 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     padding: 4px 10px;
   }
 }
+
+/* Crafting Station: independent module quotes and a fixed defense index. */
+.modal[data-panel='crafting'] .modal-header > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='crafting'] .modal-header :is(.close-btn, .panel-back-btn) {
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+}
+.crafting-toolbar {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid #cabc9f;
+  background: #e8dec9;
+  color: #51432d;
+  font-size: 12px;
+}
+.crafting-toolbar > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.crafting-toolbar > div > b {
+  font-size: 14px;
+}
+.crafting-toolbar > div > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.crafting-toolbar nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.crafting-toolbar .game-btn {
+  min-width: 0;
+  min-height: 44px;
+  font-size: 12px;
+  padding: 4px 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.crafting-body {
+  min-width: 0;
+}
+.crafting-overview {
+  display: grid;
+  gap: 5px;
+  color: #675638;
+  font-size: 12px;
+}
+.crafting-overview p {
+  margin: 0;
+}
+.crafting-body .crafted-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.crafting-body .crafted-card header {
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.crafting-body .crafted-card header > div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.crafting-body .crafted-card header img {
+  width: 64px;
+  height: 64px;
+}
+.crafting-body .crafted-card header .game-btn {
+  min-height: 44px;
+  min-width: 72px;
+}
+.crafting-body .crafted-state {
+  white-space: normal;
+  flex-wrap: wrap;
+}
+.crafted-combat {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0 0;
+  padding: 8px;
+  border-radius: 7px;
+  background: #e8ddc1;
+}
+.crafted-combat p {
+  margin: 0;
+  font-weight: 750;
+  font-size: 12px;
+  color: #51432d;
+}
+.crafted-combat small {
+  font-size: 12px;
+  color: #675638;
+}
+.crafting-body .crafted-module {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px 0 6px;
+}
+.crafted-module-info,
+.crafted-module-payment {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.crafted-module-info h4 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 15px;
+}
+.crafted-module-info h4 span {
+  color: #675638;
+  font-size: 12px;
+}
+.crafting-body :is(h3, h4):focus-visible {
+  outline: 2px solid #9b7026;
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.crafted-values {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 5px;
+  align-items: center;
+}
+.crafted-values > div {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  background: #e8dcc0;
+  border-radius: 7px;
+  padding: 6px;
+  font-size: 13px;
+}
+.crafted-values > div:last-child {
+  background: #e4ebce;
+  color: #3b5125;
+}
+.crafted-values small {
+  font-size: 11px;
+  color: #675638;
+}
+.crafted-max-value {
+  margin: 0;
+  font-weight: 800;
+  color: #51432d;
+}
+.crafted-tier-note {
+  color: #665438;
+  font-size: 11px;
+}
+.crafted-quote {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  color: #51432d;
+  font-size: 12px;
+}
+.crafted-quote > span {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+}
+.crafted-quote > span:first-child {
+  grid-column: 1 / -1;
+  font-size: 13px;
+}
+.crafted-quote .resource-icon {
+  flex-shrink: 0;
+}
+.crafted-wallet {
+  font-size: 12px;
+  color: #655438;
+}
+.crafted-module-payment p {
+  margin: 0;
+  color: #655438;
+  font-size: 12px;
+}
+.crafted-module[data-craft-state='short'] .crafted-module-payment p,
+.crafted-module[data-craft-state='storage'] .crafted-module-payment p {
+  color: #8e4128;
+}
+.crafting-body .crafted-module .game-btn {
+  min-height: 44px;
+  width: 100%;
+  padding: 5px 9px;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  grid-auto-flow: column;
+  justify-content: center;
+  gap: 4px;
+  align-items: center;
+}
+.crafted-job {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.crafted-job progress {
+  width: 100%;
+  height: 13px;
+  accent-color: #5b873e;
+}
+.crafted-job-actions {
+  display: grid;
+  gap: 6px;
+}
+.crafted-job small {
+  font-size: 12px;
+  color: #675638;
+}
+.crafted-max {
+  font-weight: 800;
+  color: #50692e;
+}
+.crafting-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  padding: 20px 10px;
+  min-width: 0;
+}
+.crafting-empty :is(h2, p) {
+  margin: 0;
+}
+.crafting-empty .game-btn {
+  min-height: 44px;
+}
+@media (max-width: 700px) {
+  .crafting-body .crafted-card header {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+  .crafting-body .crafted-card header img {
+    width: 56px;
+    height: 56px;
+  }
+  .crafting-body .crafted-card header :is(.crafted-state, .game-btn) {
+    grid-column: 1 / -1;
+  }
+  .crafting-body .crafted-module {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+@media (max-width: 480px) {
+  .crafting-toolbar {
+    grid-template-columns: 1fr;
+    padding: 6px 8px;
+    gap: 5px;
+  }
+  .crafting-toolbar > div {
+    justify-content: space-between;
+  }
+  .crafting-body .crafted-card {
+    padding: 9px;
+  }
+  .crafting-body .crafted-module {
+    padding: 8px 0 6px;
+  }
+  .crafting-body .crafted-values > div {
+    font-size: 12px;
+  }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .modal[data-panel='crafting'] .modal-header {
+    padding-block: 3px;
+  }
+  .modal[data-panel='crafting'] .modal-header p {
+    display: none;
+  }
+  .crafting-toolbar {
+    padding: 4px 10px;
+  }
+}
+@media (max-width: 380px) {
+  .modal[data-panel='crafting'] .modal-header h1 {
+    font-size: 22px;
+    line-height: 1.1;
+  }
+  .modal[data-panel='crafting'] .modal-header {
+    padding: 12px;
+    gap: 8px;
+  }
+}

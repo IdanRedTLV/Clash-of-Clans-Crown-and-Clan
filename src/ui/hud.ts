@@ -202,6 +202,13 @@ import {
   type HelperTarget,
 } from '../game/helpers';
 import {
+  craftingDefenseSummary,
+  craftingLevels,
+  craftingModuleView,
+  craftingRunningJob,
+} from './crafting-station';
+import {
+  CRAFTING_STATION,
   CRAFTED_KINDS,
   MODULE_MAX_LEVEL,
   craftedArt,
@@ -209,11 +216,8 @@ import {
   craftedLevel,
   craftedModules,
   craftedName,
-  craftedStats,
-  moduleUpgrade,
   validCraftedKind,
   type CraftedKind,
-  type ModuleLevels,
 } from '../game/crafted-defenses';
 import { LEGACY_ITEM } from '../game/native-hero-village';
 import { heroAbilityHeal, heroStatsFor, type NativeBattleHero } from '../game/native-heroes';
@@ -433,6 +437,7 @@ const PANEL_DETAIL_LINKS: Partial<Record<NonNullable<Panel>, readonly NonNullabl
   trader: ['trader-equipment', 'magic-items'],
   'trader-equipment': ['trader', 'blacksmith'],
   'merge-details': ['progression'],
+  crafting: ['progression'],
 };
 // Unanswered or failed resource offers can return to the originating review.
 // A completed merge bypasses this return so the newly built defense stays selected.
@@ -1997,6 +2002,11 @@ export class HUD {
             this.model.petProgress.research?.kind === kind ? 'pet-finish' : `pet-research:${kind}`,
           );
         }
+        if (previous.panel === 'crafting' && previous.focus?.action?.startsWith('craft-module:')) {
+          const [kind, module] = previous.focus.action.slice('craft-module:'.length).split('-');
+          if (validCraftedKind(kind))
+            this.focusCraftModule(kind, Number(module), previous.focus.action);
+        }
         if (
           previous.panel === 'merge-confirm' &&
           (!this.modalEl.contains(document.activeElement) ||
@@ -2724,15 +2734,61 @@ export class HUD {
       case 'helper-jump':
         if (HELPER_KINDS.includes(arg as HelperKind)) this.focusHelperCard(arg as HelperKind);
         break;
-      case 'craft-choose':
-        if (this.craftingStation !== null && validCraftedKind(arg))
-          m.chooseCrafted(this.craftingStation, arg);
+      case 'craft-choose': {
+        const station = this.activeCraftingStation();
+        if (
+          this.panel === 'crafting' &&
+          station &&
+          !station.constructing &&
+          validCraftedKind(arg) &&
+          m.chooseCrafted(station.id, arg)
+        ) {
+          this.render();
+          this.focusCraftCard(arg);
+        }
         break;
-      case 'craft-module': {
-        const [kind, module] = arg.split('-');
-        if (this.craftingStation !== null && validCraftedKind(kind))
-          if (m.upgradeCraftedModule(this.craftingStation, kind, Number(module)))
+      }
+      case 'craft-jump':
+        if (this.panel === 'crafting' && validCraftedKind(arg)) this.focusCraftCard(arg);
+        break;
+      case 'craft-module':
+      case 'craft-finish':
+      case 'craft-book': {
+        const [kind, rawModule] = arg.split('-');
+        const module = Number(rawModule);
+        const station = this.activeCraftingStation();
+        if (
+          this.panel !== 'crafting' ||
+          !station ||
+          !validCraftedKind(kind) ||
+          !Number.isInteger(module) ||
+          module < 0 ||
+          module > 2
+        )
+          break;
+        const view = craftingModuleView(m, station, kind, module);
+        const expected = this.actionSource?.dataset.craftLevel;
+        if (expected && Number(expected) !== view.level) {
+          m.notify('This module has changed. Review its current level.');
+          this.render();
+          this.focusCraftModule(kind, module);
+          break;
+        }
+        if (verb === 'craft-module') {
+          if (view.canRequest && m.upgradeCraftedModule(station.id, kind, module)) {
             this.audio.play('build');
+            this.render();
+            this.focusCraftModule(kind, module);
+          }
+        } else if (view.state === 'running') {
+          if (verb === 'craft-finish') m.finish(station.id);
+          else {
+            const book = m.booksFor({ building: station.id })[0];
+            if (book) m.useBook(book, { building: station.id });
+          }
+          this.render();
+          this.focusCraftModule(kind, module, `craft-module:${kind}-${module}`);
+        }
         break;
       }
       case 'journey-prepare':
@@ -4932,39 +4988,177 @@ export class HUD {
   }
   /** Crafting Station id the open panel belongs to. */
   private craftingStation: number | null = null;
-  /** Each Crafted Defense with its three modules, the one on the platform first. */
+  private activeCraftingStation() {
+    return this.model.state.buildings.find(
+      (b) => b.id === this.craftingStation && b.kind === 'craftingstation',
+    );
+  }
+  private focusCraftCard(kind: CraftedKind) {
+    const heading = this.modalEl.querySelector<HTMLElement>(`#craft-heading-${kind}`);
+    heading?.scrollIntoView({ block: 'start' });
+    heading?.focus({ preventScroll: true });
+  }
+  private focusCraftModule(kind: CraftedKind, module: number, action?: string) {
+    const row = this.modalEl.querySelector<HTMLElement>(
+      `[data-crafted-module="${kind}-${module}"]`,
+    );
+    const target =
+      (action && row?.querySelector<HTMLElement>(`[data-action="${action}"]:enabled`)) ||
+      row?.querySelector<HTMLElement>('h4');
+    target?.scrollIntoView({ block: 'nearest' });
+    target?.focus({ preventScroll: true });
+  }
+  private craftingModuleNote(view: ReturnType<typeof craftingModuleView>, b: Building) {
+    const m = this.model;
+    const q = view.quote;
+    if (!q || view.state === 'maximum') return 'Module fully upgraded.';
+    switch (view.state) {
+      case 'running':
+        return 'Paid · one builder is working on this module.';
+      case 'gate':
+        return `Requires Town Hall ${q.townHall}. Your Town Hall is level ${m.townhallLevel}.`;
+      case 'station-busy': {
+        const job = craftingRunningJob(b);
+        return job
+          ? `Finish ${craftedName(job.kind)}: ${craftedModules(job.kind)[job.module].name} first.`
+          : 'The station already has a builder job.';
+      }
+      case 'builders':
+        return 'All builders are busy.';
+      case 'storage':
+        return `Storage holds only ${n(view.capacity)} ${GEM_TEXTS[q.resource]}. Upgrade storage before starting.`;
+      case 'short':
+        return `Need ${n(view.missing)} more ${GEM_TEXTS[q.resource]}. Estimated ${n(view.gems)} gems; you have ${n(m.state.gems)}. Review before paying.`;
+      default:
+        return `After starting: ${n(view.balance - q.cost)} ${GEM_TEXTS[q.resource]} remaining.`;
+    }
+  }
+  private craftingModuleActionLabel(view: ReturnType<typeof craftingModuleView>) {
+    return view.state === 'short'
+      ? 'Review gems'
+      : `Upgrade to level ${view.quote?.level ?? view.level}`;
+  }
+  private craftingModuleAriaLabel(
+    view: ReturnType<typeof craftingModuleView>,
+    kind: CraftedKind,
+    module: number,
+  ) {
+    const target = `${craftedName(kind)} ${craftedModules(kind)[module].name} to level ${view.quote?.level ?? view.level}`;
+    return view.state === 'short' ? `Review gems for ${target}` : `Upgrade ${target}`;
+  }
+  private craftingFinishNote(b: Building) {
+    const short = this.model.finishCost(b) - this.model.state.gems;
+    return short > 0
+      ? `Need ${n(short)} more gems to finish now.`
+      : this.model.booksFor({ building: b.id }).length
+        ? 'Finish now with gems or the available Book.'
+        : 'Finish now with gems.';
+  }
+  private patchCrafting() {
+    const m = this.model,
+      b = this.activeCraftingStation();
+    if (!b) return;
+    setText(this.modalEl.querySelector('[data-craft-gems]'), n(m.state.gems));
+    setText(
+      this.modalEl.querySelector('[data-craft-builders]'),
+      `${Math.max(0, m.builders - m.busy)} / ${m.builders}`,
+    );
+    for (const kind of CRAFTED_KINDS)
+      for (let module = 0; module < 3; module++) {
+        const row = this.modalEl.querySelector<HTMLElement>(
+          `[data-crafted-module="${kind}-${module}"]`,
+        );
+        if (!row) continue;
+        const view = craftingModuleView(m, b, kind, module);
+        row.dataset.craftState = view.state;
+        setText(row.querySelector('[data-craft-balance]'), n(view.balance));
+        setText(row.querySelector('[data-craft-capacity]'), n(view.capacity));
+        setText(row.querySelector('[data-craft-note]'), this.craftingModuleNote(view, b));
+        const upgrade = row.querySelector<HTMLButtonElement>(
+          `[data-action="craft-module:${kind}-${module}"]`,
+        );
+        if (upgrade) {
+          upgrade.disabled = !view.canRequest;
+          upgrade.classList.toggle('green', view.state === 'ready');
+          upgrade.classList.toggle('blue', view.state === 'short');
+          upgrade.classList.toggle('stone', !view.canRequest);
+          setText(
+            upgrade.querySelector('[data-craft-label]'),
+            this.craftingModuleActionLabel(view),
+          );
+          upgrade.setAttribute('aria-description', this.craftingModuleNote(view, b));
+          upgrade.setAttribute('aria-label', this.craftingModuleAriaLabel(view, kind, module));
+        }
+        if (view.state === 'running') {
+          setText(
+            row.querySelector('[data-crafting-timer]'),
+            time(((b.upgradeEnd ?? m.clock) - m.clock) / 1000),
+          );
+          const progress = row.querySelector<HTMLProgressElement>('[data-craft-progress]');
+          if (progress) progress.value = this.contextJobProgress(b);
+          const finish = row.querySelector<HTMLButtonElement>(
+            `[data-action="craft-finish:${kind}-${module}"]`,
+          );
+          if (finish) {
+            const cost = m.finishCost(b);
+            finish.disabled = m.state.gems < cost;
+            finish.classList.toggle('green', !finish.disabled);
+            finish.classList.toggle('stone', finish.disabled);
+            setText(finish.querySelector('[data-craft-finish-cost]'), n(cost));
+            finish.setAttribute(
+              'aria-label',
+              `Finish ${craftedName(kind)} ${craftedModules(kind)[module].name} for ${n(cost)} gems`,
+            );
+          }
+          setText(row.querySelector('[data-craft-finish-note]'), this.craftingFinishNote(b));
+        }
+      }
+  }
+  /** Each defense has independent permanent levels; only the placed defense is active. */
   private crafting() {
     const m = this.model;
-    const b = m.state.buildings.find((v) => v.id === this.craftingStation);
-    if (!b || b.kind !== 'craftingstation')
-      return '<div class="modal-body"><p>This Crafting Station is gone.</p></div>';
-    const busy = !!b.upgradeEnd;
-    const job = b.moduleUpgrade;
+    const b = this.activeCraftingStation();
+    if (!b || b.constructing) {
+      const existing = b ?? m.state.buildings.find((v) => v.kind === 'craftingstation');
+      return `<div class="modal-body crafting-body"><section class="crafting-empty"><span class="helper-glyph">${icon('Hammer', 30)}</span><h2>${b?.constructing ? 'Crafting Station under construction' : existing ? 'Choose the station in your village' : 'Crafting Station is not built'}</h2><p>${b?.constructing ? `Module work opens once the station is complete.${b.upgradeEnd ? ` Time remaining: <b data-upgrade="${b.id}">${time((b.upgradeEnd - m.clock) / 1000)}</b>.` : ''}` : existing ? 'Open the available Crafting Station to select a defense.' : m.townhallLevel < CRAFTING_STATION.townHall ? `Available at Town Hall ${CRAFTING_STATION.townHall}. Your Town Hall is level ${m.townhallLevel}.` : 'Place the free Crafting Station from the Shop.'}</p>${existing ? (b ? button(`select-building:${b.id}`, 'Locate station', 'game-btn blue') : button(`crafting:${existing.id}`, 'Open Crafting Station', 'game-btn blue')) : m.townhallLevel < CRAFTING_STATION.townHall ? button('progression', 'Town Hall progression', 'game-btn blue') : button('shop', 'Open Shop', 'game-btn blue')}</section></div>`;
+    }
+    const running = craftingRunningJob(b);
     const cards = CRAFTED_KINDS.map((kind) => {
-      const levels = b.craftedModules?.[kind] ?? [1, 1, 1];
-      const on = b.crafted === kind;
+      const levels = craftingLevels(b, kind),
+        on = b.crafted === kind;
+      const title = craftedName(kind);
+      const summary = craftingDefenseSummary(b, kind);
       const modules = craftedModules(kind)
         .map((mod, i) => {
-          const next = moduleUpgrade(kind, i, levels[i]);
-          const running = job?.kind === kind && job.module === i;
+          const view = craftingModuleView(m, b, kind, i),
+            q = view.quote;
+          const id = `${kind}-${i}`;
+          const running = view.state === 'running';
+          const facts = q
+            ? `<div class="crafted-values"><div><small>Current</small><b>${html(view.currentValue)}</b></div><span aria-hidden="true">${icon('ArrowRight', 16)}</span><div><small>${running ? 'After work' : `Level ${q.level}`}</small><b>${html(view.nextValue!)}</b></div></div>`
+            : `<p class="crafted-max-value">${html(view.currentValue)}</p>`;
+          const cost =
+            q && !running
+              ? `<div class="crafted-quote"><span>${resource(q.resource)} <b>${n(q.cost)} ${GEM_TEXTS[q.resource]}</b></span><span>${icon('Clock3', 15)} ${time(q.seconds)}</span><span>Town Hall ${q.townHall}</span></div><small class="crafted-wallet">Available <b data-craft-balance>${n(view.balance)}</b> · Storage <b data-craft-capacity>${n(view.capacity)}</b></small>`
+              : '';
+          const finishCost = running ? m.finishCost(b) : 0;
+          const book = running ? m.booksFor({ building: b.id })[0] : undefined;
           const action = running
-            ? `<span class="crafted-state">${icon('Clock3', 15)} <span data-crafting-timer>${time((b.upgradeEnd! - m.clock) / 1000)}</span></span>`
-            : !next
-              ? '<span class="crafted-state">Max</span>'
-              : next.townHall > m.townhallLevel
-                ? `<span class="crafted-state">Town Hall ${next.townHall}</span>`
-                : button(
-                    `craft-module:${kind}-${i}`,
-                    `<span>${resource(next.resource)} ${n(next.cost)}</span><small>${time(next.seconds)}</small>`,
-                    'game-btn green',
-                    `aria-label="Upgrade ${craftedName(kind)} ${mod.name} to level ${next.level}" ${busy || m.busy >= m.builders || m.state[next.resource] < next.cost ? 'disabled' : ''}`,
-                  );
-          return `<li class="crafted-module"><span><b>${mod.name}</b><small>Level ${levels[i]} / ${MODULE_MAX_LEVEL} · ${this.craftedValue(kind, i, levels[i])}</small></span>${action}</li>`;
+            ? `<div class="crafted-job"><span class="crafted-state">${icon('Clock3', 15)} <b data-crafting-timer>${time(((b.upgradeEnd ?? m.clock) - m.clock) / 1000)}</b> left</span>${b.upgradeStart !== undefined ? `<progress max="100" value="${this.contextJobProgress(b)}" data-craft-progress aria-label="Module upgrade progress"></progress>` : ''}<div class="crafted-job-actions">${button(`craft-finish:${id}`, `Finish ${gem} <span data-craft-finish-cost>${n(finishCost)}</span>`, `game-btn ${m.state.gems >= finishCost ? 'green' : 'stone'}`, `data-craft-level="${view.level}" ${m.state.gems >= finishCost ? '' : 'disabled'} aria-label="Finish ${html(title)} ${html(mod.name)} for ${n(finishCost)} gems" aria-describedby="craft-finish-note-${id}"`)}${book ? button(`craft-book:${id}`, `${icon('BookOpen', 17)} ${html(MAGIC_ITEMS[book].name)} (${m.magicItemCount(book)})`, 'game-btn blue', `data-craft-level="${view.level}" aria-label="Finish ${html(title)} ${html(mod.name)} with ${html(MAGIC_ITEMS[book].name)}"`) : ''}</div><small id="craft-finish-note-${id}" data-craft-finish-note>${html(this.craftingFinishNote(b))}</small></div>`
+            : q
+              ? button(
+                  `craft-module:${id}`,
+                  `<span data-craft-label>${html(this.craftingModuleActionLabel(view))}</span>`,
+                  `game-btn ${view.state === 'ready' ? 'green' : view.state === 'short' ? 'blue' : 'stone'}`,
+                  `data-craft-level="${view.level}" ${view.canRequest ? '' : 'disabled'} aria-label="${html(this.craftingModuleAriaLabel(view, kind, i))}" aria-description="${html(this.craftingModuleNote(view, b))}" aria-describedby="craft-note-${id}"`,
+                )
+              : '<span class="crafted-state crafted-max">Max level</span>';
+          return `<li class="crafted-module" data-crafted-module="${id}" data-craft-state="${view.state}"><div class="crafted-module-info"><h4 tabindex="-1">${html(mod.name)} <span>Level ${view.level} / ${MODULE_MAX_LEVEL}</span></h4>${facts}${q && view.nextTier > view.tier ? `<small class="crafted-tier-note">Next module level unlocks visual tier ${view.nextTier} at total level ${view.nextTotal}.</small>` : ''}</div><div class="crafted-module-payment">${cost}<p id="craft-note-${id}" data-craft-note>${html(this.craftingModuleNote(view, b))}</p>${action}</div></li>`;
         })
         .join('');
-      return `<article class="crafted-card ${on ? 'on' : ''}"><header><img src="${craftedArt(kind, craftedArtTier(kind, levels))}" alt="" width="72" height="72"><div><h3>${craftedName(kind)}</h3><small>Level ${craftedLevel(levels)} / 30</small></div>${on ? `<span class="crafted-state on">${icon('Check', 16)} On the platform</span>` : button(`craft-choose:${kind}`, 'Place', 'game-btn blue')}</header><ul>${modules}</ul></article>`;
+      return `<article class="crafted-card ${on ? 'on' : ''}" data-crafted="${kind}"><header><img src="${craftedArt(kind, craftedArtTier(kind, levels))}" alt="" width="72" height="72"><div><h3 id="craft-heading-${kind}" tabindex="-1">${html(title)}</h3><small>Level ${craftedLevel(levels)} / 30 · Visual tier ${craftedArtTier(kind, levels)} / 4</small></div>${on ? `<span class="crafted-state on">${icon('Check', 16)} On the platform</span>` : button(`craft-choose:${kind}`, 'Place', 'game-btn blue', `aria-label="Place ${html(title)} on the platform"`)}</header><div class="crafted-combat"><p>Ground and air · ${summary.range} tile range · ${summary.stats.attackSeconds}s per attack</p><small>${html(summary.detail)}</small></div><ul>${modules}</ul></article>`;
     });
-    return `<div class="modal-body crafting-body"><p class="crafting-note">Switching is free and instant; each defense keeps its modules. One module upgrades at a time and needs a free builder.</p>${cards.join('')}</div>`;
+    return `<div class="crafting-toolbar"><div><b>${b.crafted ? html(craftedName(b.crafted)) : 'Empty platform'}</b><span>${icon('Hammer', 15)} <b data-craft-builders>${Math.max(0, m.builders - m.busy)} / ${m.builders}</b> builders free</span><span>${gem} <b data-craft-gems>${n(m.state.gems)}</b></span></div><nav aria-label="Jump to crafted defense">${CRAFTED_KINDS.map((kind) => button(`craft-jump:${kind}`, html(craftedName(kind)), 'game-btn stone')).join('')}</nav></div><div class="modal-body crafting-body"><section class="crafting-overview"><p>${b.crafted ? `${html(craftedName(b.crafted))} is defending your village.` : `The empty platform has ${n(CRAFTING_STATION.hp)} hitpoints and does not attack.`} Switching is instant and free; every defense retains its own module levels.</p><p>${running ? `In progress: <b>${html(craftedName(running.kind))} · ${html(craftedModules(running.kind)[running.module].name)}</b>. You may switch the placed defense while this work continues.` : 'One module can be upgraded at a time. Each upgrade needs a free builder.'}</p></section>${cards.join('')}</div>`;
   }
   /** "Keep assigned until upgrade is complete" for the next assignment of each helper. */
   private helperRepeat: Record<HelperKind, boolean> = {
@@ -5148,17 +5342,6 @@ export class HUD {
       return `<article data-helper="${kind}" class="helper-card ${!h ? 'locked' : working ? 'working' : ready ? 'ready' : 'resting'}"><header><span class="helper-glyph">${icon(kind === 'lab' ? 'FlaskConical' : kind === 'alchemist' ? 'Sparkles' : 'Hammer', 30)}</span><div><h3 tabindex="-1">${html(helperName(kind))}</h3><small>${h ? `Level ${h.level} / ${helperMaxLevel(kind)}` : `Town Hall ${row.townHall}`}</small></div><span class="helper-status">${status}</span></header><p class="helper-info">${html(helperInfo(kind))}</p>${!h ? '<small class="helper-heading">Level 1 preview</small>' : ''}<dl class="helper-stats">${stats}</dl>${body}<footer>${buy}</footer></article>`;
     });
     return `<div class="helper-toolbar"><div><b>${HELPER_KINDS.filter((k) => m.helper(k)).length} / ${HELPER_KINDS.length} hired</b><span>${gem} <b data-helper-gems>${n(m.state.gems)}</b> gems</span></div><nav aria-label="Jump to helper">${HELPER_KINDS.map((kind) => button(`helper-jump:${kind}`, kind === 'builder' ? 'Apprentice' : kind === 'lab' ? 'Lab Assistant' : 'Alchemist', 'game-btn stone', `aria-label="Jump to ${html(helperName(kind))}"`)).join('')}</nav></div><div class="modal-body helpers-body">${cards.join('')}<p class="crafting-note">Helpers have a daily work and rest cycle. Assignments accelerate existing upgrades; conversions happen immediately.</p></div>`;
-  }
-  private craftedValue(kind: CraftedKind, module: number, level: number) {
-    const levels: ModuleLevels = [1, 1, 1];
-    levels[module] = level;
-    const s = craftedStats(kind, levels);
-    if (module === 0) return `${n(s.hp)} hitpoints`;
-    if (module === 1)
-      return `${n(s.damage)} per ${kind === 'candle' ? 'flame' : kind === 'hunter' ? 'card' : 'cake'}`;
-    if (kind === 'candle') return `melts at ${s.stageStarts![0]} s and ${s.stageStarts![1]} s`;
-    if (kind === 'hunter') return `Poison level ${s.poisonLevel}`;
-    return `${n(s.bombDamage!)} bomb damage`;
   }
   private guardianButtons(b: Building) {
     if (b.kind !== 'townhall' || b.level < 18) return '';
@@ -10230,6 +10413,7 @@ export class HUD {
     if (this.panel === 'pets') this.patchPetHouse();
     if (this.panel === 'journey') this.patchJourney();
     if (this.panel === 'helpers') this.patchHelperHut();
+    if (this.panel === 'crafting') this.patchCrafting();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();

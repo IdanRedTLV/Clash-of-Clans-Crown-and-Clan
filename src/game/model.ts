@@ -3604,6 +3604,20 @@ export class GameModel {
         () => {
           this.upgradeCraftedModule(id, kind, module);
         },
+        () => {
+          const current = this.state.buildings.find((v) => v.id === id);
+          if (current !== b || current.kind !== 'craftingstation')
+            return 'The Crafting Station is no longer available.';
+          if ((current.craftedModules?.[kind]?.[module] ?? 1) !== level)
+            return 'This module has changed. Review its upgrade again.';
+          if (current.constructing || current.upgradeEnd)
+            return 'The Crafting Station already has a builder job.';
+          if (next.townHall > this.townhallLevel) return `Requires Town Hall ${next.townHall}.`;
+          if (this.busy >= this.builders) return 'All builders are busy.';
+          if (this.state[next.resource] < next.cost && this.resourceCap(next.resource) < next.cost)
+            return 'Storage cannot hold the cost of this module.';
+          return null;
+        },
       );
       return false;
     }
