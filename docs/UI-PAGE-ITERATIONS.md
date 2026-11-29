@@ -52,7 +52,7 @@ unverified native screen is described as an exact match.
 | 33 | Achievements / Star Bonus | Complete |
 | 34 | Starter Pass | Complete |
 | 35 | Campaign | Complete |
-| 36 | Scout village preview | Pending |
+| 36 | Scout village preview | Complete |
 | 37 | Practice siege cargo | Pending |
 | 38 | Battle scouting HUD | Pending |
 | 39 | Live battle / deployment HUD | Pending |
@@ -1967,3 +1967,58 @@ rerun.
 Commit: `Refine Campaign stage navigation, mode clarity and stable rows`.
 
 **Next:** 36 — Scout village preview.
+
+### 36 — Scout village preview
+
+The [Campaign rules](CAMPAIGN-RULES.md#scout-review) and retained stage and
+Practice records support every one of the 154 shipped villages and lessons.
+The scout preview now distinguishes the actual stage, mode, stars, gate,
+remaining loot and readiness before an attack. Its enlarged layout and
+visible-defense list do not reveal concealed Teslas or traps. Counted
+armed building types include their grouped levels and modes, with declared
+opposing heroes separate from concealed garrisons.
+
+- The live loot table distinguishes remaining loot, storage room, maximum
+  fitting units and excess, including Dark Elixir and already-full or
+  over-capacity storage. It uses the same whole-unit calculation as the
+  battle's entry snapshot, not a guaranteed reward. Loot and capacity
+  values update in place without remounting the preview.
+- The home army summary reflects actual troop and spell housing, siege,
+  ready heroes and unit levels. Practice lessons clearly identify their
+  provided army, guide behavior, hero levels and supplied siege cargo.
+  Available, locked, pending, and prepare states have corresponding
+  actions and explanations. Stale preparation does not initiate a raid;
+  attack and guided replay dispatch verify the selected stage and gate.
+- Close, Back, Escape, Prepare/Manage army, Attack and Guided attack have
+  a dedicated review. The fixed action footer remains reachable while
+  scrolling the enlarged map and details. Preparation returns to the same
+  opponent and restores the appropriate action focus when readiness changes;
+  Back restores the originating list and row instead of resetting selection.
+
+**Verified:** 446 states × five viewport sizes (2,230 before and 2,230 after
+presentations), 7,050 baseline and 8,035 final control observations. All
+2,230 undersized Close controls were corrected; final observations had no
+undersized, obscured or unreachable controls, horizontal overflow or body
+space below 100 CSS pixels. The 366 focused model tests include all 154
+stage defense summaries and battle-entry loot-room calculations, all 17
+provided-army Practice lessons, readiness and legacy campaign cases, and
+existing campaign rules. All 18 distinct focused Chromium browser cases
+passed, including every stage's mounted scout panel, live loot while the
+panel remains mounted, stale and mismatched action dispatch, Manage and
+Prepare focus restoration, Close/Back/Escape, guided replay, locked and
+provided-army stages, Battle Log rematches, and compact touch layouts.
+The existing 320 × 480 preparation regression also exposed a first-run
+Skip control overlapped by the camera rail; the compact coach placement
+was corrected and the original touch test passed. Browser assertions
+were refreshed to reflect the prior Campaign card labels and to measure
+settled (rather than animating) footer controls. Strict/test typechecking
+and Markdown link validation passed. Before/after screenshots and control
+audit data are in `output/ui-page-iterations/36-scout/`.
+
+Exact original-client visual and full-text parity remain unverified; the
+presentation and action sequence are authored, and the production build
+was not rerun.
+
+Commit: `Refine Scout preview, loot room and stage-specific actions`.
+
+**Next:** 37 — Practice siege cargo.

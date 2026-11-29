@@ -27,8 +27,8 @@ test('a Practice level attacks with its own army and leaves the camps alone', as
   await boot(page, 4);
   const card = page.locator(`#campaign-stage-${GIANT_SMASH}`);
   await card.scrollIntoViewIfNeeded();
-  await expect(card.locator('.campaign-info > span')).toHaveText('PRACTICE');
-  await expect(card).toContainText('Fought with its own army: 26 troops. Yours stays home.');
+  await expect(card.locator('.campaign-kind')).toHaveText('Provided-army Practice');
+  await expect(card).toContainText('Army provided: 26 troops. Your own army stays home.');
   // Its scout page lists the army it brings.
   await card.locator(`[data-action="campaign-scout:${GIANT_SMASH}"]`).tap();
   await expect(page.locator('.campaign-scout')).toContainText('Army provided');

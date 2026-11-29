@@ -154,3 +154,23 @@ launcher stays available to change a ready army. The card reconciliation
 retains unchanged rows and their lazily loaded maps; changed rows retain an
 already loaded thumbnail. These navigational/layout decisions are local,
 not native-client visual or action-sequence claims.
+
+### Scout review
+
+The [Scout preview audit](UI-PAGE-ITERATIONS.md#36--scout-village-preview)
+uses the same stage gates and finite remaining loot as Campaign. The map
+and defense summary omit concealed Teslas and traps, group visible armed
+buildings by type and actual level/mode, and list explicitly declared
+opposing heroes separately. No hidden garrison composition is exposed.
+The storage table shares `campaignLootRoom` with battle entry, so its
+maximum fitting loot is computed in whole units after accounting for the
+current wallet and capacity; the actual reward still depends on damage.
+The player's ready troops, spells, siege and heroes are distinguished from
+the fixed Practice roster (including its supplied siege cargo). A first
+unstarred guided lesson starts its guide automatically; a completed lesson
+can be replayed with the guide. Preparation, ordinary attack and guided
+attack actions check the currently selected opponent and its current gate.
+Returning from preparation restores the preview and the appropriate
+focused action even if readiness changes. Back and Escape preserve the
+originating Campaign or Battle Log route. These Scout presentation and
+navigation choices are local rather than verified original-client screens.

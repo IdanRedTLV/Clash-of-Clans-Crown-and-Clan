@@ -6619,6 +6619,20 @@ export class GameModel {
         : this.state.campaignLoot?.remaining[index]) ?? campaignStage(index, catalog);
     return campaignResources(loot, campaignAmount(campaignStage(index, catalog), 'dark') > 0);
   }
+  /** Maximum whole units of this village's remaining loot that could fit at attack entry. */
+  campaignLootRoom(index: number, catalog?: CampaignCatalog): CampaignResources {
+    const available = this.campaignLoot(index, catalog);
+    const fit = (kind: 'gold' | 'elixir' | 'dark') =>
+      Math.min(
+        campaignAmount(available, kind),
+        Math.max(0, Math.floor(this.resourceCap(kind) - this.state[kind])),
+      );
+    return {
+      gold: fit('gold'),
+      elixir: fit('elixir'),
+      ...(available.dark !== undefined ? { dark: fit('dark') } : {}),
+    };
+  }
   /**
    * A Goblin map village can be attacked: its path is open and, for a Practice level, the Town
    * Hall has reached the level's own.
@@ -6944,24 +6958,7 @@ export class GameModel {
       ...(!practice && !ladder
         ? {
             availableLoot: this.campaignLoot(index, catalog),
-            lootRoom: {
-              gold: Math.min(
-                this.campaignLoot(index, catalog).gold,
-                Math.max(0, Math.floor(this.resourceCap('gold') - this.state.gold)),
-              ),
-              elixir: Math.min(
-                this.campaignLoot(index, catalog).elixir,
-                Math.max(0, Math.floor(this.resourceCap('elixir') - this.state.elixir)),
-              ),
-              ...(this.campaignLoot(index, catalog).dark !== undefined
-                ? {
-                    dark: Math.min(
-                      this.campaignLoot(index, catalog).dark!,
-                      Math.max(0, Math.floor(this.resourceCap('dark') - this.state.dark)),
-                    ),
-                  }
-                : {}),
-            },
+            lootRoom: this.campaignLootRoom(index, catalog),
           }
         : {}),
       ...(siegeCargo ? { siegeCargo } : {}),

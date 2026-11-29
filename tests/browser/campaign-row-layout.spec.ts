@@ -136,7 +136,7 @@ test('scouting lists pinned armed buildings and keeps concealed defenses out', a
   await expect(list).not.toContainText(/Tesla|Trap/);
   await page.getByRole('button', { name: 'Back to campaign' }).tap();
   await page.locator('[data-action="campaign-scout:1"]').tap();
-  await expect(list.locator('li')).toHaveText(['1× Archer Tower']);
+  await expect(list.locator('[data-scout-defense-heading]')).toHaveText(['1× Archer Tower']);
 });
 
 test('compact landscape reaches deployment, results and replay by touch', async ({ page }) => {

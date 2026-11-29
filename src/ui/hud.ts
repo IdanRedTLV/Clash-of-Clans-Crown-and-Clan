@@ -50,10 +50,10 @@ import {
   NATIVE_CAMPAIGN,
   NATIVE_COMBAT,
   goblinMap,
-  nativeBuildings,
   nativeCampaignPending as campaignPending,
 } from '../game/native-campaign';
-import { CAMPAIGN_RANGES, CAMPAIGN_FILTERS, campaignGate, campaignView, type CampaignFilter, type CampaignStageView } from './campaign-view';
+import { CAMPAIGN_RANGES, CAMPAIGN_FILTERS, campaignView, type CampaignFilter, type CampaignStageView } from './campaign-view';
+import { scoutView } from './scout-view';
 import { sweeperStats } from '../game/air-control-stats';
 import {
   nativeRow,
@@ -244,9 +244,6 @@ import {
 } from '../game/army';
 import { ARMY_RECIPE_TEXTS, FIRST_RECIPE_TOWN_HALL, type ArmyRecipe } from '../game/army-recipes';
 import { PRACTICE_TEXTS, practiceLevelAt, type PracticeLevel } from '../game/practice-mode';
-import { builderHutWeapon } from '../game/builder-hut-stats';
-import { goblinWeaponFor } from '../game/late-goblin-buildings-stats';
-import { NPC_BUILDINGS } from '../game/npc-buildings';
 import {
   BUILDINGS,
   buildPrice,
@@ -269,7 +266,6 @@ import {
   unlockTownHall,
   MAX_TOWNHALL,
   storageCapacity,
-  isDefense,
   producedResource,
   MAP_CURSOR_KEY,
   BUILDING_LIST_KEY,
@@ -1163,6 +1159,7 @@ export class HUD {
         focus: FocusMark | null;
         launcher: FocusMark | null;
         scoutScroll: number;
+        scoutPrimary: boolean;
       }
     | ({ panel: 'battle-log' } & BattleLogReturn)
     | {
@@ -2099,6 +2096,11 @@ export class HUD {
       }
     }
     if (this.panel === 'treasure') this.treasureConfirm = null;
+    if (this.panel === 'campaign-scout') {
+      this.scoutLogReturn = undefined;
+      this.scoutCampaignFocus = null;
+      this.scoutFromResult = false;
+    }
     if (this.panel === 'cookbook' || this.panel === 'army-presets') {
       this.cookbookFilter = 'all';
       this.cookbookCastleOpen.clear();
@@ -2156,6 +2158,9 @@ export class HUD {
           focus: this.focusBefore,
           launcher: focusMark(this.actionSource ?? document.activeElement),
           scoutScroll: this.modalEl.querySelector('.campaign-scout-content')?.scrollTop ?? 0,
+          scoutPrimary: !!(this.actionSource ?? document.activeElement)?.hasAttribute(
+            'data-scout-primary',
+          ),
         }
       : drawer === 'army' && this.panel === 'battle-log'
         ? { panel: 'battle-log', ...this.captureBattleLogReturn() }
@@ -2196,8 +2201,13 @@ export class HUD {
     this.armyReturn = undefined;
     this.repeatAttack = undefined;
     this.drawerPanel = null;
-    if (!previous && selected !== null && !this.model.battle && !this.model.placement &&
-      this.model.state.buildings.some(b => b.id === selected)) {
+    if (
+      !previous &&
+      selected !== null &&
+      !this.model.battle &&
+      !this.model.placement &&
+      this.model.state.buildings.some((b) => b.id === selected)
+    ) {
       this.model.selected = selected;
       this.model.changed();
     }
@@ -2213,6 +2223,20 @@ export class HUD {
       const scout = this.modalEl.querySelector('.campaign-scout-content');
       if (scout) scout.scrollTop = previous.scoutScroll;
       restoreFocusMark(previous.launcher);
+      if (
+        previous.panel === 'campaign-scout' &&
+        previous.launcher?.action &&
+        /^(scout-prepare|attack):/.test(previous.launcher.action) &&
+        (previous.scoutPrimary ||
+          !this.modalEl.contains(document.activeElement) ||
+          document.activeElement?.matches('.modal-header [data-action="close"]'))
+      ) {
+        const primary = this.modalEl.querySelector<HTMLElement>('[data-scout-primary]:enabled');
+        (
+          primary ??
+          this.modalEl.querySelector<HTMLElement>('.campaign-scout-actions button:enabled')
+        )?.focus({ preventScroll: true });
+      }
     }
   }
   private captureBattleLogReturn(
@@ -2250,7 +2274,19 @@ export class HUD {
     else {
       this.show('campaign');
       if (fromResult) this.revealCampaignStage(this.scoutedStage);
-      else restoreFocusMark(campaignFocus);
+      else {
+        restoreFocusMark(campaignFocus);
+        const list = this.modalEl.querySelector<HTMLElement>('.campaign-list'),
+          focus = document.activeElement;
+        if (campaignFocus?.action && list && !list.contains(focus))
+          this.revealCampaignStage(this.scoutedStage);
+        else if (list && focus instanceof HTMLElement && list.contains(focus)) {
+          const r = focus.getBoundingClientRect(),
+            v = list.getBoundingClientRect();
+          if (r.top < v.top || r.bottom > v.bottom)
+            focus.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+      }
     }
   }
   private restoreFocus() {
@@ -3424,15 +3460,25 @@ export class HUD {
           .querySelector<HTMLInputElement>('#building-search')
           ?.focus({ preventScroll: true });
         break;
-      case 'campaign-scout':
+      case 'campaign-scout': {
+        const index = Number(arg);
+        if (!Number.isInteger(index) || index < 0 || index >= NATIVE_CAMPAIGN.length) break;
         this.scoutFromResult = false;
         this.scoutLogReturn =
           this.panel === 'battle-log' ? this.captureBattleLogReturn() : undefined;
         this.scoutCampaignFocus =
           this.panel === 'campaign' ? focusMark(this.actionSource ?? document.activeElement) : null;
-        this.scoutedStage = Math.max(0, Math.min(NATIVE_CAMPAIGN.length - 1, Number(arg) || 0));
+        this.scoutedStage = index;
         this.show('campaign-scout');
         break;
+      }
+      case 'scout-prepare': {
+        if (this.panel !== 'campaign-scout' || Number(arg) !== this.scoutedStage) break;
+        const view = scoutView(m, this.scoutedStage);
+        if (view?.canPrepare) this.showDrawer('army', true);
+        else this.render();
+        break;
+      }
       case 'scout-back-log':
         this.returnFromScout();
         break;
@@ -3587,6 +3633,14 @@ export class HUD {
         m.skipPracticeGuide();
         break;
       case 'attack-guided':
+        if (
+          this.panel !== 'campaign-scout' ||
+          Number(arg) !== this.scoutedStage ||
+          !scoutView(m, this.scoutedStage)?.canGuide
+        ) {
+          this.render();
+          break;
+        }
         m.startCampaign(Number(arg), true);
         if (m.battle) {
           this.panel = null;
@@ -4103,6 +4157,14 @@ export class HUD {
         break;
       case 'attack': {
         const index = Number(arg);
+        if (this.panel === 'campaign-scout') {
+          if (index !== this.scoutedStage) break;
+          const view = scoutView(m, index);
+          if (!view || !view.row.gate.open || m.battle) {
+            this.render();
+            break;
+          }
+        }
         if (
           (this.panel === 'campaign' || this.panel === 'campaign-scout') &&
           !m.armyReady &&
@@ -4939,6 +5001,15 @@ export class HUD {
           preventScroll: true,
         });
       }
+      if (
+        this.panel === 'campaign-scout' &&
+        active.hasAttribute('data-scout-primary') &&
+        !this.modalEl.contains(document.activeElement)
+      )
+        (
+          this.modalEl.querySelector<HTMLElement>('[data-scout-primary]:enabled') ??
+          this.modalEl.querySelector<HTMLElement>('.campaign-scout-actions button:enabled')
+        )?.focus({ preventScroll: true });
       if (this.panel === 'buildings' && document.activeElement?.matches('.building-list-item'))
         document.activeElement.scrollIntoView({ block: 'nearest' });
       if (this.panel === 'builders' && active.closest('.builder-menu')) {
@@ -10520,46 +10591,132 @@ export class HUD {
     return `<div class="practice-guide" role="status" aria-live="polite">${icon('Info', 22)}<p>${text ? guideMarkup(text) : 'Follow the guide.'}</p>${button('guide-skip', 'Skip guide', 'game-btn stone')}</div>`;
   }
   /** A Practice level's own army, as its scout page shows it. */
-  private practiceArmy(drill: PracticeLevel, firstAttempt: boolean) {
+  private practiceArmy(drill: PracticeLevel, automaticGuide: boolean) {
     const heroes = drill.heroes
-      .map((hero) => `<b>${HERO_SOURCE[hero.kind]}</b> level ${hero.level}`)
+      .map(
+        (hero) =>
+          `<b>${html(HERO_SOURCE[hero.kind])}</b> level ${hero.level}${hero.wardenAir ? ' · Air mode' : ''}`,
+      )
       .join(' · ');
     const cargo = drill.siegeCargo
-      ?.map(({ kind, count, level }) => `${count} × ${TROOPS[kind].name} · Level ${level}`)
+      ?.map(({ kind, count, level }) => `${count} × ${html(TROOPS[kind].name)} · Level ${level}`)
       .join(' · ');
-    return `<h3>Army provided</h3><p class="campaign-scout-note">${PRACTICE_TEXTS.title} brings its own army at these levels; yours stays home.${drill.steps.length ? (firstAttempt ? ' Your first attack is guided step by step.' : '') : ''}</p>${this.composition(drill.army, drill.spells, drill)}${cargo ? `<p><b>Battle Blimp cargo</b> · ${cargo}</p>` : ''}${heroes ? `<p class="preset-heroes">${icon('ShieldCheck', 14)} ${heroes}</p>` : ''}`;
+    return `<section class="scout-army-section"><h3>Army provided</h3><p class="campaign-scout-note">This Practice level provides its own troops, spells and heroes at these levels; your own army stays home.${drill.steps.length ? (automaticGuide ? ' The guide starts automatically until this lesson earns a star.' : ' You can replay with the guide again.') : ''}</p>${this.composition(drill.army, drill.spells, drill)}${cargo ? `<p><b>Siege cargo</b> · ${cargo}</p>` : ''}${heroes ? `<p class="preset-heroes">${icon('ShieldCheck', 14)} ${heroes}</p>` : ''}</section>`;
   }
-  private campaignLockReason(index: number) {
-    return campaignGate(this.model, index).reason;
+  private scoutArmyKey(view: NonNullable<ReturnType<typeof scoutView>>) {
+    return view.row.drill
+      ? 'fixed'
+      : JSON.stringify([
+          this.model.state.army,
+          this.model.state.spells,
+          view.army,
+          TROOP_ORDER.filter((k) => this.model.state.army[k]).map((k) => this.model.armyLevel(k)),
+          SPELL_ORDER.filter((k) => this.model.state.spells[k]).map((k) => this.model.armySpellLevel(k)),
+        ]);
+  }
+  private scoutHomeArmy(view: NonNullable<ReturnType<typeof scoutView>>) {
+    const m = this.model,
+      army = view.army;
+    const levels = {
+      troopLevels: Object.fromEntries(
+        TROOP_ORDER.map((k) => [k, m.armyLevel(k)]),
+      ) as PracticeLevel['troopLevels'],
+      spellLevels: Object.fromEntries(
+        SPELL_ORDER.map((k) => [k, m.armySpellLevel(k)]),
+      ) as PracticeLevel['spellLevels'],
+    };
+    const heroes = army.heroes
+      .map(
+        (hero) =>
+          `${html(HERO_SOURCE[hero.kind])} · Level ${hero.level}${hero.wardenAir ? ' · Air mode' : ''}`,
+      )
+      .join(' · ');
+    return `<section class="scout-army-section"><h3>Your prepared army</h3><p>${m.armyReady ? 'Ready to deploy.' : 'Prepare troops, a siege machine or a ready hero before attacking.'}</p><dl class="scout-army-counts"><div><dt>Troop housing</dt><dd>${n(army.housing)} / ${n(army.capacity)}</dd></div><div><dt>Spell housing</dt><dd>${n(army.spellHousing)} / ${n(army.spellCapacity)}</dd></div><div><dt>Siege machines</dt><dd>${n(army.siege)}</dd></div><div><dt>Ready heroes</dt><dd>${n(army.heroes.length)}</dd></div></dl>${this.composition(m.state.army, m.state.spells, levels)}${heroes ? `<p class="preset-heroes">${icon('ShieldCheck', 14)} ${heroes}</p>` : ''}${view.canPrepare && m.armyReady ? button(`scout-prepare:${view.row.index}`, 'Manage army', 'game-btn blue', 'aria-description="Change your army without losing this village preview"') : ''}</section>`;
+  }
+  private scoutStatus(view: NonNullable<ReturnType<typeof scoutView>>) {
+    if (view.state === 'pending') return 'This layout is not ready to attack.';
+    if (view.state === 'locked') return view.row.gate.reason;
+    if (view.state === 'battle') return 'Return to your village before attacking.';
+    if (view.state === 'prepare') return 'Open village · prepare your army first.';
+    return view.row.drill ? 'Available · army provided' : 'Available · army ready';
+  }
+  private scoutLootNote(view: NonNullable<ReturnType<typeof scoutView>>) {
+    if (!view.row.hasLoot)
+      return view.row.originallyHadLoot
+        ? 'Loot depleted; stars can still be earned.'
+        : 'This stage has no loot reward.';
+    return view.overflow
+      ? 'Some remaining loot exceeds current storage room. If taken, excess is lost. Actual loot earned depends on the attack.'
+      : 'All remaining loot fits in current storages. Actual loot earned depends on the attack.';
+  }
+  private scoutLootTable(view: NonNullable<ReturnType<typeof scoutView>>) {
+    return `<section class="scout-loot-section"><h3>Loot and storage</h3><p class="campaign-scout-note">Maximum amounts based on available loot and current room; storage room is captured when the attack starts.</p><table class="scout-loot-table"><thead><tr><th scope="col">Resource</th><th scope="col">Remaining</th><th scope="col">Storage room</th><th scope="col">Max fits</th><th scope="col">Excess</th></tr></thead><tbody>${view.rewards.map((row) => `<tr data-scout-reward="${row.kind}"><th scope="row">${resource(row.kind)} ${html(GEM_TEXTS[row.kind])}</th><td data-scout-remaining>${n(row.remaining)}</td><td><b data-scout-room>${n(row.room)}</b><small data-scout-held>${n(row.held)} / ${n(row.capacity)} held</small></td><td data-scout-fits>${n(row.fits)}</td><td data-scout-excess>${n(row.excess)}</td></tr>`).join('')}</tbody></table><p class="campaign-scout-note" data-scout-loot-note>${html(this.scoutLootNote(view))}</p></section>`;
   }
   private campaignScout() {
-    const m = this.model,
-      i = this.scoutedStage,
-      v = NATIVE_CAMPAIGN[i];
-    const lockReason = this.campaignLockReason(i);
-    const locked = !!lockReason;
-    const loot = m.campaignLoot(i, 'goblin-v1');
-    const drill = practiceLevelAt(i);
-    const counts = new Map<string, number>();
-    for (const b of nativeBuildings(i)) {
-      if (b.kind === 'tesla') continue;
-      const armedHut = b.kind === 'builder' && !b.npc && builderHutWeapon(b.level);
-      if (!isDefense(b.kind) && !armedHut && !goblinWeaponFor(b)) continue;
-      const name = b.npc ? NPC_BUILDINGS[b.npc].name : BUILDINGS[b.kind].name;
-      const mode = drill && b.geared ? (b.kind === 'archertower' ? ' · Fast Attack' : ' · Burst mode') : '';
-      const label = name + mode;
-      counts.set(label, (counts.get(label) ?? 0) + 1);
-    }
-    const defenses = [...counts].sort((a, b) => b[1] - a[1]);
-    const attackLabel = locked
-      ? 'Locked'
-      : !drill && !m.armyReady
-        ? 'Prepare army'
-        : `Attack ${icon('ArrowRight', 17)}`;
+    const i = this.scoutedStage,
+      view = scoutView(this.model, i);
     const back = this.scoutLogReturn
       ? button('scout-back-log', 'Back to battle log', 'game-btn stone')
       : button('campaign', 'Back to campaign', 'game-btn stone');
-    return `<div class="campaign-scout"><div class="modal-body campaign-scout-content"><img class="campaign-scout-map" src="${campaignMapSource(i)}" alt="${html(v.name)} base layout" width="320" height="320"><div class="campaign-scout-info"><span class="eyebrow">STAGE ${v.stage}${v.family === 'forged' ? ' · FAN-MADE' : ''}${v.recommendedTownHall ? ` · SUGGESTED TOWN HALL ${v.recommendedTownHall}` : ''}</span><h2>${html(v.name)}</h2><p class="campaign-loot" aria-label="Remaining loot">${coin} ${n(loot.gold)} ${elixir} ${n(loot.elixir)}${loot.dark !== undefined ? ` ${resource('dark')} ${n(loot.dark)}` : ''}</p>${lockReason ? `<p class="campaign-scout-note">${html(lockReason)}</p>` : ''}${drill ? this.practiceArmy(drill, !(m.state.nativeCampaign?.stars[i] ?? 0)) : ''}<h3>Defenses on show</h3>${defenses.length ? `<ul class="campaign-scout-defenses">${defenses.map(([name, count]) => `<li><b>${count}×</b> ${html(name)}</li>`).join('')}</ul>` : '<p>No defenses in sight.</p>'}<p class="campaign-scout-note">Traps and hidden defenses are not shown until they trigger.</p></div></div><div class="modal-footer confirm-actions campaign-scout-actions">${back}${drill?.steps.length && !locked && (m.state.nativeCampaign?.stars[i] ?? 0) ? button(`attack-guided:${i}`, `${icon('Info', 17)} Guided attack`, 'game-btn blue') : ''}${button(`attack:${i}`, attackLabel, 'game-btn orange', locked ? 'disabled' : '')}</div></div>`;
+    if (!view)
+      return `<div class="campaign-scout"><div class="modal-body campaign-scout-content" data-scout-state="unavailable"><p>No village selected. Return to the list to choose one.</p></div><footer class="modal-footer campaign-scout-actions">${back}</footer></div>`;
+    const { row, defenses } = view,
+      v = row.stage,
+      drill = row.drill;
+    const mode = drill
+      ? 'Provided-army Practice'
+      : row.family === 'forged'
+        ? 'Fan-made raid'
+        : 'Single-player raid';
+    const primary =
+      view.state === 'prepare'
+        ? button(`scout-prepare:${i}`, 'Prepare army', 'game-btn blue', 'data-scout-primary')
+        : button(
+            `attack:${i}`,
+            view.state === 'locked'
+              ? 'Locked'
+              : view.state === 'pending'
+                ? 'Coming soon'
+                : `Attack ${icon('ArrowRight', 17)}`,
+            `game-btn ${view.canAttack ? 'orange' : 'stone'}`,
+            `data-scout-primary ${view.canAttack ? '' : 'disabled'} aria-description="${html(this.scoutStatus(view))}"`,
+          );
+    const guided = view.canGuide
+      ? button(
+          `attack-guided:${i}`,
+          `${icon('Info', 17)} Guided attack`,
+          'game-btn blue',
+          'aria-description="Replay this Practice lesson with its guide"',
+        )
+      : '';
+    return `<div class="campaign-scout"><div class="modal-body campaign-scout-content" data-scout-state="${view.state}" data-scout-score="${row.score}" data-scout-army="${html(this.scoutArmyKey(view))}"><div class="scout-map-wrap">${row.gate.pending ? '<div class="scout-map-unavailable">Layout preview not available</div>' : `<img class="campaign-scout-map" src="${campaignMapSource(i)}" alt="${html(v.name)} base layout" width="320" height="320">`}<small>Layout overview · concealed defenses omitted</small></div><div class="campaign-scout-info"><div class="scout-heading"><span class="eyebrow">STAGE ${v.stage} · ${html(mode)}${v.recommendedTownHall ? ` · SUGGESTED TOWN HALL ${v.recommendedTownHall}` : ''}</span><h2>${html(v.name)}</h2><div class="scout-status-row"><div class="campaign-stars" role="img" aria-label="${starCountLabel(row.score)}">${'★'.repeat(row.score)}<span>${'★'.repeat(3 - row.score)}</span></div><small data-scout-status>${html(this.scoutStatus(view))}</small></div><p class="campaign-loot scout-loot-summary" aria-label="Remaining loot">${view.rewards.map((r) => `<span>${resource(r.kind)} <b data-scout-loot="${r.kind}">${n(r.remaining)}</b></span>`).join('')}</p></div><section class="scout-defenses-section"><h3>Defenses on show</h3>${row.gate.pending ? '<p>Defense details are not available for this layout.</p>' : defenses.length ? `<ul class="campaign-scout-defenses">${defenses.map((d) => `<li><span data-scout-defense-heading><b>${d.count}×</b> ${html(d.name)}</span><small>${d.levels.map((l) => `Level ${l.level}${d.levels.length > 1 ? ` (${l.count})` : ''}`).join(' · ')}</small>${d.modes.length ? `<small>${d.modes.map((m) => `${html(m.mode)}${d.modes.length > 1 ? ` (${m.count})` : ''}`).join(' · ')}</small>` : ''}</li>`).join('')}</ul>` : '<p>No defenses in sight.</p>'}<p class="campaign-scout-note">Traps and hidden defenses are not shown until they trigger.</p>${view.defendingHeroes.length ? `<h3>Declared defending heroes</h3><p>${view.defendingHeroes.map((h) => `${html(HERO_SOURCE[h.kind])} · Level ${h.level}`).join(' · ')}</p>` : ''}</section>${this.scoutLootTable(view)}${drill ? this.practiceArmy(drill, view.automaticGuide) : this.scoutHomeArmy(view)}<p class="campaign-scout-note scout-rules">No time limit · no trophy changes · loot does not replenish${drill ? ' · provided army stays separate from your village' : ''}.</p></div></div><footer class="modal-footer confirm-actions campaign-scout-actions">${back}${guided}${primary}</footer></div>`;
+  }
+  private patchScout() {
+    const body = this.modalEl.querySelector<HTMLElement>('.campaign-scout-content');
+    if (!body) return;
+    const view = scoutView(this.model, this.scoutedStage);
+    if (!view) return;
+    // A structural readiness/roster change gets a fresh footer action; do not mutate the intent
+    // of a button already pressed. The action handler independently rechecks the actual stage.
+    if (
+      body.dataset.scoutState !== view.state ||
+      body.dataset.scoutScore !== String(view.row.score) ||
+      body.dataset.scoutArmy !== this.scoutArmyKey(view)
+    ) {
+      if (!this.pressedActions.size) this.render();
+      return;
+    }
+    for (const row of view.rewards) {
+      setText(body.querySelector(`[data-scout-loot="${row.kind}"]`), n(row.remaining));
+      const el = body.querySelector(`[data-scout-reward="${row.kind}"]`);
+      if (!el) continue;
+      setText(el.querySelector('[data-scout-remaining]'), n(row.remaining));
+      setText(el.querySelector('[data-scout-room]'), n(row.room));
+      setText(el.querySelector('[data-scout-held]'), `${n(row.held)} / ${n(row.capacity)} held`);
+      setText(el.querySelector('[data-scout-fits]'), n(row.fits));
+      setText(el.querySelector('[data-scout-excess]'), n(row.excess));
+    }
+    setText(body.querySelector('[data-scout-loot-note]'), this.scoutLootNote(view));
   }
   private practiceCargo: SiegeCargoEntry[] = [];
   private practiceCargoTroops() {
@@ -11656,6 +11813,7 @@ export class HUD {
     for (const el of refs.boostTimers)
       setText(el, time(Math.max(0, Number(el.dataset.boostEnd) - m.clock) / 1000));
     if (this.panel === 'achievements') this.patchStarBonus();
+    if (this.panel === 'campaign-scout') this.patchScout();
     if (this.panel === 'starter') this.patchStarter();
     if (refs.obstacleTimes.length) {
       const byId = new Map(m.obstacles.map((o) => [o.id, o]));
