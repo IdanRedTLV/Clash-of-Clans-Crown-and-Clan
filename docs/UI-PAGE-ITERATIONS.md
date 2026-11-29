@@ -37,7 +37,7 @@ unverified native screen is described as an exact match.
 | 18 | Recipe confirmation | Complete |
 | 19 | Defense merge details | Complete |
 | 20 | Defense merge review | Complete |
-| 21 | Hero Hall | Pending |
+| 21 | Hero Hall | Complete |
 | 22 | Hero Equipment / Blacksmith | Pending |
 | 23 | Pet House | Pending |
 | 24 | Hero's Journey | Pending |
@@ -1111,3 +1111,62 @@ build was not rerun.
 Commit: `Refine defense merge review and preserve exact paid inputs`.
 
 **Next:** 21 — Hero Hall.
+
+
+### 21 — Hero Hall
+
+The full roster was a long undifferentiated list, with no direct way to reach
+another hero. At the current Hall cap, non-King heroes incorrectly reported
+maximum hero level even when the next level had a locked Town Hall/Hall gate.
+The baseline also offered gem finishing with insufficient gems and clipped
+long cap and cancellation text on narrow phones. The pass uses the actual
+[Hero Hall client-derived gates](../reference/official-wiki/heroes-pets/hero-hall.md),
+hero levels and upgrade rows, model lineup, equipment/pet records and gem
+quotes instead of a separate UI progression table.
+
+- The completed Hall has a fixed roster selector with all six names and lock
+  labels; View jumps to and focuses that hero's heading. The lineup panel lists
+  the actual occupied slots in order and distinguishes selected heroes who
+  cannot deploy while upgrading. The practice action remains in a fixed footer,
+  disabled with guidance if there is no ready army. The missing Hall, locked
+  Town Hall, first-Hall construction, Hall upgrade and joining-hero states are
+  distinct; the construction action locates the actual Hall.
+- Each hero has a compact portrait/status, combat values and next-level
+  comparison using their equipped loadout, actual level ceiling and next
+  requirements. Upgrade sections show the precise cost, resource, time, builder
+  availability, live balance and storage capacity. A true maximum is distinct
+  from a temporary Town Hall or Hall cap. Gem finish and Hammer actions reflect
+  their actual eligibility; the work-in-progress state shows a timer and
+  progress, book availability, and the model's cancellation refund. The
+  existing automatic lineup replacement order and Warden mode are unchanged.
+- Non-King upgrades can use the model's existing gem shortfall route when the
+  cost fits storage; the King retains his existing resource-only gate. A
+  shortfall action says Review missing resources and presents the estimate;
+  the retry rechecks the reviewed level, Hall, builder and storage before
+  accepting gems. The King and other heroes use the same existing cost and
+  duration rules. Passive currency changes patch the controls in place.
+- Upgrade, cancel, finish, Book, Hammer and swap actions restore focus to the
+  relevant hero or its next enabled action. The equipped-item and Pet House
+  links keep the originating hero/card scroll on return; those destination
+  pages are separate iterations. The 44-pixel targets, wrapping cost/refund
+  text, compact landscape header and roster selector keep all controls
+  reachable at phone and desktop sizes.
+
+**Verified:** 645 before/after presentations (all 18 Town Hall tiers, 129
+Tier/state combinations, five viewports). The baseline's 657 control geometry
+failures and 35 overflowing bodies fell to zero, with 14,505 final control
+observations (13,275 before) and 3,690 displayed roster cards (3,660 before).
+The 170 false maximum messages for non-final tiers fell to zero. The durable
+regression also covers affordable-storage shortfalls (650 presentations, 3,720
+hero cards and 14,690 control observations). Actual controls exercised all six
+hero jumps, lineup swaps, upgrade/cancel/Keep/Book/gem-finish/Hammer actions,
+equipped-item and pet return links, Warden mode, practice, Hall locating,
+resource review cancellation/stale payment/success and both safe-area layouts.
+Fourteen distinct focused browser cases, 70 unit tests, test typechecking and
+Markdown link validation passed. Evidence is in
+`output/ui-page-iterations/21-hero-hall/`. Exact original-client visual and
+text parity remains unverified; the production build was not rerun.
+
+Commit: `Refine Hero Hall roster, level gates and upgrade feedback`.
+
+**Next:** 22 — Hero Equipment / Blacksmith.

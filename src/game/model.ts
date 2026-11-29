@@ -5741,12 +5741,31 @@ export class GameModel {
     }
     const quote = heroUpgradeQuote(kind, hero.level)!;
     if (!this.itemCoversCost && this.state[quote.resource] < quote.cost) {
+      const reviewedLevel = hero.level;
       this.lacking(
         quote.resource,
         quote.cost,
         `You need ${quote.cost.toLocaleString()} ${quote.resource === 'dark' ? 'dark elixir' : quote.resource}.`,
         () => {
           this.upgradeRosterHero(kind);
+        },
+        () => {
+          const current = this.heroProgress(kind);
+          if (
+            !current ||
+            current.level !== reviewedLevel ||
+            current.upgradeEnd ||
+            !this.heroHall ||
+            current.level >= this.heroLevelMax(kind)
+          )
+            return 'The reviewed hero upgrade is no longer available.';
+          if (this.busy >= this.builders) return 'All builders are busy.';
+          if (
+            this.state[quote.resource] < quote.cost &&
+            quote.cost > this.resourceCap(quote.resource)
+          )
+            return 'Storage cannot hold the full upgrade cost.';
+          return null;
         },
       );
       return false;

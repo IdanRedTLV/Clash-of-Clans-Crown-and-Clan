@@ -2368,3 +2368,13 @@ The pinned army-code parser retains numeric mode values. Applying those values
 from an original-game link requires a labeled native witness for their mapping.
 See the [pinned Warden data](../reference/official-wiki/heroes-pets/grand-warden.json)
 and [Supercell's Home Village and Challenge mode notes](https://supercell.com/en/games/clashofclans/blog/release-notes/welcome-to-clash-anytime-update/).
+
+
+## Hero Hall presentation audit
+
+The [Hero Hall iteration](UI-PAGE-ITERATIONS.md#21--hero-hall) uses the model's
+actual slots and ready lineup, next-level gates, equipped combat projections,
+resource costs, duration, and builder state. The roster index jumps to each
+hero, cap messages name the actual next Hall/Town Hall requirements, and
+resource offers for non-King heroes revalidate their quoted level and work
+requirements before payment.
