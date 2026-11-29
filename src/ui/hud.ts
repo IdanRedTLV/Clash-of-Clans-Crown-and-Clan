@@ -1005,6 +1005,7 @@ export class HUD {
   private anchorWidth = 470;
   private anchorHeight = 120;
   private anchorFloor = 150;
+  private anchorBottom = 0;
   private replayScrubPointer: number | null = null;
   /** When the replay slider last reported an input; the live clock leaves it alone briefly. */
   private replayInputAt = -Infinity;
@@ -1400,22 +1401,32 @@ export class HUD {
     // #context is rebuilt with innerHTML: a new card has no inline position yet. Its size and
     // the HUD floor are measured once per card (and per resize): reading them every frame
     // right after the previous frame's position write forced a layout per frame while panning.
+    const boundedByEditor = this.model.editing || card.dataset.wallRow === 'true';
     if (card !== this.anchorCard) {
       this.anchorCard = card;
       this.lastAnchorLeft = -1;
       this.lastAnchorTop = -1;
+      if (boundedByEditor) {
+        const header = this.hudEl.querySelector('.editor-header')?.getBoundingClientRect();
+        const toolbar = this.hudEl.querySelector('.edit-toolbar')?.getBoundingClientRect();
+        this.anchorFloor = (header?.bottom ?? Math.max(12, this.insets().top)) + 8;
+        this.anchorBottom = (toolbar?.top ?? innerHeight - Math.max(12, this.insets().bottom)) - 8;
+        card.style.maxHeight = `${Math.max(44, this.anchorBottom - this.anchorFloor)}px`;
+      } else {
+        card.style.removeProperty('max-height');
+        this.anchorFloor =
+          card.classList.contains('wall-context') ||
+          card.classList.contains('selected-building') ||
+          card.classList.contains('world-object-context')
+            ? Math.max(
+                window.innerHeight > 550 ? 125 : 64,
+                (document.querySelector('.resources')?.getBoundingClientRect().bottom ?? 0) + 8,
+                (document.querySelector('.player-hud')?.getBoundingClientRect().bottom ?? 0) + 8,
+              )
+            : 150;
+      }
       this.anchorWidth = card.offsetWidth || 470;
       this.anchorHeight = card.offsetHeight || 120;
-      this.anchorFloor =
-        card.classList.contains('wall-context') ||
-        card.classList.contains('selected-building') ||
-        card.classList.contains('world-object-context')
-          ? Math.max(
-              window.innerHeight > 550 ? 125 : 64,
-              (document.querySelector('.resources')?.getBoundingClientRect().bottom ?? 0) + 8,
-              (document.querySelector('.player-hud')?.getBoundingClientRect().bottom ?? 0) + 8,
-            )
-          : 150;
     }
     const b = this.model.state.buildings.find((v) => v.id === Number(card.dataset.anchor));
     const o = this.model.selectedObstacle;
@@ -1439,13 +1450,19 @@ export class HUD {
       window.innerWidth - width / 2 - edgeRight,
     );
     const hudFloor = this.anchorFloor;
-    const minTop = Math.min(
-      hudFloor,
-      Math.max(Math.max(8, inset.top), window.innerHeight - height - edgeBottom),
-    );
+    const minTop = boundedByEditor
+      ? hudFloor
+      : Math.min(
+          hudFloor,
+          Math.max(Math.max(8, inset.top), window.innerHeight - height - edgeBottom),
+        );
     const maxTop = Math.max(
       minTop,
-      window.innerHeight - height - (window.innerHeight >= 650 ? 150 + inset.bottom : edgeBottom),
+      boundedByEditor
+        ? this.anchorBottom - height
+        : window.innerHeight -
+            height -
+            (window.innerHeight >= 650 ? 150 + inset.bottom : edgeBottom),
     );
     const top = Math.min(Math.max(minTop, p.y - height - 62), maxTop);
     const leftPx = Math.round(left);
@@ -1986,7 +2003,15 @@ export class HUD {
         break;
       }
       case 'wall-move':
-        m.beginWallMove();
+        if (m.beginWallMove()) {
+          this.toast('');
+          if (this.scene.keyCursor) this.scene.toggleKeyCursor(true);
+          this.render();
+          (this.scene.keyCursor
+            ? document.getElementById('game')
+            : this.contextEl.querySelector<HTMLElement>('.wall-move-toolbar')
+          )?.focus({ preventScroll: true });
+        }
         break;
       case 'sweeper-rotate':
         m.rotateSweeper();
@@ -2063,7 +2088,14 @@ export class HUD {
         m.rotateWallMove();
         break;
       case 'wall-place':
-        if (m.confirmWallMove()) this.audio.play('build');
+        if (m.confirmWallMove()) {
+          this.audio.play('build');
+          this.render();
+          (this.scene.keyCursor
+            ? document.getElementById('game')
+            : this.contextEl.querySelector<HTMLElement>('[data-action="wall-move"]')
+          )?.focus({ preventScroll: true });
+        }
         break;
       case 'wall-row':
         m.selectWallRow();
@@ -2484,7 +2516,11 @@ export class HUD {
         m.changed();
         this.render();
         this.contextEl
-          .querySelector<HTMLElement>('.building-context [data-action="info"]')
+          .querySelector<HTMLElement>(
+            this.model.editing
+              ? '.editor-building [data-action^="move:"], .wall-context [data-action="info"]'
+              : '.building-context [data-action="info"]',
+          )
           ?.focus();
         break;
       }
@@ -2924,18 +2960,44 @@ export class HUD {
         this.drawerPanel = null;
         this.panel = null;
         this.render();
+        this.hudEl.querySelector<HTMLElement>('#editor-heading')?.focus({ preventScroll: true });
         break;
       case 'edit-done':
+        this.scene.cancelEditorGesture();
+        m.cancel();
         m.endEdit();
+        if (this.scene.keyCursor) this.scene.toggleKeyCursor(false);
         this.panel = null;
         this.render();
+        this.hudEl
+          .querySelector<HTMLElement>('[data-action="edit"]')
+          ?.focus({ preventScroll: true });
         break;
       case 'undo':
-        m.undo();
+      case 'redo': {
+        if (m.wallMove || m.placement || m.decorationPlacement || m.movingObstacle !== null) {
+          m.notify('Finish or cancel the preview before using layout history.');
+          break;
+        }
+        if (m.holdingBuildingForEdit) {
+          this.scene.cancelEditorGesture();
+          m.notify('Move canceled. The original position is kept.');
+          break;
+        }
+        const fromButton =
+          document.activeElement?.matches(`[data-action="${verb}"]`) ||
+          this.actionSource?.matches(`[data-action="${verb}"]`);
+        if (verb === 'undo') m.undo();
+        else m.redo();
+        this.render();
+        if (fromButton && !this.hudEl.querySelector(`[data-action="${verb}"]:enabled`))
+          (
+            this.hudEl.querySelector<HTMLElement>(
+              `[data-action="${verb === 'undo' ? 'redo' : 'undo'}"]:enabled`,
+            ) ?? this.hudEl.querySelector<HTMLElement>('#editor-heading')
+          )?.focus({ preventScroll: true });
         break;
-      case 'redo':
-        m.redo();
-        break;
+      }
       case 'tab':
         this.tab = arg;
         this.render();
@@ -2992,6 +3054,17 @@ export class HUD {
         break;
       case 'cancel': {
         this.stashConfirm = null;
+        if (m.wallMove) {
+          this.scene.cancelEditorGesture();
+          if (this.scene.keyCursor) this.scene.toggleKeyCursor(false);
+          m.cancel();
+          m.notify('');
+          this.render();
+          document.getElementById('game')?.focus({ preventScroll: true });
+          break;
+        }
+        const closingEditorSelection =
+          (m.editing || !!m.wallAxis) && (m.selected !== null || !!m.selectedDecoration);
         const placing = !!(m.placement || m.decorationPlacement || m.movingObstacle !== null);
         const moving =
           m.moving !== null || m.movingDecoration !== null || m.movingObstacle !== null;
@@ -3004,6 +3077,9 @@ export class HUD {
               ? document.getElementById('game')
               : this.hudEl.querySelector<HTMLElement>('.shop-btn');
           next?.focus({ preventScroll: true });
+        } else if (closingEditorSelection) {
+          this.render();
+          document.getElementById('game')?.focus({ preventScroll: true });
         }
         break;
       }
@@ -3016,6 +3092,10 @@ export class HUD {
         break;
       case 'move':
         m.move(Number(arg));
+        if (m.editing) {
+          this.render();
+          document.getElementById('game')?.focus({ preventScroll: true });
+        }
         break;
       case 'boost-super':
         m.boostSuperTroop(arg as TroopKind);
@@ -3364,11 +3444,19 @@ export class HUD {
     }
     if (key === 'enter' || key === ' ') {
       e.preventDefault();
+      if (this.model.wallMove) {
+        this.action('wall-place');
+        return true;
+      }
       this.scene.activateKeyCursor();
       // A selected building's card is keyboard-reachable at once.
       requestAnimationFrame(() =>
         this.contextEl
-          .querySelector<HTMLElement>('.building-context [data-action="info"]')
+          .querySelector<HTMLElement>(
+            this.model.editing
+              ? '.editor-building [data-action^="move:"], .wall-context [data-action="info"]'
+              : '.building-context [data-action="info"]',
+          )
           ?.focus(),
       );
       return true;
@@ -3451,6 +3539,18 @@ export class HUD {
       this.action('decoration-stash-cancel');
       return;
     }
+    if (e.key === 'Escape' && !this.panel && !result && this.model.wallMove) {
+      e.preventDefault();
+      this.action('cancel');
+      return;
+    }
+    if (e.key === 'Escape' && !this.panel && !result && this.model.holdingBuildingForEdit) {
+      e.preventDefault();
+      this.scene.cancelEditorGesture();
+      this.model.notify('Move canceled. The original position is kept.');
+      document.getElementById('game')?.focus({ preventScroll: true });
+      return;
+    }
     if (
       e.key === 'Escape' &&
       !this.panel &&
@@ -3480,7 +3580,6 @@ export class HUD {
         this.model.movingObstacle !== null
       )
         this.action('cancel');
-      else if (this.model.wallMove) this.model.cancel();
       else if (this.model.editing) this.action('edit-done');
       else this.model.cancel();
     }
@@ -4002,7 +4101,9 @@ export class HUD {
   private homeHUD() {
     const m = this.model,
       s = m.state;
+    if (m.wallMove) return this.editorHeader('preview');
     if (m.editing) return this.editHUD();
+    if (m.wallAxis && m.selectedWalls.length > 1) return this.editorHeader('row');
     const free = m.builders - m.busy;
     const collection = this.collectPresentation();
     return `
@@ -4045,18 +4146,41 @@ export class HUD {
  ${this.coach()}
  <div class="control-hint">Drag to explore <span>·</span> Scroll to zoom <span>·</span> Click a building</div>`;
   }
+  private editorHeader(mode: 'edit' | 'preview' | 'row' = 'edit') {
+    const label =
+      mode === 'preview'
+        ? 'Wall row preview'
+        : mode === 'row'
+          ? 'Wall row selected'
+          : 'Edit village';
+    const status =
+      mode === 'preview'
+        ? 'Free move · Preview only'
+        : mode === 'row'
+          ? this.wallWallet()
+          : 'Drag buildings or select one to move';
+    return `<header class="editor-header"><div class="editor-heading" id="editor-heading" tabindex="-1"><b>${label}</b><small data-editor-status>${html(status)}</small></div><div class="camera-tools editor-camera" role="group" aria-label="Village camera"><button data-action="zoom-in" aria-label="Zoom in">${icon('Plus', 20)}</button><button data-action="recenter" aria-label="Center village">${icon('LocateFixed', 18)}</button><button data-action="zoom-out" aria-label="Zoom out">${icon('Minus', 20)}</button></div></header>`;
+  }
+  private wallWallet() {
+    const s = this.model.state;
+    return `Gold ${n(s.gold)} · Elixir ${n(s.elixir)} · Gems ${n(s.gems)}`;
+  }
   private editHUD() {
     const m = this.model;
-    if (m.wallMove) return '';
-    return `
- <div class="village-caption edit-caption"><span class="caption-line"></span> EDIT MODE <span class="caption-line"></span><small>Drag any building to a clear tile · Ctrl/⌘+Z to undo · Esc to finish</small></div>
- <div class="right-tools"><div class="camera-tools"><button data-action="zoom-in" aria-label="Zoom in">${icon('Plus', 20)}</button><button data-action="recenter" aria-label="Center village">${icon('LocateFixed', 18)}</button><button data-action="zoom-out" aria-label="Zoom out">${icon('Minus', 20)}</button></div></div>
- <div class="edit-toolbar">
-   ${button('undo', `${icon('Undo2', 20)}<span>Undo</span>`, 'game-btn stone edit-tool', m.canUndo ? '' : 'disabled')}
-   ${button('redo', `${icon('Redo2', 20)}<span>Redo</span>`, 'game-btn stone edit-tool', m.canRedo ? '' : 'disabled')}
-   ${button('layouts', `${icon('LayoutGrid', 20)}<span>Layouts</span>`, 'game-btn blue edit-tool')}
-   ${button('edit-done', `${icon('Check', 20)}<span>Done</span>`, 'game-btn green edit-tool')}
- </div>`;
+    const history = m.editHistory;
+    const pending =
+      m.holdingBuildingForEdit ||
+      !!m.placement ||
+      !!m.decorationPlacement ||
+      m.movingObstacle !== null;
+    const facts = (verb: 'undo' | 'redo') =>
+      `${history[verb]} ${history[verb] === 1 ? 'step' : 'steps'} available`;
+    return `${this.editorHeader()}<nav class="edit-toolbar" aria-label="Village editor controls">
+      ${button('undo', `${icon('Undo2', 20)}<span>Undo</span>`, 'game-btn stone edit-tool', `${m.canUndo && !pending ? '' : 'disabled'} aria-description="${pending ? 'Finish the current preview first' : facts('undo')}" title="Undo · Ctrl/⌘+Z"`)}
+      ${button('redo', `${icon('Redo2', 20)}<span>Redo</span>`, 'game-btn stone edit-tool', `${m.canRedo && !pending ? '' : 'disabled'} aria-description="${pending ? 'Finish the current preview first' : facts('redo')}" title="Redo · Ctrl/⌘+Shift+Z"`)}
+      ${button('layouts', `${icon('LayoutGrid', 20)}<span>Layouts</span>`, 'game-btn blue edit-tool', 'aria-label="Saved layouts"')}
+      ${button('edit-done', `${icon('Check', 20)}<span>Done</span>`, 'game-btn green edit-tool', 'aria-description="Exit the editor; changes are saved as you go" title="Finish editing · Escape"')}
+    </nav>`;
   }
   private siegeUnavailable(kind: DeployTroopKind) {
     return !!this.model.battle?.siegeDeployed && isSiege(kind);
@@ -4642,8 +4766,8 @@ export class HUD {
                         'aria-label="Rotate Firespitter 90 degrees" title="Rotate clockwise · R"',
                       )
                     : '';
-    if (m.editing && b.kind !== 'wall')
-      return `<div class="building-context compact" data-anchor="${b.id}"><div class="context-info"><h2>${BUILDINGS[b.kind].name}</h2><span>Level ${b.level} <i>·</i> drag to reposition</span></div>${rotate}</div>`;
+    if (m.editing && (b.kind !== 'wall' || b.upgradeEnd))
+      return `<section class="building-context selected-building editor-building" data-anchor="${b.id}" aria-label="Edit ${html(BUILDINGS[b.kind].name)}"><div class="context-info"><small>EDIT BUILDING</small><h2>${html(BUILDINGS[b.kind].name)}</h2><span>Level ${b.level} · Free move</span></div><div class="context-actions">${button(`move:${b.id}`, `${icon('Move', 18)}<span>Move</span>`, 'game-btn blue', `aria-label="Move ${html(BUILDINGS[b.kind].name)}"`)}${rotate}</div><button class="context-close" data-action="cancel" aria-label="Close building selection">${icon('X', 18)}</button></section>`;
     if (b.kind === 'wall' && !b.upgradeEnd) return this.wallContext(b);
     const d = BUILDINGS[b.kind];
     const production = producedResource(b.kind);
@@ -4866,13 +4990,11 @@ export class HUD {
     )}${issue ? `<small class="upgrade-blocker" id="upgrade-blocker-${b.id}" role="note">${icon('Info', 12)} ${html(reason)}${target ? ` ${button(`select-building:${target.id}`, `Show ${BUILDINGS[target.kind].name}`, 'replay-link')}` : issue.requiredBuilding ? ` ${button('progression', 'See requirements', 'replay-link')}` : ''}</small>` : ''}</div>`;
   }
   private wallMoveContext() {
-    const m = this.model,
-      move = m.wallMove!;
-    const issue = m.wallPlacementIssue;
-    return `<section class="wall-move-toolbar" aria-label="Move wall row">
-      <div class="wall-move-heading"><b>Move ${move.source.length} walls</b><span>Tap ground or drag the row · R to rotate</span></div>
-      <p class="wall-move-status ${issue ? 'blocked' : ''}" role="status">${issue ?? 'Clear ground · Ready to place'}</p>
-      <div class="wall-move-actions">${button('cancel', `${icon('X', 18)} Cancel`, 'game-btn stone')}${button('wall-rotate', `${icon('RotateCw', 18)} Rotate`, 'game-btn blue', 'aria-label="Rotate wall row 90 degrees"')}${button('wall-place', `${icon('Check', 18)} Place`, 'game-btn green', issue ? 'disabled' : '')}</div>
+    const move = this.model.wallMove!;
+    return `<section class="wall-move-toolbar" aria-label="Move wall row" tabindex="-1">
+      <div class="wall-move-heading"><b>Move ${move.source.length} walls</b><span><i data-wall-turn>0° rotation</i> · Free move</span><small data-wall-instruction>Tap ground or drag the row, then Place</small></div>
+      <p class="wall-move-status" role="status">Clear ground · Ready to place</p>
+      <div class="wall-move-actions">${button('cancel', `${icon('X', 18)} Cancel`, 'game-btn stone', 'aria-description="Discard the preview without moving the walls" title="Cancel · Escape"')}${button('wall-rotate', `${icon('RotateCw', 18)} Rotate`, 'game-btn blue', 'aria-label="Rotate wall row 90 degrees" title="Rotate clockwise · R"')}${button('wall-place', `${icon('Check', 18)} Place`, 'game-btn green', 'title="Place this row · Enter"')}</div>
     </section>`;
   }
   /** The selected walls' Wall Ring upgrade, when rings are held. */
@@ -4925,17 +5047,16 @@ export class HUD {
         ? 'Gold and Elixir upgrades need a free builder.'
         : gold.skipped
           ? `${gold.walls.length} of ${walls.length} walls can upgrade; capped or unfinished walls stay as they are.`
-          : gold.issue && !gold.short && (low < 4 || pink.issue && !pink.short)
+          : gold.issue && !gold.short && (low < 4 || (pink.issue && !pink.short))
             ? 'Upgrade storage to hold the quoted amount, or select fewer walls.'
             : 'Instant upgrade · Requires one free builder';
-    return `<div class="building-context wall-context" data-anchor="${anchor.id}">
+    return `<div class="building-context wall-context" data-anchor="${anchor.id}" data-wall-row="${!!m.wallAxis}">
       <img class="context-art" src="${hudAsset('wall', anchor.level)}" alt="">
       <div class="context-info"><small>${m.wallAxis ? `WALL ROW ${m.wallAxis === 'x' ? '↘' : '↙'}` : 'WALLS'}</small><h2>${walls.length === 1 ? 'Wall' : `${walls.length} Walls`}</h2><span>${levelText} · ${walls.length} selected</span></div>
-      <div class="wall-tools">${button('info', `${icon('Info', 17)} Info`, 'game-btn stone')}${walls.length === 1 ? button(`move:${anchor.id}`, `${icon('Move', 17)} Move`, 'game-btn stone') : button('wall-single', 'Single wall', 'game-btn stone')}${button('wall-row', `${icon('LayoutGrid', 17)} ${m.wallAxis ? 'Other row' : 'Select row'}`, 'game-btn stone', rowAvailable ? '' : 'disabled')}</div>
-      ${m.wallAxis ? `<div class="wall-tools wall-row-move">${button('wall-move', `${icon('Move', 18)} Move row`, 'game-btn blue')}</div>` : ''}
+      <div class="wall-tools">${button('info', `${icon('Info', 17)} Info`, 'game-btn stone')}${walls.length === 1 ? button(`move:${anchor.id}`, `${icon('Move', 17)} Move`, 'game-btn stone') : button('wall-single', 'Single wall', 'game-btn stone')}${button('wall-row', `${icon('LayoutGrid', 17)} ${m.wallAxis ? 'Other row' : 'Select row'}`, 'game-btn stone', rowAvailable ? '' : `disabled aria-description="${m.wallAxis ? 'No perpendicular row at the selected wall' : 'Connect at least two walls to select a row'}"`)}${m.wallAxis ? button('wall-move', `${icon('Move', 18)} Move row`, 'game-btn blue') : ''}</div>
       ${m.editing ? '' : m.wallAxis ? `<div class="wall-row-note"><span>Connected row · Each eligible wall gains one level</span>${button('wall-single', 'Select by level', 'game-btn stone')}</div>` : `<div class="wall-quantity" aria-label="Select walls of the same level">${adjust(-10)}${adjust(-1)}<span><b>${walls.length}</b><small>selected</small></span>${adjust(1)}${adjust(10)}</div>`}
-      <div class="wall-upgrade-actions">${!m.editing && gold.walls.length ? purchase('gold', gold) + (low >= 4 ? purchase('elixir', pink) : '') : ''}${this.ringButton(walls)}</div>
-      <p class="wall-note">${m.editing ? 'Select a row to move or rotate it together.' : note}</p><button class="context-close" data-action="cancel" aria-label="Close wall selection">${icon('X', 18)}</button></div>`;
+      ${m.editing ? '' : `<div class="wall-upgrade-actions">${gold.walls.length ? purchase('gold', gold) + (low >= 4 ? purchase('elixir', pink) : '') : ''}${this.ringButton(walls)}</div>`}
+      <p class="wall-note">${m.editing ? (m.wallAxis ? 'Move or rotate this connected row together.' : rowAvailable ? 'Select a connected row or move this wall.' : 'No connected row here. Move this wall individually.') : note}</p><button class="context-close" data-action="cancel" aria-label="Close wall selection">${icon('X', 18)}</button></div>`;
   }
 
   /** Hero's Journey: progress, the running quest, magic items and the reward track. */
@@ -7673,6 +7794,54 @@ export class HUD {
     const m = this.model;
     this.audio.musicScene(musicScene(m.battle));
     let refs = (this.liveRefs ??= this.collectLiveRefs());
+    if (m.wallMove) {
+      const toolbar = this.contextEl.querySelector<HTMLElement>('.wall-move-toolbar');
+      if (toolbar) {
+        const issue = m.wallPlacementIssue;
+        const status = toolbar.querySelector<HTMLElement>('.wall-move-status');
+        status?.classList.toggle('blocked', !!issue);
+        setText(status, issue ?? 'Clear ground · Ready to place');
+        setText(toolbar.querySelector('[data-wall-turn]'), `${m.wallMove.turns * 90}° rotation`);
+        setText(
+          toolbar.querySelector('[data-wall-instruction]'),
+          this.scene.keyCursor
+            ? 'Arrows move · R rotates · Enter places'
+            : 'Tap ground or drag the row, then Place',
+        );
+        const place = toolbar.querySelector<HTMLButtonElement>('[data-action="wall-place"]');
+        if (place) {
+          place.disabled = !!issue;
+          if (issue) place.setAttribute('aria-description', issue);
+          else place.removeAttribute('aria-description');
+        }
+      }
+    } else if (m.editing) {
+      const status = this.hudEl.querySelector<HTMLElement>('[data-editor-status]');
+      if (status) {
+        const preview = m.editDragPreview;
+        const issue = preview?.issue;
+        const message = !m.holdingBuildingForEdit
+          ? 'Drag buildings or select one to move'
+          : !preview
+            ? 'Hold and drag to a clear tile'
+            : issue === 'hud'
+              ? 'Over a control · Release to return'
+              : issue === 'edge'
+                ? 'Outside build area · Release to return'
+                : issue
+                  ? 'Blocked ground · Release to return'
+                  : 'Clear tile · Release to move';
+        status.dataset.editState = issue ? 'blocked' : preview ? 'clear' : 'idle';
+        setText(status, message);
+      }
+    } else if (m.wallAxis && m.selectedWalls.length > 1) {
+      const wallet = this.hudEl.querySelector<HTMLElement>('[data-editor-status]');
+      const text = this.wallWallet();
+      if (wallet && wallet.textContent !== text) {
+        setText(wallet, text);
+        this.anchorCard = null;
+      }
+    }
     if (m.placement || m.decorationPlacement || m.movingObstacle !== null) {
       const label = this.contextEl.querySelector<HTMLElement>('.placement-status');
       if (label) {

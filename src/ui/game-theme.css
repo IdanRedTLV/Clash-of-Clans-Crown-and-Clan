@@ -1834,3 +1834,179 @@
     justify-self: stretch;
   }
 }
+
+/* Editor commands live at the edges, with one shared camera strip even while
+   a wall row is picked up. Selection cards are bounded by the measured rails. */
+.editor-header {
+  position: absolute;
+  top: var(--hud-top);
+  left: var(--hud-left);
+  right: var(--hud-right);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+#ui .editor-heading,
+#ui .editor-camera,
+#ui .edit-toolbar {
+  pointer-events: auto;
+}
+.editor-heading {
+  min-width: 0;
+  max-width: min(400px, 100%);
+  padding: 8px 10px;
+  border: 2px solid var(--ui-metal);
+  border-radius: 10px;
+  background: var(--ui-enamel);
+  box-shadow: var(--ui-dark-shadow);
+  color: var(--ui-on-dark);
+  overflow-wrap: anywhere;
+}
+.editor-heading b {
+  display: block;
+  font: 17px var(--heading);
+  line-height: 1.15;
+}
+.editor-heading small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--ui-on-dark-muted);
+}
+.editor-heading small[data-edit-state='blocked'] {
+  color: #ffd5b2;
+}
+.editor-heading small[data-edit-state='clear'] {
+  color: #d5ffab;
+}
+.editor-header .editor-camera {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  width: max-content;
+  align-items: center;
+}
+.editor-camera button {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.editor-camera button + button {
+  border-top: 0;
+  border-left: 1px solid #e7edd432;
+}
+.editor-camera button:focus-visible {
+  outline-offset: -4px;
+}
+.edit-toolbar {
+  left: calc((100% + var(--hud-left) - var(--hud-right)) / 2);
+  bottom: var(--hud-bottom);
+  width: min(360px, calc(100% - var(--hud-left) - var(--hud-right)));
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 7px;
+  gap: 5px;
+}
+.edit-toolbar .edit-tool {
+  min-width: 44px;
+  min-height: 50px;
+  padding: 4px 5px;
+  gap: 3px;
+  font-size: 11px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
+}
+.building-context.selected-building.editor-building {
+  width: min(365px, calc(100vw - var(--hud-left) - var(--hud-right)));
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+}
+.building-context.selected-building.editor-building > .context-info {
+  grid-row: 1;
+  grid-column: 1;
+}
+.building-context.selected-building.editor-building > .context-close {
+  grid-row: 1;
+  grid-column: 2;
+}
+.building-context.selected-building.editor-building > .context-actions {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+.editor-building .context-actions > .game-btn {
+  flex: 1 1 90px;
+}
+.wall-move-toolbar {
+  left: calc((100% + var(--hud-left) - var(--hud-right)) / 2);
+  bottom: var(--hud-bottom);
+  width: min(470px, calc(100% - var(--hud-left) - var(--hud-right)));
+  padding: 9px 10px 10px;
+  max-height: calc(100dvh - var(--hud-top) - var(--hud-bottom) - 76px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  touch-action: pan-y;
+}
+.wall-move-heading b {
+  font-size: 19px;
+  line-height: 1.15;
+}
+.wall-move-heading span {
+  font-size: 12px;
+  font-weight: 700;
+}
+.wall-move-heading span i {
+  font-style: normal;
+}
+.wall-move-heading small {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--ui-muted);
+}
+.wall-move-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.wall-move-actions > .game-btn {
+  font-size: 12px;
+  white-space: normal;
+  flex-wrap: wrap;
+  line-height: 1.15;
+  min-height: 44px;
+}
+@media (max-height: 420px) {
+  .editor-heading {
+    padding: 6px 8px;
+  }
+  .editor-heading b {
+    font-size: 16px;
+  }
+  .wall-move-toolbar {
+    padding: 6px 8px 8px;
+  }
+  .wall-move-status {
+    margin: 5px 0;
+  }
+}
+.wall-context[data-wall-row='true'] .wall-tools {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.wall-context[data-wall-row='true'] .wall-tools > .game-btn {
+  font-size: 11px;
+  min-width: 44px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.15;
+  padding: 4px;
+}

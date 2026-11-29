@@ -32,10 +32,25 @@ test('edit mode drags a building, undoes it and stores a layout', async ({ page 
     const p = scene.screenFor(b.x + 1.5, b.y + 1.5);
     return { id: b.id, x: b.x, y: b.y, sx: p.x, sy: p.y - 20 };
   });
-  const to = await page.evaluate(() => {
-    const p = window.__game.scene.screenFor(3.5, 3.5);
-    return { x: p.x, y: p.y };
-  });
+  const to = await page.evaluate(({ id, sx, sy }) => {
+    const { model, scene } = window.__game;
+    const building = model.state.buildings.find((b) => b.id === id)!;
+    // Preserve the actual grab point on the roof, rather than treating it as
+    // the footprint centre. Find legal, visible ground for this whole building.
+    const grid = scene.gridAtScreen(sx, sy);
+    for (let y = 4; y < 24; y++)
+      for (let x = 4; x < 24; x++) {
+        if (
+          Math.hypot(x - building.x, y - building.y) < 4 ||
+          !model.canPlace(building.kind, x, y, id)
+        )
+          continue;
+        const p = scene.screenFor(x + grid.x - building.x, y + grid.y - building.y);
+        if (document.elementFromPoint(p.x, p.y) === scene.game.canvas)
+          return { x: p.x, y: p.y, tile: { x, y } };
+      }
+    throw Error('No visible clear Laboratory destination');
+  }, from);
   await page.mouse.move(from.sx, from.sy);
   await page.mouse.down();
   await page.mouse.move(to.x, to.y, { steps: 14 });
@@ -44,7 +59,7 @@ test('edit mode drags a building, undoes it and stores a layout', async ({ page 
     const b = window.__game.model.state.buildings.find((v) => v.id === id);
     return { x: b.x, y: b.y };
   }, from.id);
-  expect(moved).not.toEqual({ x: from.x, y: from.y });
+  expect(moved).toEqual(to.tile);
   await page.waitForTimeout(300);
   await page.screenshot({ path: 'output/playtest/edit-desktop.png' });
 

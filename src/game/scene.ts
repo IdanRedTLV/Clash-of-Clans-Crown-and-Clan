@@ -777,6 +777,10 @@ export class VillageScene extends Phaser.Scene {
     this.dragged = false;
     this.pinchDistance = 0;
   };
+  /** The editor's Escape command cancels the held gesture, including its pending release. */
+  cancelEditorGesture() {
+    this.cancelMapGesture();
+  }
   /** An explicit tray selection starts a new deployment gesture, including from a shortcut. */
   interruptDeploymentInput() {
     this.cancelMapGesture();
@@ -1474,7 +1478,7 @@ export class VillageScene extends Phaser.Scene {
             );
         } else if (this.gesture === 'deploy') this.dragDeploy(p);
         else if (this.gesture === 'drag-building') this.dragBuilding(p);
-        else if (this.gesture === 'drag-wall' && this.wallDragOffset) {
+        else if (this.gesture === 'drag-wall' && this.wallDragOffset && this.pointerOverCanvas(p)) {
           const grid = this.gridAtPointer(p);
           this.model.previewWallMove(
             Math.floor(grid.x) + this.wallDragOffset.x,
@@ -1502,7 +1506,8 @@ export class VillageScene extends Phaser.Scene {
           (!!this.model.battle ||
             !!this.model.placement ||
             !!this.model.decorationPlacement ||
-            this.model.movingObstacle !== null));
+            this.model.movingObstacle !== null ||
+            !!this.model.wallMove));
       const droppedOnMap = !needsMap || (!cancelled && this.pointerOverCanvas(p));
       if (gesture === 'drag-building' && droppedOnMap) this.dragBuilding(p);
       this.down = undefined;
@@ -2605,7 +2610,8 @@ export class VillageScene extends Phaser.Scene {
     const centre = uniso(c.worldView.centerX, c.worldView.centerY);
     const clamp = (v: number) =>
       Math.min(battleMapSize(this.model.battle) - 1, Math.max(0, Math.floor(v)));
-    this.keyCursor = { x: clamp(centre.x), y: clamp(centre.y) };
+    const row = this.model.wallMove;
+    this.keyCursor = { x: clamp(row?.x ?? centre.x), y: clamp(row?.y ?? centre.y) };
     this.afterCursorMove();
     return this.keyCursor;
   }
@@ -2618,6 +2624,7 @@ export class VillageScene extends Phaser.Scene {
   }
   private afterCursorMove() {
     const cursor = this.keyCursor!;
+    if (this.model.wallMove) this.model.previewWallMove(cursor.x, cursor.y);
     const p = iso(cursor.x + 0.5, cursor.y + 0.5),
       view = this.cameras.main.worldView;
     // Keep the cursor clear of the view's edges: the camera follows it.
@@ -2682,6 +2689,8 @@ export class VillageScene extends Phaser.Scene {
   describeKeyCursor() {
     const cursor = this.keyCursor;
     if (!cursor) return 'Map cursor off';
+    if (this.model.wallMove)
+      return `Tile ${cursor.x + 1}, ${cursor.y + 1}: ${this.model.wallPlacementIssue ?? 'wall row ready to place'}`;
     const target = this.placementTarget();
     if (target)
       return `Tile ${cursor.x + 1}, ${cursor.y + 1}: ${target.valid ? 'clear ground' : target.issue === 'edge' ? 'outside placement area' : 'blocked'}`;
@@ -2900,6 +2909,7 @@ export class VillageScene extends Phaser.Scene {
       held.id,
       Math.round(grid.x + held.offsetX),
       Math.round(grid.y + held.offsetY),
+      !this.pointerOverCanvas(p),
     );
   }
   private tap(p: Phaser.Input.Pointer) {
@@ -5633,6 +5643,9 @@ export class VillageScene extends Phaser.Scene {
       this.model.movingObstacle !== null ||
       (this.model.editing && !this.model.placement && !this.model.wallMove);
     this.showGrid(grid);
+    const drag = this.model.editDragPreview;
+    if (drag && !this.model.battle && drag.issue !== 'hud')
+      this.diamond(g, drag.x, drag.y, drag.size, drag.issue ? 0xff6464 : 0x8fff73, 0.28);
     if (this.model.wallMove) {
       const color = this.model.wallPlacementIssue ? 0xff6464 : 0x8fff73;
       for (const w of this.model.wallMove.source) this.diamond(g, w.x, w.y, 1, 0xffe8a0, 0.06);

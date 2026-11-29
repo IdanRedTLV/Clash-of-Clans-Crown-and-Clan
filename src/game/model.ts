@@ -1695,6 +1695,19 @@ export class GameModel {
   private dragGesture = false;
   private dragOrigin: { x: number; y: number; size: number } | null = null;
   private dragBlocked = false;
+  private dragTarget: {
+    id: number;
+    x: number;
+    y: number;
+    size: number;
+    issue: 'hud' | 'edge' | 'occupied' | null;
+  } | null = null;
+  get editDragPreview() {
+    return this.dragTarget;
+  }
+  get editHistory() {
+    return { undo: this.undoStack.length, redo: this.redoStack.length };
+  }
   get holdingBuildingForEdit() {
     return this.dragGesture;
   }
@@ -3928,8 +3941,11 @@ export class GameModel {
     this.dragOpen = false;
     this.dragGesture = false;
     this.dragOrigin = null;
+    this.dragTarget = null;
     this.dragBlocked = false;
     if (!b) {
+      if (wasHeld && blocked && !cancelled)
+        this.notify('That spot is blocked. The building stayed in place.');
       if (wasHeld) this.changed();
       return;
     }
@@ -3977,12 +3993,28 @@ export class GameModel {
     this.changed();
   }
   /** Relocates a building during edit mode. Returns false when the ground is taken. */
-  dragTo(id: number, x: number, y: number) {
+  dragTo(id: number, x: number, y: number, overHud = false) {
     const b = this.state.buildings.find((v) => v.id === id);
     if (!b || !this.editing || this.battle) return false;
-    this.dragBlocked = !this.canPlace(b.kind, x, y, id);
-    if (this.dragBlocked) return false;
-    if (b.x === x && b.y === y) return true;
+    const size = BUILDINGS[b.kind].size;
+    const issue = overHud
+      ? 'hud'
+      : x < BUILD_MIN || y < BUILD_MIN || x + size > BUILD_MAX || y + size > BUILD_MAX
+        ? 'edge'
+        : !this.canPlace(b.kind, x, y, id)
+          ? 'occupied'
+          : null;
+    this.dragBlocked = issue !== null;
+    const changed =
+      this.dragTarget?.id !== id ||
+      this.dragTarget?.x !== x ||
+      this.dragTarget?.y !== y ||
+      this.dragTarget?.issue !== issue;
+    if (this.dragGesture) this.dragTarget = { id, x, y, size, issue };
+    if (this.dragBlocked || (b.x === x && b.y === y)) {
+      if (this.dragGesture && changed) this.changed(true);
+      return !this.dragBlocked;
+    }
     if (!this.dragOpen) {
       if (this.dragGesture) this.dragOrigin = { x: b.x, y: b.y, size: BUILDINGS[b.kind].size };
       else this.recordPositions();

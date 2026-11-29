@@ -16,14 +16,18 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
   const battle = root.querySelector('.battle-clock');
   const objectCard = root.querySelector('.obstacle-context');
   const placement = root.querySelector('.placement-banner');
+  const editor = root.querySelector('.editor-header');
   const coach = root.querySelector('.coach-banner:not([inert])');
   const coaching = !!coach && !coach.closest('[inert]');
-  if (!battle && !objectCard && !placement && !coaching) return;
+  if (!battle && !objectCard && !placement && !editor && !coaching) return;
   const protectedHud = battle
     ? '.battle-enemy,.battle-clock,.destruction,.prep-banner,.practice-guide,' +
       '.battle-bottom > button,.deploy-tray,.replay-controls'
     : '.obstacle-context,.placement-banner,.player-hud,.village-status,.resources,.left-tools,.right-tools,' +
       '.bottom-left,.bottom-right,.bottom-center' +
+      (editor
+        ? ',.editor-heading,.editor-camera,.edit-toolbar,.wall-move-toolbar,.building-context'
+        : '') +
       (coaching ? ',.coach-banner,.coach-target,.drawer-sheet' : '');
   const bounds = root.getBoundingClientRect();
   const area: Box = {
@@ -55,9 +59,16 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
   // rectangle. A second pass still protects the instruction and its action.
   const priorities = coaching
     ? [blockers, boxes('.coach-banner,.coach-target,.drawer-head,.placement-banner')]
-    : placement
-      ? [blockers, boxes('.placement-banner')]
-      : [blockers];
+    : editor
+      ? [
+          blockers,
+          boxes(
+            '.editor-heading,.editor-camera,.edit-toolbar,.wall-move-toolbar,.building-context button,.placement-banner',
+          ),
+        ]
+      : placement
+        ? [blockers, boxes('.placement-banner')]
+        : [blockers];
   const preferredTop = parseFloat(getComputedStyle(toast).top) || area.top;
   const originalWidth = Math.min(toast.getBoundingClientRect().width, area.right - area.left);
   toast.dataset.toastAnchor = '';

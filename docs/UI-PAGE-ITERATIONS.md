@@ -24,7 +24,7 @@ unverified native screen is described as an exact match.
 | 05 | Selected building controls — all building kinds, upgrade and mode states | Complete |
 | 06 | Obstacle and decoration context controls | Complete |
 | 07 | Placement and move previews, cancel/error states | Complete |
-| 08 | Edit village mode, wall rows, undo/redo | Pending |
+| 08 | Edit village mode, wall rows, undo/redo | Complete |
 | 09 | Buildings list | Pending |
 | 10 | Building details | Pending |
 | 11 | Builders | Pending |
@@ -414,3 +414,72 @@ Exact native visual and text parity remains unverified.
 Commit: `Refine placement previews and cancel feedback`.
 
 **Next:** 08 — Edit village mode, wall rows, undo/redo.
+
+
+### 08 — Edit village mode, wall rows and layout history
+
+This pass uses the retained REA placement observations, the actual editor
+model, [wall movement](WALL-MOVEMENT.md), [wall upgrades](WALL-UPGRADES.md)
+and [layout sharing](LAYOUT-SHARING.md) behavior. Native editor widget
+composition and wording are not established by that evidence.
+
+- The editor now has a persistent mode label and instruction at the top,
+  a three-button camera strip and a bounded four-button history/layout/Done
+  toolbar at the bottom. The entire command strip owns its hit area, including
+  the gaps. Selected cards are measured between these rails instead of
+  covering editor buttons; long cards can scroll without exceeding the
+  viewport. All non-wall building kinds have an explicit Move and Close
+  action in the editor, with the seven existing defense mode controls kept
+  when eligible. Move is reachable by keyboard as well as direct drag.
+- An active direct drag shows the attempted footprint with the existing
+  valid/blocked grid colors and a textual clear, occupied, boundary or HUD
+  state. Releasing on blocked ground restores the original location, including
+  feedback on the first rejected tile. Escape cancels the held gesture and
+  its later release without ending Edit. Done closes the editor and any
+  pending single-object preview; focus returns to the village Edit button.
+- A connected row has Info, Single wall, Other row and Move row controls
+  together, with the alternate-row eligibility explained. Home row selection
+  temporarily uses a dedicated camera strip and live Gold/Elixir/Gems balance
+  instead of overlapping unrelated village navigation; closing the selection
+  returns the normal HUD. The existing wall upgrade quotes, quantity route,
+  Wall Ring and shortfall routes remain available. In Edit, row upgrades and
+  unrelated economic controls on buildings remain excluded.
+- Both modes retain camera controls during row preview. The strip explicitly
+  says movement is free, displays the current quarter turn and the model's
+  precise placement issue, and enables Place only for the whole valid row.
+  The view patches feedback in place. With the keyboard cursor, arrows move
+  the preview, R rotates it and Enter commits it. Cancel/Escape discards the
+  preview and returns to the map, leaving Edit active if it was active.
+  Releases over the HUD cannot retarget or commit a move.
+- History controls report their actual available step counts and are disabled
+  while an object is held. Keyboard undo/redo cannot mutate history behind
+  an active row preview, and canceling a held building is one uncommitted
+  gesture. Mode and row changes undo and redo atomically. Layouts opens the
+  existing saved-layout dialog and returns to its launcher; the dialog's own
+  detailed review remains in iteration 44.
+
+**Verified:** the comparable 325-state baseline across the five audit sizes
+had 286 missed enabled-control hit tests and 120 intersecting panel samples.
+The revised baseline has zero missed hits, panel intersections, overflow or
+undersized controls in 2,805 button observations. The extended audit exercises
+50 building kinds in ready and synthetic constructing states, all 23 obstacle
+entries in three movement/clearing profiles, all 12 decorations in normal
+and confirmation states, both row selection axes and eight preview states
+in both home and Edit: 1,070 samples and 9,935 button observations. All
+sampled controls fit, with vertical card scrolling when needed, and enabled
+controls are reachable. Twenty-eight distinct Chromium cases passed (five
+new, ten drag/row movement regressions and thirteen wall-upgrade, contextual
+and responsive regressions). Two older drag cases were reproduced failing on
+the untouched previous commit; their tests now translate the actual roof
+pickup offset and choose legal visible destinations, rather than assuming a
+centered drop. The corrected cases still verify exact positions, undo/redo,
+layout saves, native event counts and cancellation. Eighty-one unit tests,
+TypeScript and documentation links passed. Portrait and landscape notch
+insets passed. Comparison screenshots and audit JSON are in
+`output/ui-page-iterations/08-editor/`. No new assets or economy rules were
+added; the production build was not rerun for this individual iteration.
+Exact native visual and text parity remains unverified.
+
+Commit: `Refine village editor and wall row controls`.
+
+**Next:** 09 — Buildings list.

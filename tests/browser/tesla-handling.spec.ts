@@ -159,7 +159,10 @@ test('edit drag emits one pickup/drop pair, preserves undo and handles pointer c
     const { scene } = window.__game;
     const from = scene.screenFor(11, 11);
     from.y -= 45 * scene.viewZoom;
-    return { from, to: scene.screenFor(7, 11) };
+    const to = scene.screenFor(7, 11);
+    // Drag the picked roof point through the same tile translation.
+    to.y -= 45 * scene.viewZoom;
+    return { from, to };
   });
   await page.mouse.move(points.from.x, points.from.y);
   await page.mouse.down();
@@ -181,7 +184,9 @@ test('edit drag emits one pickup/drop pair, preserves undo and handles pointer c
     const { scene } = window.__game;
     const from = scene.screenFor(7, 11);
     from.y -= 45 * scene.viewZoom;
-    return { from, to: scene.screenFor(9, 11) };
+    const to = scene.screenFor(9, 11);
+    to.y -= 45 * scene.viewZoom;
+    return { from, to };
   });
   await page.mouse.move(next.from.x, next.from.y);
   await page.mouse.down();
