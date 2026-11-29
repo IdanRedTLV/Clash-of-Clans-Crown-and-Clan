@@ -46,7 +46,7 @@ unverified native screen is described as an exact match.
 | 27 | Magic items | Complete |
 | 28 | Weekly Deals | Complete |
 | 29 | Epic Equipment | Complete |
-| 30 | Treasury | Pending |
+| 30 | Treasury | Complete |
 | 31 | Treasure purchase confirmation | Pending |
 | 32 | Resource shortfall confirmation | Pending |
 | 33 | Achievements / Star Bonus | Pending |
@@ -1620,3 +1620,56 @@ retains its authored Crown & Clan design. The production build was not rerun.
 Commit: `Refine Epic Equipment catalogue, previews and purchase readiness`.
 
 **Next:** 30 — Treasury.
+
+
+### 30 — Treasury
+
+The retained [Treasury and Star Bonus data](TREASURY.md) supply the eighteen
+Town Hall capacity rows, separate bank and storage balances, the fourfold
+Town Hall boost, collection and banking rules. Clan Castle level does not
+change the local capacity; Clan Perks and clan-only payouts are not implemented.
+
+- Every bank row shows actual held/capacity, Treasury room, village storage
+  balance/capacity and remaining storage room. The two transfer amounts
+  explicitly distinguish what Collect will move and what remains banked.
+  Full, partial, empty, blocked and retained-surplus states are separate. Dark
+  Elixir retains its Town Hall 7 gate, but a legacy nonzero balance below the
+  gate is visible rather than silently omitted. The capacity meter's accessible
+  value clamps to its valid range and its text reports actual surplus.
+- Collect is enabled only when at least one banked resource can actually move.
+  The UI and model share a whole-unit transfer calculation. Fractional free
+  room below one unit no longer consumes part of a banked resource, which
+  could previously produce a non-integer Treasury value rejected by save
+  validation. All ordinary integer collection, resource and Clan War Wealth
+  amounts are unchanged. Actual collection creates a receipt and focuses its
+  heading; the current balances remain separately visible.
+- The next Star Bonus preview shows current-player reward, fitting amount
+  and discarded amount for each resource, including the live boost/cooldown.
+  It explains that deposit overflow is lost while collection leftovers stay
+  banked, and ore goes to the Blacksmith. View Star Bonus opens the existing
+  Achievements card and returns to this Treasury state. View village storages
+  opens the existing filtered Buildings directory. The locked, missing and
+  constructing Castle routes point to progression, Shop or Locate; a running
+  Castle upgrade does not disable an already available Treasury. Previously
+  banked loot remains visible when the Castle itself is unavailable.
+- The balance, transfer and bonus previews and Collect eligibility update
+  without replacing mounted controls. Footer and Close stay reachable on
+  narrow portrait and short landscape viewports.
+
+**Verified:** 184 states × five viewport sizes (920 before/after presentations),
+1,840 baseline and 3,680 final control observations. The 920 undersized Close
+observations fell to zero; all final controls fit with no horizontal overflow.
+The 50 focused unit tests compare all 18 Town Hall transfer and deposit quotes,
+ordinary and boosted bonuses, legacy/empty/blocked/partial and fractional-room
+states with the actual model. The browser suite executes every Town Hall's
+collection and receipt, live room changes, boosted deposit and expiry through
+Achievements, storage and facility routes, and the existing boosted, ladder
+and stacked-bonus cases. All eight focused Chromium browser cases, strict/test
+typechecking and Markdown link validation passed. Evidence is in
+`output/ui-page-iterations/30-treasury/`.
+Exact original-client visual and full-text parity remain unverified; this is
+the authored Crown & Clan UI. The production build was not rerun.
+
+Commit: `Refine Treasury transfer previews, receipts and bonus navigation`.
+
+**Next:** 31 — Treasure purchase confirmation.

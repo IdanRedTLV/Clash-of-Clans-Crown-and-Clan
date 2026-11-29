@@ -184,6 +184,7 @@ import {
   townHallBoostHours,
   TREASURY_RESOURCES,
   treasuryCapacity,
+  treasuryTransfer,
   type StarBonus,
   type StarBonusReward,
   type Treasury,
@@ -4842,13 +4843,12 @@ export class GameModel {
    */
   collectTreasury() {
     if (this.battle || !this.clanCastle) return false;
-    const treasury = { ...this.treasury },
-      moved = emptyTreasury();
-    for (const k of TREASURY_RESOURCES) {
-      moved[k] = Math.min(treasury[k], Math.max(0, this.resourceCap(k) - this.state[k]));
-      treasury[k] -= moved[k];
-      this.state[k] += moved[k];
-    }
+    const { moved, remaining: treasury } = treasuryTransfer(this.treasury, this.state, {
+      gold: this.resourceCap('gold'),
+      elixir: this.resourceCap('elixir'),
+      dark: this.resourceCap('dark'),
+    });
+    for (const k of TREASURY_RESOURCES) this.state[k] += moved[k];
     const total = moved.gold + moved.elixir + moved.dark;
     if (!total) {
       this.notify(

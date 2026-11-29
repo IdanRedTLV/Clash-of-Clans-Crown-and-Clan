@@ -29,6 +29,18 @@ The same import reads the Town Hall upgrade boost: `TH_UPGRADE_STAR_BONUS_BOOST_
 
 Not included: Clan War, Clan War League and Clan Games deposits, Clan Perk sizes, and the 3% an attacker steals from the Treasury, because nobody attacks this village.
 
+## Interface
+
+The Treasury shows the actual bank and village storage capacity separately,
+including the full transfer quote and the amount that will stay banked. The
+same whole-unit calculation drives Collect; a fractional remainder of free
+storage cannot consume part of a banked unit. The receipt reports the actual
+completed transfer. The next Star Bonus estimate distinguishes the amount
+accepted into the bank from deposit overflow, and the live boost/availability
+and storage links lead to Achievements and the Buildings directory. See the
+[page-level Treasury audit](UI-PAGE-ITERATIONS.md#30--treasury) for tested
+Town Hall, facility, legacy and collection states.
+
 ## Tests
 
 `tests/treasury.test.ts` checks:

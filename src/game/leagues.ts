@@ -61,6 +61,18 @@ export function treasuryCapacity(townhall: number): Treasury {
     row = tiers[Math.min(tiers.length, Math.max(1, Math.floor(townhall) || 1)) - 1];
   return { gold: row.gold, elixir: row.elixir, dark: row.dark };
 }
+/** Whole-unit transfer quote. Fractional room cannot consume part of a banked resource. */
+export function treasuryTransfer(held: Treasury, storage: Treasury, capacity: Treasury) {
+  const room = emptyTreasury(),
+    moved = emptyTreasury(),
+    remaining = emptyTreasury();
+  for (const k of TREASURY_RESOURCES) {
+    room[k] = Math.max(0, Math.floor(capacity[k] - storage[k]));
+    moved[k] = Math.min(held[k], room[k]);
+    remaining[k] = held[k] - moved[k];
+  }
+  return { room, moved, remaining };
+}
 export const validTreasury = (value: unknown): value is Treasury => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const held = value as Record<string, unknown>;

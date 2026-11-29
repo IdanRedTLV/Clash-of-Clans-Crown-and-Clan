@@ -334,7 +334,8 @@ import {
   saveGame,
   MAX_SAVE_FILE_BYTES,
 } from '../game/save';
-import { STAR_BONUS_STARS, TOWN_HALL_BOOST_MULTIPLIER, TREASURY_RESOURCES } from '../game/leagues';
+import { STAR_BONUS_STARS, TOWN_HALL_BOOST_MULTIPLIER, TREASURY_RESOURCES, type Treasury } from '../game/leagues';
+import { TREASURY_DARK_TOWN_HALL, TREASURY_NAMES, treasuryView } from './treasury-view';
 import { icon, resource, coin, elixir, gem } from './icons';
 import { applyMotionPreference } from './motion';
 import { offlineStatus, retryOfflineWarm, watchOfflineStatus } from '../offline';
@@ -435,6 +436,7 @@ const PANEL_DETAIL_LINKS: Partial<Record<NonNullable<Panel>, readonly NonNullabl
   builders: ['heroes', 'buildings'],
   heroes: ['blacksmith', 'pets'],
   journey: ['heroes', 'blacksmith', 'magic-items', 'progression'],
+  treasury: ['achievements', 'buildings', 'progression'],
   achievements: ['starter'],
   'magic-items': ['trader', 'buildings', 'research', 'heroes', 'pets'],
   trader: ['trader-equipment', 'magic-items', 'blacksmith', 'progression'],
@@ -1883,6 +1885,7 @@ export class HUD {
     if (previous && !this.model.battle) this.restorePanel(previous);
   }
   private show(panel: Panel, returning = false) {
+    if (panel === 'treasury' && this.panel !== panel && !returning) this.treasuryReceipt = undefined;
     if (panel === 'progression' && this.panel !== panel && !returning) this.progressionJump = 0;
     if (panel === 'research' && this.panel !== panel && !returning)
       this.researchFilter = { open: false, query: '', family: 'all' };
@@ -2636,8 +2639,38 @@ export class HUD {
       case 'starter':
         this.show('starter');
         break;
-      case 'treasury-collect':
-        this.model.collectTreasury();
+      case 'treasury-collect': {
+        const moved = m.collectTreasury();
+        if (moved && this.panel === 'treasury')
+          this.treasuryReceipt = { moved, remaining: { ...m.treasury } };
+        this.render();
+        if (this.panel === 'treasury') {
+          const heading = this.modalEl.querySelector<HTMLElement>(
+            moved ? '#treasury-receipt-heading' : '[data-treasury-summary-heading]',
+          );
+          heading?.scrollIntoView({ block: 'nearest' });
+          heading?.focus({ preventScroll: true });
+        }
+        break;
+      }
+      case 'treasury-storage':
+        if (this.panel === 'treasury') {
+          this.openBuildingList();
+          this.buildingListFilter.query = 'Storage';
+          this.patchBuildingListFilter(true);
+        }
+        break;
+      case 'treasury-bonus':
+        if (this.panel === 'treasury') {
+          this.show('achievements');
+          const card = this.modalEl.querySelector<HTMLElement>('.star-bonus');
+          card?.scrollIntoView({ block: 'start' });
+          const target =
+            card?.querySelector<HTMLElement>('[data-action="star-bonus"]:enabled') ||
+            card?.querySelector<HTMLElement>('.star-bonus-head');
+          if (target && !target.matches('button')) target.tabIndex = -1;
+          target?.focus({ preventScroll: true });
+        }
         break;
       case 'trader':
         this.show('trader');
@@ -6868,20 +6901,148 @@ export class HUD {
     return `<div class="modal-body confirm-body shortfall-body"><p class="confirm-line">${resource(offer.resource)} ${html(GEM_TEXTS.text.replace('<count>', n(offer.missing)).replace('<resource>', name))}</p><p class="gem-balance">You have ${gem} <b>${n(m.state.gems)}</b> gems</p>${short ? `<p class="ore-insufficient">${html(GEM_TEXTS.notEnoughGems)}. Earn more by clearing obstacles and completing achievements.</p>` : ''}<div class="confirm-actions">${button('close', html(GEM_TEXTS.cancel), 'game-btn stone')}${button('shortfall-buy', `${gem} ${n(offer.gems)}`, 'game-btn green', `${short ? 'disabled' : ''} aria-label="Buy ${n(offer.missing)} ${name} for ${n(offer.gems)} gems"`)}</div></div>`;
   }
   /** The Trader's Weekly Deals: the free one, then this week's Gem offers. */
-  /** The Clan Castle's Treasury: what it holds against its Town Hall size, and collection. */
+  private treasuryReceipt?: { moved: Treasury; remaining: Treasury };
+  private treasuryCollectionNote(view: ReturnType<typeof treasuryView>) {
+    return view.state === 'empty'
+      ? 'The Treasury is empty.'
+      : view.state === 'blocked'
+        ? 'None of the banked loot fits in your village storages. Make room before collecting.'
+        : view.state === 'unavailable'
+          ? view.gate === 'ready'
+            ? 'Return to your village to collect.'
+            : 'A completed Clan Castle is needed to collect.'
+          : view.state === 'partial'
+            ? 'Collect what fits now. The rest stays in the Treasury.'
+            : 'All banked resources fit in your village storages.';
+  }
+  private treasuryRowState(row: ReturnType<typeof treasuryView>['rows'][number]) {
+    return row.over
+      ? 'Retained surplus'
+      : row.full
+        ? 'Treasury full'
+        : row.held
+          ? 'Banked'
+          : 'Empty';
+  }
+  private treasuryBonus(view: ReturnType<typeof treasuryView>) {
+    return `<section class="treasury-bonus-section"><header><h2>${icon('Star', 17)} Star Bonus</h2><small data-treasury-bonus-status>${Math.min(this.model.starBonus.stars, STAR_BONUS_STARS)}/${STAR_BONUS_STARS} stars · ${html(this.starBonusStatus())}</small></header><p class="treasury-boost" data-treasury-boost ${view.boostLeft ? '' : 'hidden'}>${icon('Zap', 14)} ${TOWN_HALL_BOOST_MULTIPLIER}× Town Hall boost · <b data-treasury-boost-time>${time(view.boostLeft)}</b> left</p>${view.gate === 'ready' ? `<p>Next payout estimate at the current league and boost. Banked loot that does not fit in the Treasury is lost; collection leftovers are retained.</p><div class="treasury-bonus-grid">${view.rows.map((row) => `<div data-treasury-bonus-resource="${row.kind}"><b>${resource(row.kind)} ${row.name}</b><small>Reward <strong data-bonus-reward>${n(row.bonus)}</strong></small><small>Fits <strong data-bonus-fit>${n(row.bonusFit)}</strong></small><small>Lost <strong data-bonus-lost>${n(row.bonusLost)}</strong></small></div>`).join('')}</div><p>Ore rewards go to the Blacksmith, not the Treasury.</p>` : '<p>Until the Clan Castle is built, the Star Bonus pays into village storages instead. Ore goes to the Blacksmith.</p>'}${button('treasury-bonus', 'View Star Bonus', 'game-btn blue')}</section>`;
+  }
+  private patchTreasury() {
+    const m = this.model,
+      body = this.modalEl.querySelector<HTMLElement>('.treasury-body');
+    if (!body) return;
+    const view = treasuryView(m),
+      rows = view.rows.filter((row) => row.visible);
+    if (
+      body.dataset.treasuryGate !== view.gate ||
+      body.dataset.treasuryRows !== rows.map((row) => row.kind).join(',') ||
+      (view.gate !== 'ready' && body.dataset.treasuryAny !== String(view.any))
+    ) {
+      this.scheduleRender();
+      return;
+    }
+    body.dataset.collectionState = view.state;
+    setText(this.modalEl.querySelector('[data-treasury-townhall]'), String(view.townhall));
+    setText(this.modalEl.querySelector('[data-treasury-full-count]'), String(view.full));
+    setText(
+      this.modalEl.querySelector('[data-treasury-full-label]'),
+      view.full === 1 ? 'resource full' : 'resources full',
+    );
+    setText(
+      this.modalEl.querySelector('[data-treasury-castle-level]'),
+      String(view.castle?.level ?? 0),
+    );
+    for (const row of view.rows) {
+      const card = body.querySelector<HTMLElement>(`[data-treasury="${row.kind}"]`);
+      if (card) {
+        card.classList.toggle('full', row.full);
+        setText(
+          card.querySelector('[data-treasury-balance]'),
+          `${n(row.held)} / ${n(row.capacity)}`,
+        );
+        setText(card.querySelector('[data-treasury-row-status]'), this.treasuryRowState(row));
+        setText(card.querySelector('[data-treasury-room]'), n(row.bankRoom));
+        setText(
+          card.querySelector('[data-treasury-over]'),
+          row.over ? `${n(row.over)} above current Treasury capacity.` : '',
+        );
+        setText(
+          card.querySelector('[data-storage-balance]'),
+          `${n(row.storage)} / ${n(row.storageCap)}`,
+        );
+        setText(card.querySelector('[data-storage-room]'), n(row.storageRoom));
+        setText(card.querySelector('[data-treasury-move]'), n(row.move));
+        setText(card.querySelector('[data-treasury-remain]'), n(row.remain));
+        const bar = card.querySelector<HTMLElement>('[data-treasury-bar]');
+        if (!!bar !== !!row.capacity) this.scheduleRender();
+        else if (bar) {
+          bar.setAttribute('aria-valuemax', String(row.capacity));
+          bar.setAttribute('aria-valuenow', String(Math.min(row.held, row.capacity)));
+          bar.setAttribute('aria-valuetext', `${n(row.held)} of ${n(row.capacity)} ${row.name}`);
+          const fill = bar.querySelector<HTMLElement>('i');
+          if (fill)
+            fill.style.width = `${row.capacity ? Math.min(100, (row.held / row.capacity) * 100) : 0}%`;
+        }
+      }
+      setText(body.querySelector(`[data-treasury-retained="${row.kind}"]`), n(row.held));
+      const bonus = body.querySelector<HTMLElement>(`[data-treasury-bonus-resource="${row.kind}"]`);
+      setText(bonus?.querySelector('[data-bonus-reward]'), n(row.bonus));
+      setText(bonus?.querySelector('[data-bonus-fit]'), n(row.bonusFit));
+      setText(bonus?.querySelector('[data-bonus-lost]'), n(row.bonusLost));
+      bonus?.classList.toggle('loss', row.bonusLost > 0);
+    }
+    setText(
+      body.querySelector('[data-treasury-bonus-status]'),
+      `${Math.min(m.starBonus.stars, STAR_BONUS_STARS)}/${STAR_BONUS_STARS} stars · ${this.starBonusStatus()}`,
+    );
+    body.querySelector('[data-treasury-boost]')?.toggleAttribute('hidden', !view.boostLeft);
+    setText(body.querySelector('[data-treasury-boost-time]'), time(view.boostLeft));
+    const note = this.treasuryCollectionNote(view);
+    setText(this.modalEl.querySelector('[data-treasury-collection-note]'), note);
+    const collect = this.modalEl.querySelector<HTMLButtonElement>(
+      '[data-action="treasury-collect"]',
+    );
+    if (collect) {
+      const focused = document.activeElement === collect;
+      collect.disabled = !view.canCollect;
+      collect.classList.toggle('green', view.canCollect);
+      collect.classList.toggle('stone', !view.canCollect);
+      collect.setAttribute('aria-description', note);
+      if (focused && collect.disabled)
+        this.modalEl
+          .querySelector<HTMLElement>('[data-treasury-summary-heading]')
+          ?.focus({ preventScroll: true });
+    }
+  }
+  /** The Clan Castle's bank, exact storage transfer and next deposit preview. */
   private treasury() {
     const m = this.model,
-      held = m.treasury,
-      capacity = m.treasuryCapacity;
-    const names = { gold: 'Gold', elixir: 'Elixir', dark: 'Dark Elixir' } as const;
-    const rows = TREASURY_RESOURCES.filter((k) => capacity[k] > 0)
-      .map((k) => {
-        const share = Math.min(100, (held[k] / capacity[k]) * 100);
-        return `<div class="treasury-row${held[k] >= capacity[k] ? ' full' : ''}" data-treasury="${k}">${resource(k)}<div><b>${names[k]}</b><span class="journey-bar" role="progressbar" aria-label="${names[k]} in the Treasury" aria-valuemin="0" aria-valuemax="${capacity[k]}" aria-valuenow="${held[k]}"><i style="width:${share}%"></i></span></div><small>${n(held[k])} / ${n(capacity[k])}</small></div>`;
-      })
+      view = treasuryView(m),
+      rows = view.rows.filter((row) => row.visible),
+      receipt = this.treasuryReceipt;
+    const actions = `<footer class="modal-footer treasury-footer"><p data-treasury-collection-note>${html(this.treasuryCollectionNote(view))}</p>${button('treasury-collect', `${icon('Download', 16)} Collect`, `game-btn ${view.canCollect ? 'green' : 'stone'}`, `${view.canCollect ? '' : 'disabled'} aria-description="${html(this.treasuryCollectionNote(view))}" aria-label="Collect all resources that fit in village storages"`)}</footer>`;
+    const bodyAttributes = `data-treasury-gate="${view.gate}" data-treasury-rows="${rows.map((r) => r.kind).join(',')}" data-treasury-any="${view.any}" data-collection-state="${view.state}"`;
+    if (view.gate !== 'ready') {
+      const building = view.building;
+      return `<div class="modal-body treasury-body" ${bodyAttributes}><section class="treasury-gate"><span class="helper-glyph">${icon('Landmark', 30)}</span><h2 tabindex="-1" data-treasury-summary-heading>${view.gate === 'constructing' ? 'Clan Castle under construction' : 'Treasury unavailable'}</h2><p>${view.gate === 'constructing' ? `Finish the Clan Castle to access the Treasury.${building?.upgradeEnd ? ` Time left: <b data-upgrade="${building.id}">${time((building.upgradeEnd - m.clock) / 1000)}</b>.` : ''}` : view.gate === 'locked' ? `The Clan Castle becomes available at Town Hall ${view.unlock}. Your Town Hall is level <span data-treasury-townhall>${m.townhallLevel}</span>.` : 'Build the Clan Castle to bank and collect bonus loot.'}</p>${view.gate === 'constructing' && building ? button(`select-building:${building.id}`, 'Locate Clan Castle', 'game-btn blue') : view.gate === 'locked' ? button('progression', 'Town Hall progression', 'game-btn blue') : button('shop:Army', 'Open Shop', 'game-btn blue')}${view.any ? `<div class="treasury-retained"><b>Previously banked resources remain saved until the castle is available.</b>${view.rows.map((row) => `<span>${resource(row.kind)} ${row.name}: <b data-treasury-retained="${row.kind}">${n(row.held)}</b></span>`).join('')}</div>` : ''}</section>${this.treasuryBonus(view)}</div>${actions}`;
+    }
+    const cards = rows
+      .map(
+        (row) =>
+          `<section class="treasury-row${row.full ? ' full' : ''}" data-treasury="${row.kind}"><header>${resource(row.kind)}<b>${row.name}</b><small data-treasury-row-status>${this.treasuryRowState(row)}</small></header><div class="treasury-bank"><div><small>Treasury balance</small><b data-treasury-balance>${n(row.held)} / ${n(row.capacity)}</b></div>${row.capacity ? `<span class="journey-bar" role="progressbar" data-treasury-bar aria-label="${row.name} in the Treasury" aria-valuemin="0" aria-valuemax="${row.capacity}" aria-valuenow="${Math.min(row.held, row.capacity)}" aria-valuetext="${n(row.held)} of ${n(row.capacity)} ${row.name}"><i style="width:${Math.min(100, (row.held / row.capacity) * 100)}%"></i></span>` : ''}<small>Treasury room: <b data-treasury-room>${n(row.bankRoom)}</b></small><small class="treasury-over" data-treasury-over>${row.over ? `${n(row.over)} above current Treasury capacity.` : ''}</small></div><div class="treasury-storage"><span>Village storage <b data-storage-balance>${n(row.storage)} / ${n(row.storageCap)}</b></span><span>Room <b data-storage-room>${n(row.storageRoom)}</b></span></div><div class="treasury-transfer"><div><small>Collect now</small><b data-treasury-move>${n(row.move)}</b></div><div><small>Stays banked</small><b data-treasury-remain>${n(row.remain)}</b></div></div></section>`,
+      )
       .join('');
-    const any = TREASURY_RESOURCES.some((k) => held[k] > 0);
-    return `<div class="modal-body treasury-body">${rows}<p class="treasury-note">The Star Bonus is banked here. Collecting moves everything at once; whatever your storages cannot hold stays in the Treasury. Without a clan, its size follows your Town Hall.</p></div><footer class="modal-footer">${button('treasury-collect', `${icon('Download', 16)} Collect`, 'game-btn green', any ? '' : 'disabled')}<span>Town Hall ${m.townhall?.level ?? 1} Treasury</span></footer>`;
+    const result = receipt
+      ? `<section class="treasury-receipt"><h2 id="treasury-receipt-heading" tabindex="-1">Last collection</h2><p>Actual amounts transferred and left at collection.</p><div>${TREASURY_RESOURCES.filter(
+          (k) => receipt.moved[k] || receipt.remaining[k],
+        )
+          .map(
+            (k) =>
+              `<p>${resource(k)} <b>${TREASURY_NAMES[k]}</b> · <strong data-receipt-moved="${k}">${n(receipt.moved[k])}</strong> collected · <strong data-receipt-remained="${k}">${n(receipt.remaining[k])}</strong> left</p>`,
+          )
+          .join('')}</div></section>`
+      : '';
+    return `<section class="treasury-summary"><div><b tabindex="-1" data-treasury-summary-heading>Town Hall <span data-treasury-townhall>${view.townhall}</span> Treasury</b><small>Clan Castle level <span data-treasury-castle-level>${view.castle!.level}</span>${view.castle!.upgradeEnd ? ` · Upgrading · <span data-upgrade="${view.castle!.id}">${time((view.castle!.upgradeEnd - m.clock) / 1000)}</span> left` : ''}</small></div><span><b data-treasury-full-count>${view.full}</b> <span data-treasury-full-label>${view.full === 1 ? 'resource full' : 'resources full'}</span></span></section><div class="modal-body treasury-body" ${bodyAttributes}>${result}${cards}${view.townhall < TREASURY_DARK_TOWN_HALL && !view.rows.find((r) => r.kind === 'dark')!.visible ? `<p class="treasury-note">Dark Elixir Treasury capacity unlocks at Town Hall ${TREASURY_DARK_TOWN_HALL}.</p>` : ''}<p class="treasury-note">Treasury capacity follows your Town Hall. Collect transfers all resources that fit into village storages at once.</p>${button('treasury-storage', 'View village storages', 'game-btn stone')}${this.treasuryBonus(view)}</div>${actions}`;
   }
   private focusTraderDeal(id: string) {
     const card = this.modalEl.querySelector<HTMLElement>(`[data-deal="${id}"]`);
@@ -10868,6 +11029,7 @@ export class HUD {
     if (this.panel === 'magic-items') this.patchMagicItems();
     if (this.panel === 'trader') this.patchTrader();
     if (this.panel === 'trader-equipment') this.patchEpicShop();
+    if (this.panel === 'treasury') this.patchTreasury();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();
