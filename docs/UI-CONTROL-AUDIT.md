@@ -113,3 +113,6 @@ client screen was pixel-matched. Conditional gameplay commands have their own
 specialist tests; source-only families are not represented as runtime clicks.
 This is a repeatable page/control contract for the web game, rather than a
 reconstruction of unrecorded native widgets or wording.
+
+The subsequent focused [page-by-page iteration queue](UI-PAGE-ITERATIONS.md)
+tracks one surface at a time, with its own corrections and verification.

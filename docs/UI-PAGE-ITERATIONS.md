@@ -1,0 +1,97 @@
+# Page-by-page UI alignment iterations
+
+This is the durable queue for the one-page-at-a-time continuation of the
+[UI control audit](UI-CONTROL-AUDIT.md). Each iteration opens one surface,
+checks all of its controls, labels, state feedback, reachability and phone /
+landscape layout, makes any necessary corrections, runs focused verification,
+and records the commit. Conditional states of the same page are part of that
+page's review. A page that only passed the earlier broad inventory is still
+pending in this more detailed pass.
+
+Evidence comes from the existing [REA findings](REA-FIDELITY-AUDIT.md) and the
+web simulation. Requirements and state behavior are grounded in retained data;
+visual treatments and wording remain an authored Crown & Clan interface. No
+unverified native screen is described as an exact match.
+
+## Queue
+
+| # | Surface | Status |
+| --- | --- | --- |
+| 01 | Home village HUD (profile, Town Hall, builders, currency, navigation, camera, Collect, Shop, Army, Attack) | Complete |
+| 02 | First-session coach and tutorial overlay | Pending |
+| 03 | Shop drawer — all seven category tabs and purchase/merge tile states | Pending |
+| 04 | Army drawer — every troop/spell family, filters, shortcuts and preparation states | Pending |
+| 05 | Selected building controls — all building kinds, upgrade and mode states | Pending |
+| 06 | Obstacle and decoration context controls | Pending |
+| 07 | Placement and move previews, cancel/error states | Pending |
+| 08 | Edit village mode, wall rows, undo/redo | Pending |
+| 09 | Buildings list | Pending |
+| 10 | Building details | Pending |
+| 11 | Builders | Pending |
+| 12 | Town Hall progression | Pending |
+| 13 | Laboratory | Pending |
+| 14 | Troop details | Pending |
+| 15 | Spell details | Pending |
+| 16 | Quick armies | Pending |
+| 17 | Cookbook | Pending |
+| 18 | Recipe confirmation | Pending |
+| 19 | Defense merge details | Pending |
+| 20 | Defense merge review | Pending |
+| 21 | Hero Hall | Pending |
+| 22 | Hero Equipment / Blacksmith | Pending |
+| 23 | Pet House | Pending |
+| 24 | Hero's Journey | Pending |
+| 25 | Helper Hut | Pending |
+| 26 | Crafting Station | Pending |
+| 27 | Magic items | Pending |
+| 28 | Weekly Deals | Pending |
+| 29 | Epic Equipment | Pending |
+| 30 | Treasury | Pending |
+| 31 | Treasure purchase confirmation | Pending |
+| 32 | Resource shortfall confirmation | Pending |
+| 33 | Achievements / Star Bonus | Pending |
+| 34 | Starter Pass | Pending |
+| 35 | Campaign | Pending |
+| 36 | Scout village preview | Pending |
+| 37 | Practice siege cargo | Pending |
+| 38 | Battle scouting HUD | Pending |
+| 39 | Live battle / deployment HUD | Pending |
+| 40 | Surrender confirmation | Pending |
+| 41 | Battle results | Pending |
+| 42 | Battle Log | Pending |
+| 43 | Replay transport | Pending |
+| 44 | Saved layouts | Pending |
+| 45 | Settings | Pending |
+| 46 | Backup import review | Pending |
+| 47 | How to play | Pending |
+| 48 | Startup, recovery and offline/update prompts | Pending |
+
+## Iteration log
+
+### 01 — Home village HUD
+
+The previous gallery showed tiny capacity captions, an ambiguous help chip, and
+an Army management launcher that was difficult to identify when the scrollable
+roster filled the screen. This pass keeps Town Hall information in the profile
+on compact viewports, names the trophy/achievement and guide destinations,
+labels the Campaign Map, and makes the existing Army button explicitly
+**Manage** with its actual housing count. Resource capacity captions are larger
+and high balances are fitted without abbreviating or changing their values.
+The builder status highlights a fully occupied workforce. Collect has a stable
+ready/waiting/storage-blocked indicator and accessible description calculated
+from completed producers and real free storage, including partial collection.
+The button remains actionable when blocked so the model can explain why.
+The camera, Shop, Attack, troop cards and their established touch targets retain
+their existing behavior; the profile, all HUD launch points and collection
+transition were included in the page review.
+
+**Verified:** five targeted unit tests; 12 Chromium browser regressions,
+including starter/developed HUD geometry at all 19 existing viewport sizes,
+large wallet text and Army entry at four sizes, live collection and blocked
+storage, resource meter updates, Army shortcuts, and portrait/landscape touch
+probes. TypeScript and documentation links passed. The focused screenshots
+are in `output/ui-page-iterations/01-village/`. No new source assets or
+simulation rules were added. The production build was not rerun for this
+individual iteration. Commit: `Refine village HUD labels and collection feedback`.
+
+**Next:** 02 — First-session coach and tutorial overlay.

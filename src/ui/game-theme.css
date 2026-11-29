@@ -958,3 +958,70 @@
     text-align: center;
   }
 }
+
+/* Village: keep the actual Town Hall, currency capacity and management entry
+   legible without competing with the field or replacing exact balances. */
+.player-info .eyebrow {
+  letter-spacing: 0.9px;
+}
+.resource-topline {
+  letter-spacing: 0.1px;
+  text-shadow:
+    0 1px 2px #172922,
+    0 0 3px #172922;
+}
+.resource-amount[data-wallet-size='wide'] {
+  font-size: 21px;
+}
+.resource-amount[data-wallet-size='long'] {
+  font-size: 17px;
+}
+.army-label .army-manage-label {
+  font-family: 'Clash Text', sans-serif;
+  font-weight: 800;
+  font-size: 9px;
+  letter-spacing: 0;
+  color: var(--ui-on-dark-muted);
+}
+.status-chips [data-builder-state='busy'] {
+  border-color: #bf8048;
+}
+.status-chips [data-builder-state='busy'] svg {
+  color: #ffce82;
+}
+.collect-btn .collect-label {
+  position: relative;
+}
+.collect-btn .collect-label::after {
+  content: '';
+  position: absolute;
+  right: -6px;
+  top: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #a7d789;
+  border: 1px solid #172922;
+  pointer-events: none;
+}
+.collect-btn[data-collect-state='waiting'] .collect-label::after {
+  display: none;
+}
+.collect-btn[data-collect-state='blocked'] .collect-label::after {
+  background: #ffc07b;
+}
+@media (max-width: 700px), (max-height: 600px) and (min-aspect-ratio: 4/3) {
+  .resource-topline {
+    font-size: 8px;
+    top: -11px;
+  }
+  .resource-amount[data-wallet-size='wide'] {
+    font-size: 15px;
+  }
+  .resource-amount[data-wallet-size='long'] {
+    font-size: 12px;
+  }
+  .army-label .army-manage-label {
+    font-size: 8px;
+  }
+}

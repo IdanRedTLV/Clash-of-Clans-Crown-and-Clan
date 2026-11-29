@@ -1,4 +1,4 @@
-import { capacityPresentation, deploymentCardState, shopOrder } from './hud-state';
+import { capacityPresentation, collectionPresentation, deploymentCardState, shopOrder } from './hud-state';
 import { buildingPortrait } from './building-portrait-art';
 import { heroRosterIcon, rosterIcon } from './roster-art';
 import { eternalTomeRemaining } from './eternal-tome-feedback';
@@ -813,6 +813,7 @@ type LiveRefs = {
   deployLabel: HTMLElement | null;
   scoutingHint: HTMLElement | null;
   resources: HTMLElement[];
+  collectButton: HTMLElement | null;
   storageMeters: { kind: GemResource; bar: HTMLElement; fill: HTMLElement; topline: HTMLElement }[];
   obstacleTimes: HTMLElement[];
   upgrades: HTMLElement[];
@@ -3729,11 +3730,38 @@ export class HUD {
     const { state } = capacityPresentation(amount, capacity);
     return `${n(amount)} of ${n(capacity)} ${GEM_TEXTS[kind]}${state === 'over-capacity' ? ' (over capacity)' : state === 'unavailable' ? ' (no storage)' : ''}`;
   }
+  private collectPresentation() {
+    const m = this.model;
+    const stored = { gold: 0, elixir: 0, dark: 0 };
+    for (const b of m.state.buildings) {
+      const kind = producedResource(b.kind);
+      if (kind && !b.upgradeEnd && b.stored >= 1) stored[kind] += Math.floor(b.stored);
+    }
+    const view = collectionPresentation(stored, m.state, {
+      gold: stored.gold ? m.resourceCap('gold') : 0,
+      elixir: stored.elixir ? m.resourceCap('elixir') : 0,
+      dark: stored.dark ? m.resourceCap('dark') : 0,
+    });
+    const summary = (['gold', 'elixir', 'dark'] as const)
+      .filter((kind) => view.amounts[kind] > 0)
+      .map((kind) => `${n(view.amounts[kind])} ${GEM_TEXTS[kind]}`)
+      .join(', ');
+    const description = view.state === 'ready'
+      ? `${summary} ready to collect${view.blocked ? '; some resources cannot fit in storage' : ''}`
+      : view.state === 'blocked'
+        ? 'Resources are waiting, but storage is full or missing'
+        : 'No resources ready to collect yet';
+    return { state: view.state, description };
+  }
+  private walletAmountClass(amount: number) {
+    const length = n(amount).length;
+    return length > 10 ? 'long' : length >= 9 ? 'wide' : 'normal';
+  }
   private resourceBar(kind: GemResource | 'gems') {
     const m = this.model,
       amount = m.state[kind];
     if (kind === 'gems')
-      return `<div class="resource-bar gems" data-state="balance"><div class="resource-topline">Gems</div><span class="resource-amount" data-resource="gems">${n(amount)}</span>${gem}<button class="resource-plus gems-earn" data-action="achievements" aria-label="Earn gems from achievements" title="Earn gems from achievements">${icon('Trophy', 15)}</button></div>`;
+      return `<div class="resource-bar gems" data-state="balance"><div class="resource-topline">Gems</div><span class="resource-amount" data-resource="gems" data-wallet-size="${this.walletAmountClass(amount)}">${n(amount)}</span>${gem}<button class="resource-plus gems-earn" data-action="achievements" aria-label="Earn gems from achievements" title="Earn gems from achievements">${icon('Trophy', 15)}</button></div>`;
     const capacity = m.resourceCap(kind);
     const view = capacityPresentation(amount, capacity);
     const full = capacity > 0 && amount >= capacity;
@@ -3741,16 +3769,17 @@ export class HUD {
       capacity > 0
         ? `role="progressbar" aria-label="${GEM_TEXTS[kind]} storage" aria-valuemin="0" aria-valuemax="${capacity}" aria-valuenow="${view.meterValue}" aria-valuetext="${this.storageDescription(kind, amount, capacity)}"`
         : 'aria-hidden="true"';
-    return `<div class="resource-bar ${kind}${full ? ' full' : ''}" data-storage-meter="${kind}" data-state="${view.state}"><div class="resource-fill" style="transform:${fillScale(view.percent)}" ${meter}></div><div class="resource-topline">${GEM_TEXTS[kind]} · ${capacity ? `Max: ${n(capacity)}` : 'No storage'}</div><span class="resource-amount" data-resource="${kind}">${n(amount)}</span>${resource(kind)}<button class="resource-plus" data-action="resource-shop:${kind}" aria-label="Open Treasure for ${GEM_TEXTS[kind]}" title="Open Treasure for ${GEM_TEXTS[kind]}">+</button></div>`;
+    return `<div class="resource-bar ${kind}${full ? ' full' : ''}" data-storage-meter="${kind}" data-state="${view.state}"><div class="resource-fill" style="transform:${fillScale(view.percent)}" ${meter}></div><div class="resource-topline">${GEM_TEXTS[kind]} · ${capacity ? `Max: ${n(capacity)}` : 'No storage'}</div><span class="resource-amount" data-resource="${kind}" data-wallet-size="${this.walletAmountClass(amount)}">${n(amount)}</span>${resource(kind)}<button class="resource-plus" data-action="resource-shop:${kind}" aria-label="Open Treasure for ${GEM_TEXTS[kind]}" title="Open Treasure for ${GEM_TEXTS[kind]}">+</button></div>`;
   }
   private homeHUD() {
     const m = this.model,
       s = m.state;
     if (m.editing) return this.editHUD();
     const free = m.builders - m.busy;
+    const collection = this.collectPresentation();
     return `
- <header class="player-hud">${this.levelShield()}<div class="player-info"><div class="eyebrow">CHIEF'S VILLAGE</div><div class="player-name">Oakheart</div><button class="trophy-pill" data-action="achievements">${icon('Trophy', 17)} <b>${n(s.trophies)}</b> <span>${m.league.name}</span></button></div></header>
- <div class="village-status"><div class="brand">CROWN <span>&</span> CLAN</div><div class="status-chips"><button data-action="builders" aria-label="Builders: ${free} of ${m.builders} free">${icon('Hammer', 20)} <b>${free}/${m.builders}</b> <span>Builders</span></button><button data-action="help">${icon('ShieldCheck', 20)} <b>Village safe</b></button></div></div>
+ <header class="player-hud">${this.levelShield()}<div class="player-info"><div class="eyebrow">TOWN HALL ${m.townhallLevel}</div><div class="player-name">Oakheart</div><button class="trophy-pill" data-action="achievements" aria-label="${html(m.league.name)}, ${n(s.trophies)} trophies; open Achievements" title="${html(m.league.name)} · ${n(s.trophies)} trophies">${icon('Trophy', 17)} <b>${n(s.trophies)}</b> <span>${m.league.name}</span></button></div></header>
+ <div class="village-status"><div class="brand">CROWN <span>&</span> CLAN</div><div class="status-chips"><button data-action="builders" data-builder-state="${free === 0 ? 'busy' : free < m.builders ? 'working' : 'free'}" aria-label="Builders: ${free} of ${m.builders} free" title="${free} of ${m.builders} builders free">${icon('Hammer', 20)} <b>${free}/${m.builders}</b> <span>Builders</span></button><button data-action="help" aria-label="How to play" title="How to play">${icon('Info', 20)} <b>Village guide</b></button></div></div>
  <div class="resources">${(
    [
      'gold',
@@ -3761,13 +3790,13 @@ export class HUD {
  )
    .map((k) => this.resourceBar(k))
    .join('')}</div>
- <nav class="left-tools" aria-label="Village activities"><button class="square-btn" data-action="campaign" aria-label="Campaign map">${icon('Map', 29)}${NATIVE_CAMPAIGN.some((_, i) => !s.nativeCampaign?.stars[i] && this.model.campaignOpen(i) && !campaignPending(i)) ? '<span class="notification">!</span>' : ''}</button><button class="square-btn" data-action="achievements" aria-label="Achievements${this.awardsReady ? `, ${this.awardsReady} ready to claim` : ''}">${icon('Trophy', 27)}<span class="tool-label">Awards</span>${this.awardsReady ? `<span class="notification">${this.awardsReady}</span>` : ''}</button><button class="square-btn" data-action="edit" aria-label="Edit village layout">${icon('Pencil', 25)}<span class="tool-label">Edit</span></button><button class="square-btn" data-action="battle-log" aria-label="Battle log">${icon('ScrollText', 27)}<span class="tool-label">Log</span></button></nav>
- <div class="right-tools"><button class="square-btn small native-settings-btn" data-action="settings" aria-label="Settings"><img class="native-settings-art" src="/assets/hud-native/settings.png" width="67" height="69" alt="" draggable="false"></button><div class="camera-tools"><button data-action="zoom-in" aria-label="Zoom in">${icon('Plus', 20)}</button><button data-action="recenter" aria-label="Center village">${icon('LocateFixed', 18)}</button><button data-action="zoom-out" aria-label="Zoom out">${icon('Minus', 20)}</button></div></div>
+ <nav class="left-tools" aria-label="Village activities"><button class="square-btn" data-action="campaign" aria-label="Campaign map" title="Campaign map">${icon('Map', 29)}<span class="tool-label">Map</span>${NATIVE_CAMPAIGN.some((_, i) => !s.nativeCampaign?.stars[i] && this.model.campaignOpen(i) && !campaignPending(i)) ? '<span class="notification">!</span>' : ''}</button><button class="square-btn" data-action="achievements" aria-label="Achievements${this.awardsReady ? `, ${this.awardsReady} ready to claim` : ''}">${icon('Trophy', 27)}<span class="tool-label">Awards</span>${this.awardsReady ? `<span class="notification">${this.awardsReady}</span>` : ''}</button><button class="square-btn" data-action="edit" aria-label="Edit village layout">${icon('Pencil', 25)}<span class="tool-label">Edit</span></button><button class="square-btn" data-action="battle-log" aria-label="Battle log">${icon('ScrollText', 27)}<span class="tool-label">Log</span></button></nav>
+ <div class="right-tools"><button class="square-btn small native-settings-btn" data-action="settings" aria-label="Settings" title="Settings"><img class="native-settings-art" src="/assets/hud-native/settings.png" width="67" height="69" alt="" draggable="false"></button><div class="camera-tools"><button data-action="zoom-in" aria-label="Zoom in">${icon('Plus', 20)}</button><button data-action="recenter" aria-label="Center village">${icon('LocateFixed', 18)}</button><button data-action="zoom-out" aria-label="Zoom out">${icon('Minus', 20)}</button></div></div>
  <div class="village-caption"><span class="caption-line"></span> HOME VILLAGE <span class="caption-line"></span><small>Town Hall Level ${m.townhallLevel}</small></div>
  <div class="bottom-left"><button class="attack-btn" data-action="campaign"><img class="campaign-map-icon" src="/assets/hud-native/campaign.png" width="90" height="74" alt="" draggable="false"><span>Attack!</span><small>BATTLE MODES</small></button></div>
  <div class="bottom-center">${
    !m.selected && !m.placement && !this.drawerPanel
-     ? `<div class="army-label"><span>${icon('UsersRound', 16)} YOUR ARMY</span><button data-action="army" aria-label="Army housing: ${m.armySize + m.queuedSize} of ${m.capacity} spaces">${m.armySize + m.queuedSize}/${m.capacity} ${icon('ChevronRight', 14)}</button></div><div class="army-tray">${this.heroCard()}${TROOP_ORDER.filter(
+     ? `<div class="army-label"><span>${icon('UsersRound', 16)} ARMY</span><button data-action="army" aria-label="Manage Army: ${m.armySize + m.queuedSize} of ${m.capacity} housing spaces"><span class="army-manage-label">Manage</span> ${m.armySize + m.queuedSize}/${m.capacity} ${icon('ChevronRight', 14)}</button></div><div class="army-tray">${this.heroCard()}${TROOP_ORDER.filter(
          (k) => s.army[k] > 0,
        )
          .map((k) => this.troopCard(k, s.army[k], 'army'))
@@ -3780,7 +3809,7 @@ export class HUD {
        }<button class="train-add" data-action="army" aria-label="Train troops">${icon('Plus', 24)}<small>Train</small></button></div>`
      : ''
  }</div>
- <div class="bottom-right"><button class="collect-btn" data-action="collect">${coin}<span>Collect</span></button><button class="shop-btn ${this.drawerPanel === 'shop' ? 'open' : ''}" data-action="shop"><img class="native-shop-icon" src="/assets/hud-native/shop.png" width="104" height="83" alt="" draggable="false"><span>Shop</span></button></div>
+ <div class="bottom-right"><button class="collect-btn" data-action="collect" data-collect-state="${collection.state}" aria-label="Collect all resources" aria-description="${html(collection.description)}" title="${html(collection.description)}">${coin}<span class="collect-label">Collect</span></button><button class="shop-btn ${this.drawerPanel === 'shop' ? 'open' : ''}" data-action="shop"><img class="native-shop-icon" src="/assets/hud-native/shop.png" width="104" height="83" alt="" draggable="false"><span>Shop</span></button></div>
  ${this.coach()}
  <div class="control-hint">Drag to explore <span>·</span> Scroll to zoom <span>·</span> Click a building</div>`;
   }
@@ -6898,6 +6927,7 @@ export class HUD {
       deployLabel: this.hudEl.querySelector<HTMLElement>('.deploy-label'),
       scoutingHint: this.hudEl.querySelector<HTMLElement>('.prep-banner [role="status"]'),
       resources: all('[data-resource]'),
+      collectButton: one('.collect-btn'),
       storageMeters: all('[data-storage-meter]').map((bar) => ({
         kind: bar.dataset.storageMeter as GemResource,
         bar,
@@ -7116,8 +7146,20 @@ export class HUD {
       if (siegeCardsChanged) refs = this.liveRefs = this.collectLiveRefs();
       setText(refs.deployLabel, this.deployHint());
     }
-    for (const el of refs.resources)
-      setText(el, n(m.state[el.dataset.resource as 'gold' | 'elixir' | 'dark' | 'gems']));
+    for (const el of refs.resources) {
+      const amount = m.state[el.dataset.resource as 'gold' | 'elixir' | 'dark' | 'gems'];
+      setText(el, n(amount));
+      if (el.classList.contains('resource-amount')) {
+        const size = this.walletAmountClass(amount);
+        if (el.dataset.walletSize !== size) el.dataset.walletSize = size;
+      }
+    }
+    if (refs.collectButton) {
+      const view = this.collectPresentation();
+      if (refs.collectButton.dataset.collectState !== view.state) refs.collectButton.dataset.collectState = view.state;
+      if (refs.collectButton.getAttribute('aria-description') !== view.description) refs.collectButton.setAttribute('aria-description', view.description);
+      if (refs.collectButton.title !== view.description) refs.collectButton.title = view.description;
+    }
     for (const { kind, bar, fill, topline } of refs.storageMeters) {
       const amount = m.state[kind],
         capacity = m.resourceCap(kind);

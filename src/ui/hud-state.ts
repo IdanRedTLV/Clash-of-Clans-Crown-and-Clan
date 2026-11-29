@@ -23,6 +23,28 @@ export function capacityPresentation(used: number, capacity: number) {
   };
 }
 
+/** Collect preview mirrors the storage limit without spending or changing anything. */
+export function collectionPresentation(
+  stored: Record<'gold' | 'elixir' | 'dark', number>,
+  balances: Record<'gold' | 'elixir' | 'dark', number>,
+  capacities: Record<'gold' | 'elixir' | 'dark', number>,
+) {
+  const amounts = { gold: 0, elixir: 0, dark: 0 };
+  let blocked = false;
+  for (const kind of ['gold', 'elixir', 'dark'] as const) {
+    // The collection command skips an upgrading producer and never collects
+    // more than the storage can hold; callers aggregate eligible producers.
+    amounts[kind] = Math.max(0, Math.min(stored[kind], capacities[kind] - balances[kind]));
+    blocked ||= stored[kind] > amounts[kind];
+  }
+  return {
+    amounts,
+    blocked,
+    state:
+      amounts.gold + amounts.elixir + amounts.dark > 0 ? 'ready' : blocked ? 'blocked' : 'waiting',
+  } as const;
+}
+
 export type DeploymentCardState = 'ready' | 'selected' | 'depleted' | 'restricted';
 
 export function deploymentCardState(
