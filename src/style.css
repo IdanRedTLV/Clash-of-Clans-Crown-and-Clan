@@ -4478,7 +4478,7 @@ h3 {
     padding: 6px;
   }
   .research-body .research-grid {
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
     gap: 8px;
     min-width: 0;
   }
@@ -4531,8 +4531,11 @@ h3 {
     height: 14px;
     flex-shrink: 0;
   }
-  .research-body .training-card .game-btn {
+  .research-body .research-actions {
     grid-area: action;
+  }
+  .research-body .training-card .game-btn {
+    grid-area: auto;
     min-height: 44px;
     padding: 6px;
     font-size: 11px;
@@ -7528,5 +7531,229 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   .practice-guide {
     top: calc(76px + env(safe-area-inset-top));
     width: calc(100% - 2 * max(156px, env(safe-area-inset-left), env(safe-area-inset-right)));
+  }
+}
+
+/* Laboratory catalog and independent upgrade actions. */
+.modal[data-panel='research'] .modal-header > div:first-child {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='research'] .modal-header :is(.close-btn, .panel-back-btn, .research-filter-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.research-filter-btn[aria-expanded='true'] {
+  outline: 2px solid #8eb18a;
+  outline-offset: -4px;
+}
+.research-body .research-banner > div {
+  min-width: 0;
+  flex: 1;
+}
+.research-body .research-banner > img {
+  flex-shrink: 0;
+}
+.research-status {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.research-status > small {
+  font-size: 11px;
+  color: #675940;
+}
+.research-status .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  white-space: normal;
+}
+.research-grid .training-card[hidden], .research-grid .research-empty[hidden] {
+  display: none;
+}
+.research-grid .training-card .role-tag {
+  max-width: calc(100% - 16px);
+  overflow-wrap: anywhere;
+}
+.research-grid .research-stats {
+  width: 100%;
+  flex: 1;
+  align-content: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.research-grid .research-stats b {
+  max-width: 100%;
+  text-align: right;
+}
+.research-grid .research-stats svg {
+  flex-shrink: 0;
+}
+.research-grid .research-actions {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+.research-grid .research-actions .game-btn {
+  min-height: 44px;
+  min-width: 0;
+}
+.research-grid .research-card-note {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 1.25;
+}
+.research-card-note [data-research-reason] {
+  font-weight: 700;
+  color: #6f593c;
+}
+.research-grid [data-research-state='ready'] [data-research-reason],
+.research-grid [data-research-state='active'] [data-research-reason],
+.research-grid [data-research-state='max'] [data-research-reason] {
+  color: #3e6946;
+}
+.research-wallet {
+  flex-wrap: wrap;
+  gap: 5px 10px;
+}
+.research-wallet-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.research-wallet-item > div {
+  display: grid;
+  gap: 1px;
+}
+.research-wallet-item small {
+  font-size: 9px;
+  color: inherit;
+}
+.research-wallet-item b {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.research-filters {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .7fr) auto;
+  gap: 5px 9px;
+  align-items: end;
+  padding: 8px 16px;
+  background: #e9e0ce;
+  border-bottom: 1px solid #c7b9a0;
+  color: #554c3e;
+}
+.research-filters label {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.research-filters :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 5px 8px;
+  background: #fffaf0;
+  color: #463c2e;
+  border: 1px solid #aa9877;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.research-filters .game-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 5px 9px;
+}
+.research-filters > small {
+  grid-column: 1 / -1;
+  font-size: 11px;
+}
+.research-empty {
+  grid-column: 1 / -1;
+  padding: 12px;
+  color: #64563f;
+}
+@media (max-width: 700px) {
+  .modal[data-panel='research'] .modal-header:has(.panel-back-btn) h1 {
+    font-size: 20px;
+  }
+  .research-banner:has(.research-status) > img {
+    display: none;
+  }
+  .research-status .game-btn {
+    padding: 7px 9px;
+  }
+  .research-wallet-item .resource-icon {
+    flex-shrink: 0;
+    width: 15px;
+    height: 19px;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .research-body .research-banner {
+    max-height: max(100px, calc(100dvh - 144px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .research-body .research-status > small {
+    font-size: 10px;
+  }
+  .research-body .research-banner p:has(+ .research-status) {
+    display: block;
+    font-size: 10px;
+    line-height: 1.15;
+    margin: 2px 0;
+  }
+  .research-body .training-card[data-research-state='derived'] > p {
+    grid-area: note;
+  }
+  .research-grid .research-card-note {
+    font-size: 9px;
+  }
+  .research-filters {
+    grid-template-columns: minmax(0, 1fr) minmax(0, .6fr) auto auto;
+    align-items: end;
+    padding: 4px 12px;
+  }
+  .research-filters > small {
+    grid-column: auto;
+    max-width: 108px;
+    align-self: center;
+  }
+  .research-filters label {
+    font-size: 10px;
+  }
+  .research-wallet {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .modal:has(> .research-filters) .research-body .research-banner {
+    max-height: max(70px, calc(100dvh - 212px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
+}
+@media (max-width: 360px) {
+  .modal[data-panel='research'] .modal-header {
+    padding: 13px 12px 12px;
+  }
+  .modal[data-panel='research'] .modal-header h1 {
+    font-size: 21px;
+    letter-spacing: -0.3px;
+  }
+  .modal[data-panel='research'] .modal-header:has(.panel-back-btn) h1 {
+    font-size: 17px;
+    letter-spacing: -0.4px;
   }
 }

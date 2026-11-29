@@ -63,6 +63,15 @@ Save version stays 4 and replay version stays 16. This pass changes the health a
 
 On short landscape screens (up to 600px high and at least 4:3), research uses a compact status column beside the troop cards. Cards keep the level, portrait, name, current/next stats, price and duration, with a minimum 44px Research action. The status column stays visible when scrolling the catalog, including the 44px gem-completion action during active research. A compact fixed header retains a 44px Close control. The first two research actions must be fully visible at both 568×320 and 844×390. Portrait and desktop retain the larger catalog layout. The upgrade notice identifies both the completed and destination Laboratory level.
 
+The Laboratory catalog follow-up separates Research and Hammer actions so
+neither overlays the other, shows the three research-related wallet balances
+and visible requirement/shortfall reasons, and keeps prices and gem
+affordability live. A searchable category filter is available from the
+header, and the spell detail link focuses its catalog entry. Active research
+identifies the destination level and the compatible Book count. The
+[page-by-page audit](UI-PAGE-ITERATIONS.md#13--laboratory) covers all 58 direct
+research kinds, 17 derived Super Troops, and compact/landscape controls.
+
 Refreshing an already open dialog no longer replays its entrance animation. Research changes, building upgrades, settings and result refreshes keep the panel and backdrop fully opaque at their normal scale. New dialog openings still animate. A first-frame browser regression checks both behaviors, alongside focus restoration and the real research/finish/close interactions.
 
 A resource shortfall opened from Building Details returns to that building

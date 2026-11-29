@@ -29,7 +29,7 @@ unverified native screen is described as an exact match.
 | 10 | Building details | Complete |
 | 11 | Builders | Complete |
 | 12 | Town Hall progression | Complete |
-| 13 | Laboratory | Pending |
+| 13 | Laboratory | Complete |
 | 14 | Troop details | Pending |
 | 15 | Spell details | Pending |
 | 16 | Quick armies | Pending |
@@ -708,4 +708,57 @@ build was not rerun. Exact native visual and text parity remains unverified.
 
 Commit: `Refine Town Hall progression guide and tier navigation`.
 
-**Next:** 13 — Laboratory.
+## 13 — Laboratory
+
+The Laboratory catalog is now a clearer research interface using retained
+research levels, source requirements, combat facts, prices and the simulation's
+actual payment paths. Every directly researchable unit and spell has a
+current/next stat comparison, duration, currency, and readable availability
+reason. It distinguishes the completed facility requirements, maximum level,
+active job, busy Laboratory, storage ceiling and ordinary resource shortfall.
+Named ability effects supplement the attack/health rows; summons-only units
+do not advertise their placeholder direct attack values. All 17 Super Troops
+explain their original troop's research and boost level instead of selling
+a separate upgrade.
+
+- Open the catalog from the Army or Laboratory; the spell-detail route jumps
+  to and focuses its exact research entry. The optional filter toolbar has
+  a name search, six category choices including All, a result count, clear
+  empty state and Reset. It preserves its selection through research changes.
+  Back/Close and the first-construction and Town Hall/Army Shop routes remain
+  available. No purchase or upgrade is implied by a filter selection.
+- The running job shows the target unit, destination level, remaining time,
+  gem quote, and compatible Book and its inventory count. Finish is disabled
+  when the wallet cannot pay; the quote and affordability update live. A
+  Hammer is separate from the regular research action and retains the correct
+  independent-job behavior. The building's own upgrade notice remains
+  independent of research.
+- The footer shows the live Elixir, Dark Elixir and gem balances. Visible
+  research reasons track passive wallet changes without replacing the card
+  or losing its action. The normal shortfall flow remains reachable when the
+  storage can hold the research cost.
+- The dedicated action stack resolves the landscape overlap between Research
+  and Hammer. The compact header, sticky scrollable status column, wallet
+  and name/price wrapping retain the catalog at phone and desktop sizes.
+
+**Verified:** 30 presentations (six village states across five widths/heights)
+include 2,250 catalog-card observations and 2,095 final control observations
+(2,065 before). The baseline's 114 overlapping card observations and 132
+control issues fell to zero; no card or body overflow was observed. The
+action sweep paid and started all 58 direct research entries, completed each
+with its matching Book, and applied every corresponding Hammer while preserving
+another active job. All 17 derived items had no direct purchase action.
+Focused browser coverage includes search, all categories, Reset, no results,
+passive wallet and Finish updates, research from spell details, Back and Close
+with a compact safe-area inset, facility gates and independent timers,
+payment/shortfall, spell/troop previews and persistence. An additional 25
+filter and active-job control observations with compact safe areas were
+reachable at all five sizes. 30 distinct browser cases and 92 focused unit tests
+passed. Evidence is in `output/ui-page-iterations/13-laboratory/`.
+No new artwork, gameplay or payment rules were introduced; the production
+build was not rerun. Exact original-client visual and text parity remains
+unverified.
+
+Commit: `Refine Laboratory research controls and upgrade feedback`.
+
+**Next:** 14 — Troop details.
