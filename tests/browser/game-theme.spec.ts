@@ -30,6 +30,7 @@ const destinations = {
   'army-presets': 'Army · Quick armies',
   cookbook: 'Army · Quick armies',
   'battle-log': 'Attack · Battle log',
+  'merge-details': 'Village · Defenses',
 } as const;
 
 for (const [width, height] of [

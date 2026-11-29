@@ -315,7 +315,6 @@ type Panel =
   | 'import-confirm'
   | 'buildings'
   | 'achievements'
-  | 'star-bonus'
   | 'help'
   | 'info'
   | 'layouts'
@@ -325,6 +324,7 @@ type Panel =
   | 'army-presets'
   | 'cookbook'
   | 'recipe-confirm'
+  | 'merge-details'
   | 'merge-confirm'
   | 'battle-log'
   | null;
@@ -356,7 +356,6 @@ const PANEL_SECTION: Record<NonNullable<Panel>, string> = {
   'import-confirm': 'Options · Village backup',
   buildings: 'Village · Buildings',
   achievements: 'Progress · Achievements',
-  'star-bonus': 'Progress · Rewards',
   help: 'Village · Guide',
   info: 'Village · Buildings',
   layouts: 'Village · Layout editor',
@@ -366,6 +365,7 @@ const PANEL_SECTION: Record<NonNullable<Panel>, string> = {
   'army-presets': 'Army · Quick armies',
   cookbook: 'Army · Quick armies',
   'recipe-confirm': 'Army · Confirm',
+  'merge-details': 'Village · Defenses',
   'merge-confirm': 'Village · Confirm',
   'battle-log': 'Attack · Battle log',
 };
@@ -374,11 +374,13 @@ const PANEL_SECTION: Record<NonNullable<Panel>, string> = {
 const PANEL_DETAIL_LINKS: Partial<Record<NonNullable<Panel>, readonly NonNullable<Panel>[]>> = {
   'spell-info': ['research'],
   research: ['progression'],
+  builders: ['heroes'],
   heroes: ['blacksmith', 'pets'],
   achievements: ['starter'],
   'magic-items': ['trader'],
   trader: ['trader-equipment', 'magic-items'],
-  'trader-equipment': ['trader'],
+  'trader-equipment': ['trader', 'blacksmith'],
+  'merge-details': ['progression'],
 };
 // A paid merge consumes its reviewed inputs and returns to the map; it is
 // deliberately not a resumable detail screen.
@@ -736,6 +738,7 @@ type PanelReturn = {
   scroll: [number, number];
   focus: FocusMark | null;
   selected: number | null;
+  smithHero?: HeroKind;
 };
 function focusMark(el: Element | null): FocusMark | null {
   if (!(el instanceof HTMLElement) || el === document.body) return null;
@@ -914,6 +917,7 @@ export class HUD {
   private layoutCode = '';
   private sharedArmyCode = '';
   private toastTimer?: ReturnType<typeof setTimeout>;
+  private toastScope?: { battle: Battle | null; editing: boolean };
   private deferredResultToast?: string;
   private toastFrame = 0;
   private resultShown = false;
@@ -1407,6 +1411,7 @@ export class HUD {
       return;
     }
     const el = document.querySelector<HTMLElement>('#toast')!;
+    this.toastScope = message ? { battle: this.model.battle, editing: this.model.editing } : undefined;
     el.textContent = message;
     el.classList.toggle('show', !!message);
     clearTimeout(this.toastTimer);
@@ -1474,9 +1479,11 @@ export class HUD {
       scroll: [body?.scrollLeft ?? 0, body?.scrollTop ?? 0],
       focus: focusMark(this.actionSource ?? document.activeElement),
       selected: this.model.selected,
+      smithHero: panel === 'trader-equipment' ? this.inspectedSmithHero : undefined,
     };
   }
   private restorePanel(previous: PanelReturn) {
+    if (previous.smithHero) this.inspectedSmithHero = previous.smithHero;
     this.model.selected =
       previous.selected !== null &&
       this.model.state.buildings.some((building) => building.id === previous.selected)
@@ -1823,7 +1830,7 @@ export class HUD {
         this.show('blacksmith');
         // A link from a hero's equipped item opens that item's details rather
         // than leaving the player to find it below the equipment catalog.
-        if (fromOtherWindow && verb === 'native-slot')
+        if (fromOtherWindow)
           this.modalEl.querySelector('.equipment-detail')?.scrollIntoView({ block: 'start' });
         break;
       }
@@ -1923,6 +1930,12 @@ export class HUD {
       case 'xbow-mode':
         if (arg === 'ground' || arg === 'both') m.toggleXbowMode(arg);
         else if (!arg) m.toggleXbowMode();
+        break;
+      case 'merge-details':
+        if (!m.battle && isMergedKind(arg as BuildingKind)) {
+          this.inspectedMerge = arg as MergedKind;
+          this.show('merge-details');
+        }
         break;
       case 'merge': {
         const [kind, id] = arg.split('.');
@@ -2367,6 +2380,8 @@ export class HUD {
         const id = Number(arg);
         if (!m.state.buildings.some((v) => v.id === id) || m.battle) break;
         this.panel = null;
+        this.drawerBefore = null;
+        this.panelTrail = [];
         m.cancel();
         m.selected = id;
         this.scene.focusBuilding(id);
@@ -3274,14 +3289,23 @@ export class HUD {
     if (this.root.inert) return;
     if (
       !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
-      e.target instanceof HTMLElement && e.target.matches('.preset-tabs [role="tab"]') &&
+      e.target instanceof HTMLElement && e.target.matches('[role="tab"]') &&
       ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)
     ) {
-      e.preventDefault();
-      const quickArmies = e.key === 'Home' || (e.key !== 'End' && this.panel === 'cookbook');
-      this.show(quickArmies ? 'army-presets' : 'cookbook');
-      this.focusPresetTab();
-      return;
+      const tabs = Array.from(e.target.closest('[role="tablist"]')?.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)') ?? []);
+      const index = tabs.indexOf(e.target as HTMLButtonElement);
+      if (index >= 0) {
+        e.preventDefault();
+        const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (index + (e.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
+        const action = tabs[next].dataset.action;
+        if (next !== index) tabs[next].click();
+        // Many tabs rerender their catalog or destination. Focus the replacement,
+        // not the old detached node, and scroll the active tab into reach.
+        const control = Array.from(this.root.querySelectorAll<HTMLElement>('[role="tab"]')).find((tab) => tab.dataset.action === action && tab.getAttribute('aria-selected') === 'true');
+        control?.focus({ preventScroll: true });
+        control?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        return;
+      }
     }
     // Results are modal even though they do not set this.panel.
     const result = !!this.model.battle?.finished && !this.model.replay;
@@ -3384,6 +3408,10 @@ export class HUD {
     this.renderPending = false;
     const m = this.model,
       b = m.battle;
+    // A notice belongs to the mode that issued it. A village/Edit hint should
+    // not cover a new battle, and a combat warning should not follow us home.
+    if (this.toastScope && (this.toastScope.battle !== b || this.toastScope.editing !== m.editing))
+      this.toast('');
     if (this.replayScrubPointer !== null && m.replay) {
       this.updateLive();
       return;
@@ -4001,7 +4029,18 @@ export class HUD {
         : ''
     }`;
   }
+  private inspectedMerge: MergedKind = 'ricochetcannon';
   private pendingMerge?: { result: MergedKind; anchor: number; inputs: number[] };
+  /** A Shop merge is a route to its actual requirements, not a disabled purchase. */
+  private mergeDetails() {
+    const m = this.model, kind = this.inspectedMerge, quote = mergeQuote(kind);
+    const { inputs, issue } = m.mergeCandidates(kind);
+    const requirements = mergeInputs(kind).map((input) =>
+      `<li><img src="${hudAsset(input.kind, input.level)}" alt=""><span>${input.geared ? 'Geared-up ' : ''}${BUILDINGS[input.kind].name}<small>Level ${input.level}</small></span></li>`,
+    ).join('');
+    const count = m.countOf(kind), limit = m.maxCount(kind);
+    return `<div class="modal-body merge-details-body"><div class="merge-details-heading"><img src="${hudAsset(kind)}" alt=""><div><h2>${BUILDINGS[kind].name}</h2><p>Town Hall ${quote.townhall} · ${count}/${limit} built</p><p>Combine two completed defenses into one. Both inputs are permanently consumed when the merge starts.</p></div></div><h3>Required defenses</h3><ul class="merge-details-inputs">${requirements}</ul><p class="merge-quote">${resource(quote.resource)} ${n(quote.cost)} · ${time(quote.seconds)} · One builder</p><p class="merge-details-status" role="status">${html(issue ?? (m.busy >= m.builders ? 'Both defenses are ready. All builders are busy.' : 'Both defenses are ready to merge.'))}</p><div class="confirm-actions">${button('close', 'Back to Shop', 'game-btn stone')}${inputs?.length ? button(`select-building:${inputs[0].id}`, 'Locate defense', 'game-btn blue') : button('progression', 'Town Hall progression', 'game-btn blue')}</div></div>`;
+  }
   private cancelMergePreview() {
     const pending = this.pendingMerge;
     this.pendingMerge = undefined;
@@ -4733,7 +4772,7 @@ export class HUD {
       .map((deal) => {
         const issue = m.traderIssue(deal),
           left = deal.quantity - m.traderBought(deal.id);
-        return `<article class="magic-item trader-deal" data-deal="${deal.id}">${art(deal)}<div><h3>${deal.amount}× ${name(deal)} <b>${left}/${deal.quantity} left</b></h3><p>${'item' in deal.good ? html(MAGIC_ITEMS[deal.good.item].description) : `Ore for Hero Equipment, kept at the Blacksmith (${n(m.ores[deal.good.ore])} / ${n(m.oreCapacity[deal.good.ore])}).`}</p><div class="magic-item-actions">${button(`trader-buy:${deal.id}`, deal.gems ? `${gem} ${n(deal.gems)}` : 'Free', `game-btn ${issue ? 'stone' : 'green'}`, issue ? 'disabled' : '')}${issue && issue !== 'Not enough gems' ? `<small class="item-note">${issue}</small>` : ''}</div></div></article>`;
+        return `<article class="magic-item trader-deal" data-deal="${deal.id}">${art(deal)}<div><h3>${deal.amount}× ${name(deal)} <b>${left}/${deal.quantity} left</b></h3><p>${'item' in deal.good ? html(MAGIC_ITEMS[deal.good.item].description) : `Ore for Hero Equipment, kept at the Blacksmith (${n(m.ores[deal.good.ore])} / ${n(m.oreCapacity[deal.good.ore])}).`}</p><div class="magic-item-actions">${button(`trader-buy:${deal.id}`, deal.gems ? `${gem} ${n(deal.gems)}` : 'Free', `game-btn ${issue ? 'stone' : 'green'}`, `${issue ? 'disabled' : ''} aria-label="${html(`Buy ${deal.amount} ${name(deal)} ${deal.gems ? `for ${n(deal.gems)} gems` : 'for free'}`)}"${issue ? ` aria-description="${html(issue)}"` : ''}`)}${issue ? `<small class="item-note">${issue}</small>` : ''}</div></div></article>`;
       })
       .join(
         '',
@@ -4760,9 +4799,9 @@ export class HUD {
               : m.state.gems < EPIC_ITEM_GEMS
                 ? 'Not enough gems'
                 : null;
-      return `<article class="magic-item trader-epic" data-epic="${slug}">${nativeItemImage(slug)}<div><h3>${nativeItemName(slug)} <b>${owned ? `Level ${level}` : 'Epic'}</b></h3><p>For ${HERO_SOURCE[hero]} · ${owned ? 'Available at your Blacksmith' : 'Permanent level 1 unlock'}</p><div class="magic-item-actions">${button(`epic-buy:${slug}`, owned ? 'Owned' : `${gem} ${n(EPIC_ITEM_GEMS)}`, `game-btn ${issue ? 'stone' : 'green'}`, issue ? 'disabled' : '')}${button(`native-item:${slug}`, 'Details', 'game-btn stone')}${issue && !owned ? `<small class="item-note">${issue}</small>` : ''}</div></div></article>`;
+      return `<article class="magic-item trader-epic" data-epic="${slug}">${nativeItemImage(slug)}<div><h3>${nativeItemName(slug)} <b>${owned ? `Level ${level}` : 'Epic'}</b></h3><p>For ${HERO_SOURCE[hero]} · ${owned ? 'Available at your Blacksmith' : 'Permanent level 1 unlock'}</p><div class="magic-item-actions">${button(`epic-buy:${slug}`, owned ? 'Owned' : `${gem} ${n(EPIC_ITEM_GEMS)}`, `game-btn ${issue ? 'stone' : 'green'}`, `${issue ? 'disabled' : ''} aria-label="${html(owned ? `${nativeItemName(slug)}: owned` : `Buy ${nativeItemName(slug)} for ${n(EPIC_ITEM_GEMS)} gems`)}"${issue ? ` aria-description="${html(issue)}"` : ''}`)}${button(`native-item:${slug}`, 'Details', 'game-btn stone', `aria-label="Details for ${html(nativeItemName(slug))}"`)}${issue && !owned ? `<small class="item-note">${issue}</small>` : ''}</div></div></article>`;
     });
-    return `${heroes.length ? this.smithTabs('trader-equipment-hero') : ''}<div class="modal-body trader-equipment-body">${cards.length ? `<div class="magic-item-grid">${cards.join('')}</div>` : `<p class="army-empty">${heroes.length ? 'This hero has no Epic equipment.' : 'Recruit a hero at the Hero Hall to see its Epic equipment.'}</p>`}</div><footer class="modal-footer trader-footer"><div class="trader-wallet">${gem} ${n(m.state.gems)} gems</div>${button('trader', `${icon('ShoppingBasket', 16)} Weekly Deals`, 'game-btn stone')}<span>Buy once. Equip at the Blacksmith.</span></footer>`;
+    return `${heroes.length ? this.smithTabs('trader-equipment-hero') : ''}<div class="modal-body trader-equipment-body"${heroes.length ? ` id="trader-equipment-hero-panel" role="tabpanel" aria-labelledby="trader-equipment-hero-tab-${hero}"` : ''}>${cards.length ? `<div class="magic-item-grid">${cards.join('')}</div>` : `<p class="army-empty">${heroes.length ? 'This hero has no Epic equipment.' : 'Recruit a hero at the Hero Hall to see its Epic equipment.'}</p>`}</div><footer class="modal-footer trader-footer"><div class="trader-wallet">${gem} ${n(m.state.gems)} gems</div>${button('trader', `${icon('ShoppingBasket', 16)} Weekly Deals`, 'game-btn stone')}<span>Buy once. Equip at the Blacksmith.</span></footer>`;
   }
   /** The Town Hall's magic items: what each does, how many are held, and its use or sale. */
   private magicItems() {
@@ -5002,16 +5041,16 @@ export class HUD {
   /** Hero tabs above the forge: one loadout per hero the village has. */
   private smithTabs(action = 'blacksmith-hero') {
     const m = this.model;
+    const heroes = HERO_KINDS.filter((hero) => m.heroProgress(hero));
+    if (!heroes.length) return '';
     const tab = (value: HeroKind, label: string) =>
       button(
         `${action}:${value}`,
         label,
         `tab ${this.inspectedSmithHero === value ? 'active' : ''}`,
-        `role="tab" aria-selected="${this.inspectedSmithHero === value}"`,
+        `id="${action}-tab-${value}" role="tab" aria-selected="${this.inspectedSmithHero === value}" tabindex="${this.inspectedSmithHero === value ? 0 : -1}" aria-controls="${action}-panel"`,
       );
-    return `<div class="shop-tabs" role="tablist" aria-label="Hero equipment">${HERO_KINDS.filter(
-      (hero) => m.heroProgress(hero),
-    )
+    return `<div class="shop-tabs" role="tablist" aria-label="Hero equipment">${heroes
       .map((hero) => tab(hero, HERO_SOURCE[hero].replace('Barbarian ', '')))
       .join('')}</div>`;
   }
@@ -5076,6 +5115,7 @@ export class HUD {
     return `<div class="modal-body blacksmith-body">
       <div class="ore-wallet" aria-label="Ore storage">${ORE_KEYS.map((k) => `<div class="ore-balance ${k}">${gearImage(k)}<span>${ORES[k].name}<b>${n(m.ores[k])}<small> / ${n(m.oreCapacity[k])}</small></b></span></div>`).join('')}</div>
       ${this.smithTabs()}
+      <div${m.heroProgress(hero) ? ` id="blacksmith-hero-panel" role="tabpanel" aria-labelledby="blacksmith-hero-tab-${hero}"` : ''}>
       ${unlocked ? '' : `<div class="equipment-locked">${icon('LockKeyhole', 20)}<span>Build a Blacksmith at Town Hall 8 to equip and upgrade items. Your default equipment is ready for battle.</span>${button('shop', 'Shop', 'game-btn green')}</div>`}
       <div class="king-loadout"><img class="loadout-portrait" src="${heroPortrait(hero)}" alt="${HERO_SOURCE[hero]}"><div class="loadout-label"><span class="eyebrow">${HERO_SOURCE[hero].toUpperCase()}</span><h2>Equipped abilities</h2><p>Active items trigger together when the hero uses their ability. Passive effects work while deployed.</p></div><div class="equipment-slots">${[
         0, 1,
@@ -5157,6 +5197,7 @@ export class HUD {
       </section>`
           : '<p class="hero-stats-note">Select an item to inspect it.</p>'
       }
+      </div>
       <p class="ore-source-note">Ore comes from the Star Bonus (collect it under Achievements), and missing ore can be purchased with gems during an upgrade. Hero’s Journey quests (Hero Hall, Town Hall 7+) open Ore Chests. Clan War rewards are not available in this village.</p>
     </div>`;
   }
@@ -5169,6 +5210,7 @@ export class HUD {
     const hero = m.heroProgress(this.inspectedSmithHero)
       ? this.inspectedSmithHero
       : (HERO_KINDS.find((kind) => m.heroProgress(kind)) ?? 'king');
+    this.inspectedSmithHero = hero;
     return this.nativeBlacksmith(hero);
   }
   private progression() {
@@ -5254,7 +5296,8 @@ export class HUD {
     const titles = { shop: 'Shop', army: 'Army' };
     const body: Pick<DrawerParts, 'body' | 'items' | 'foot' | 'fills'> =
       this.drawerPanel === 'shop' ? this.shop() : this.army();
-    const head = `<header class="drawer-head${this.drawerPanel === 'army' ? ' army-head' : ''}"><h2 tabindex="-1">${titles[this.drawerPanel]}</h2>${this.drawerPanel === 'shop' ? `<div class="shop-tabs" role="tablist" aria-label="Building category">${['All', 'Resources', 'Army', 'Defenses', 'Traps', DECORATION_TEXTS.shopTab, GEM_TEXTS.treasureTab].map((t) => button(`tab:${t}`, t, `tab ${this.tab === t ? 'active' : ''}`, `role="tab" aria-selected="${this.tab === t}"`)).join('')}</div>` : `<nav class="army-categories" aria-label="Army catalog">${this.armyCapacityButton('troops')}${this.armyCapacityButton('spells')}</nav>${this.armyFilters()}`}<button class="square-btn small close-btn" data-action="close-drawer" aria-label="Close">${icon('X', 22)}</button></header>`;
+    if (this.drawerPanel === 'shop') body.body = body.body.replace('>', ` id="shop-category-panel" role="tabpanel" aria-labelledby="shop-tab-${this.tab.toLowerCase()}">`);
+    const head = `<header class="drawer-head${this.drawerPanel === 'army' ? ' army-head' : ''}"><h2 tabindex="-1">${titles[this.drawerPanel]}</h2>${this.drawerPanel === 'shop' ? `<div class="shop-tabs" role="tablist" aria-label="Building category">${['All', 'Resources', 'Army', 'Defenses', 'Traps', DECORATION_TEXTS.shopTab, GEM_TEXTS.treasureTab].map((t) => button(`tab:${t}`, t, `tab ${this.tab === t ? 'active' : ''}`, `id="shop-tab-${t.toLowerCase()}" role="tab" aria-selected="${this.tab === t}" tabindex="${this.tab === t ? 0 : -1}" aria-controls="shop-category-panel"`)).join('')}</div>` : `<nav class="army-categories" aria-label="Army catalog">${this.armyCapacityButton('troops')}${this.armyCapacityButton('spells')}</nav>${this.armyFilters()}`}<button class="square-btn small close-btn" data-action="close-drawer" aria-label="Close">${icon('X', 22)}</button></header>`;
     const open = `<section class="drawer-sheet" data-drawer="${this.drawerPanel}" aria-label="${titles[this.drawerPanel]}">`;
     this.drawerParts = {
       open,
@@ -5284,7 +5327,8 @@ export class HUD {
             ? 'At limit'
             : `${resource(d.resource)} ${n(d.cost)}`;
       const state = locked ? 'locked' : full ? 'limit' : !afford ? 'short' : 'ready';
-      return `<article class="shop-tile decoration-tile ${locked || full ? 'unavailable' : ''}" data-shop-state="${state}" data-decoration="${k}"><div class="shop-tile-art"><img src="/${d.art.path}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${owned}/${d.max}${stashed ? ` · ${stashed} in Shop` : state === 'short' ? ' · Short' : ''}</small>${button(`decoration:${k}`, label, `game-btn ${locked || full || !afford ? 'stone' : 'green'} shop-buy`, locked || full ? 'disabled' : '')}</article>`;
+      const actionName = stashed ? `Place stored ${d.name} for free` : locked ? `${d.name}: requires Chief level ${d.chiefLevel}` : full ? `${d.name}: at limit` : `Place ${d.name} for ${n(d.cost)} ${d.resource === 'gems' ? 'Gems' : GEM_TEXTS[d.resource]}`;
+      return `<article class="shop-tile decoration-tile ${locked || full ? 'unavailable' : ''}" data-shop-state="${state}" data-decoration="${k}"><div class="shop-tile-art"><img src="/${d.art.path}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${owned}/${d.max}${stashed ? ` · ${stashed} in Shop` : state === 'short' ? ' · Short' : ''}</small>${button(`decoration:${k}`, label, `game-btn ${locked || full || !afford ? 'stone' : 'green'} shop-buy`, `${locked || full ? 'disabled' : ''} aria-label="${html(actionName)}"`)}</article>`;
     });
     return {
       body: '<div class="drawer-body shop-strip">',
@@ -5346,18 +5390,11 @@ export class HUD {
                   ? 'short'
                   : 'ready';
         if (isMergedKind(k))
-          return `<article class="shop-tile unavailable" data-shop-state="${locked ? 'locked' : full ? 'limit' : 'merge'}"><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `${count}/${limit}`}</small>${button(
-            `build:${k}`,
-            full
-              ? 'At limit'
-              : `${icon('Layers', 13)} Merge ${mergeInputs(k)
-                  .map(
-                    (input) =>
-                      `${input.geared ? 'geared ' : ''}${BUILDINGS[input.kind].name} ${input.level}`,
-                  )
-                  .join(' + ')}`,
-            'game-btn stone shop-buy',
-            'disabled',
+          return `<article class="shop-tile merge-tile" data-shop-state="${locked ? 'locked' : full ? 'limit' : 'merge'}"><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `${count}/${limit}${full ? ' · At limit' : ''}`}</small>${button(
+            `merge-details:${k}`,
+            `${icon('Layers', 13)} Merge details`,
+            'game-btn blue shop-buy',
+            `aria-label="Merge details for ${html(d.name)}"`,
           )}</article>`;
         const unavailable = full || locked || busy;
         const status = busy ? ' · Busy' : storage ? ' · Storage' : !afford ? ' · Short' : '';
@@ -5372,7 +5409,9 @@ export class HUD {
                 : !afford
                   ? 'Not enough resources'
                   : 'Available to build';
-        return `<article class="shop-tile ${full || locked ? 'unavailable' : ''}" data-shop-state="${state}" ${unavailable ? '' : `data-drag="${k}"`}><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `${count}/${limit}${full ? '' : status}`}</small>${button(`build:${k}`, locked ? `${icon('LockKeyhole', 13)} Locked` : full ? 'At limit' : price.cost === 0 ? 'Free' : `${resource(price.resource)} ${n(price.cost)}`, `game-btn ${unavailable || !afford ? 'stone' : 'green'} shop-buy`, `${unavailable ? 'disabled' : ''} title="${reason}" aria-description="${reason}"`)}</article>`;
+        const priceName = price.cost ? `${n(price.cost)} ${price.resource === 'gems' ? 'Gems' : GEM_TEXTS[price.resource]}` : 'free';
+        const actionName = locked || full ? `${d.name}: ${reason}` : `Build ${d.name} for ${priceName}`;
+        return `<article class="shop-tile ${full || locked ? 'unavailable' : ''}" data-shop-state="${state}" ${unavailable ? '' : `data-drag="${k}"`}><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `${count}/${limit}${full ? '' : status}`}</small>${button(`build:${k}`, locked ? `${icon('LockKeyhole', 13)} Locked` : full ? 'At limit' : price.cost === 0 ? 'Free' : `${resource(price.resource)} ${n(price.cost)}`, `game-btn ${unavailable || !afford ? 'stone' : 'green'} shop-buy`, `${unavailable ? 'disabled' : ''} title="${reason}" aria-description="${reason}" aria-label="${html(actionName)}"`)}</article>`;
       });
     return {
       body: '<div class="drawer-body shop-strip">',
@@ -5478,7 +5517,7 @@ export class HUD {
             ? 'Remove a Siege Machine or upgrade the Workshop to make room.'
             : 'Remove troops or upgrade an Army Camp to make room.'
           : 'Hold to keep adding');
-      return `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="troops" data-army-state="${issue ? 'locked' : blocked ? 'capacity' : m.state.army[k] ? 'prepared' : 'ready'}"><div class="shop-tile-art"${blocked ? '' : ` data-add="train:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false">${d.flying ? '<span class="air-tag">AIR</span>' : ''}</div><h3>${d.name} ${level > researchLevel ? `<small class="potion-level" title="Power Potion">★${m.troopDisplayLevel(k) + level - researchLevel}</small>` : `<small>★${m.troopDisplayLevel(k)}</small>`}</h3>${button(`troop-info:${k}`, `${icon('Info', 13)} ${direct ? d.role : 'SUMMONER'}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count">${icon('Heart', 11)} ${d.hp} ${launcher ? `${icon('Sparkles', 11)} ${launcher.count} barrels` : direct ? `${icon('Swords', 11)} ${hit}` : `${icon('Sparkles', 11)} Summons`} ${icon('Users', 11)} ${d.space}</small>${boostStatus}${superOriginal(k) && !unlocked && m.magicItemCount('super-potion') ? button(`super-potion:${k}`, `Boost · Super Potion (${m.magicItemCount('super-potion')})`, 'game-btn blue shop-buy', boostCapacity || !boostRequirementsMet ? 'disabled' : '') : ''}${superOriginal(k) && !unlocked ? button(`boost-super:${k}`, `Boost · ${Number(superLicence(k)?.ResourceCost).toLocaleString()} dark · 3 days`, 'game-btn purple shop-buy', boostCapacity || !boostRequirementsMet ? 'disabled' : '') + `<small>TH${boostTownHall} · ${TROOPS[superOriginal(k)!].name} level ${superMinimum(k)}</small>` : ''}${boostCapacity ? `<small>${html(boostCapacity)}</small>` : ''}${button(`train:${k}`, issue ? `${icon('LockKeyhole', 13)} ${html(issue.label)}` : (capacityLabel ?? '+ Add'), `game-btn ${blocked ? 'stone' : 'green'} shop-buy`, `${blocked ? 'disabled' : ''} data-repeat title="${html(addHint)}"`)}<span class="army-bulk">${button(`train-five:${k}`, `×5`, 'game-btn stone shop-buy tiny', blocked || siege || d.space * 5 > troopSpace ? 'disabled' : '')}${fill(`train-fill:${k}`, room, `Fill: add ${room} ${d.name}${siege ? '' : `, ${room * d.space} housing space${room * d.space === 1 ? '' : 's'}`}`)}</span><span class="army-bulk">${button(`remove-troop:${k}`, `${icon('Minus', 12)} Remove`, 'army-remove', `aria-label="Remove one ${d.name}" data-repeat ${m.state.army[k] ? '' : 'disabled'}`)}${button(`remove-all-troop:${k}`, 'All', 'army-remove', `aria-label="Remove every ${d.name}" ${m.state.army[k] > 1 ? '' : 'disabled'}`)}</span><small class="shop-note"><b data-army-count="troop:${k}">${m.state.army[k]}</b> ready · ${siege ? `Siege reserve ${siegeCount}/${siegeCapacity} · one per battle` : `${d.space} space${d.space === 1 ? '' : 's'}`}</small></article>`;
+      return `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="troops" data-army-state="${issue ? 'locked' : blocked ? 'capacity' : m.state.army[k] ? 'prepared' : 'ready'}"><div class="shop-tile-art"${blocked ? '' : ` data-add="train:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false">${d.flying ? '<span class="air-tag">AIR</span>' : ''}</div><h3>${d.name} ${level > researchLevel ? `<small class="potion-level" title="Power Potion">★${m.troopDisplayLevel(k) + level - researchLevel}</small>` : `<small>★${m.troopDisplayLevel(k)}</small>`}</h3>${button(`troop-info:${k}`, `${icon('Info', 13)} ${direct ? d.role : 'SUMMONER'}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count">${icon('Heart', 11)} ${d.hp} ${launcher ? `${icon('Sparkles', 11)} ${launcher.count} barrels` : direct ? `${icon('Swords', 11)} ${hit}` : `${icon('Sparkles', 11)} Summons`} ${icon('Users', 11)} ${d.space}</small>${boostStatus}${superOriginal(k) && !unlocked && m.magicItemCount('super-potion') ? button(`super-potion:${k}`, `<span>Boost with Super Potion (${m.magicItemCount('super-potion')})</span>`, 'game-btn blue shop-buy catalog-wrap', boostCapacity || !boostRequirementsMet ? 'disabled' : '') : ''}${superOriginal(k) && !unlocked ? button(`boost-super:${k}`, `<span>Boost</span> <span class="catalog-price">${resource('dark')} ${n(Number(superLicence(k)?.ResourceCost))}</span>`, 'game-btn purple shop-buy catalog-wrap', `${boostCapacity || !boostRequirementsMet ? 'disabled' : ''} aria-label="Boost ${html(d.name)} for ${n(Number(superLicence(k)?.ResourceCost))} Dark Elixir for 3 days"`) + `<small>3 days · TH${boostTownHall} · ${TROOPS[superOriginal(k)!].name} level ${superMinimum(k)}</small>` : ''}${boostCapacity ? `<small>${html(boostCapacity)}</small>` : ''}${button(`train:${k}`, issue ? `${icon('LockKeyhole', 13)} <span>${html(issue.label)}</span>` : (capacityLabel ?? '+ Add'), `game-btn ${blocked ? 'stone' : 'green'} shop-buy catalog-wrap`, `${blocked ? 'disabled' : ''} data-repeat title="${html(addHint)}" aria-label="${html(issue ? `${d.name}: ${issue.label}` : capacityLabel ? `${d.name}: ${capacityLabel}` : `Add one ${d.name}`)}"`)}<span class="army-bulk">${button(`train-five:${k}`, `×5`, 'game-btn stone shop-buy tiny', `${blocked || siege || d.space * 5 > troopSpace ? 'disabled' : ''} aria-label="Add five ${html(d.name)}"`)}${fill(`train-fill:${k}`, room, `Fill: add ${room} ${d.name}${siege ? '' : `, ${room * d.space} housing space${room * d.space === 1 ? '' : 's'}`}`)}</span><span class="army-bulk">${button(`remove-troop:${k}`, `${icon('Minus', 12)} Remove`, 'army-remove', `aria-label="Remove one ${d.name}" data-repeat ${m.state.army[k] ? '' : 'disabled'}`)}${button(`remove-all-troop:${k}`, 'All', 'army-remove', `aria-label="Remove every ${d.name}" ${m.state.army[k] > 1 ? '' : 'disabled'}`)}</span><small class="shop-note"><b data-army-count="troop:${k}">${m.state.army[k]}</b> ready · ${siege ? `Siege reserve ${siegeCount}/${siegeCapacity} · one per battle` : `${d.space} space${d.space === 1 ? '' : 's'}`}</small></article>`;
     };
     const spellTile = (k: SpellKind) => {
       const level = m.armySpellLevel(k),
@@ -5490,7 +5529,7 @@ export class HUD {
       const blocked = !unlocked || missingSpace > 0;
       const capacityLabel =
         missingSpace > 0 ? `${missingSpace} more space${missingSpace === 1 ? '' : 's'}` : null;
-      return `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="spells" data-army-state="${issue ? 'locked' : blocked ? 'capacity' : m.state.spells[k] ? 'prepared' : 'ready'}"><div class="shop-tile-art"${blocked || !spellCapacity ? '' : ` data-add="brew:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name.replace(' Spell', '')} ${level > m.spellLevel(k) ? `<small class="potion-level" title="Power Potion">★${level}</small>` : `<small>★${level}</small>`}</h3>${button(`spell-info:${k}`, `${icon('Info', 13)} ${d.role}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count">${d.effect}</small>${button(`brew:${k}`, issue ? `${icon('LockKeyhole', 13)} ${html(issue.label)}` : (capacityLabel ?? '+ Add'), `game-btn ${blocked || !spellCapacity ? 'stone' : 'green'} shop-buy`, `${blocked || !spellCapacity ? 'disabled' : ''} data-repeat title="${html(issue?.message ?? (capacityLabel ? 'Remove spells or upgrade a Spell Factory to make room.' : 'Hold to keep adding'))}"`)}${fill(`brew-fill:${k}`, room, `Fill: add ${room} ${d.name}, ${room * d.space} spell space${room * d.space === 1 ? '' : 's'}`)}<span class="army-bulk">${button(`remove-spell:${k}`, `${icon('Minus', 12)} Remove`, 'army-remove', `aria-label="Remove one ${d.name}" data-repeat ${m.state.spells[k] ? '' : 'disabled'}`)}${button(`remove-all-spell:${k}`, 'All', 'army-remove', `aria-label="Remove every ${d.name}" ${m.state.spells[k] > 1 ? '' : 'disabled'}`)}</span><small class="shop-note"><b data-army-count="spell:${k}">${m.state.spells[k]}</b> ready · ${d.space} spell space${d.space === 1 ? '' : 's'}</small></article>`;
+      return `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="spells" data-army-state="${issue ? 'locked' : blocked ? 'capacity' : m.state.spells[k] ? 'prepared' : 'ready'}"><div class="shop-tile-art"${blocked || !spellCapacity ? '' : ` data-add="brew:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name.replace(' Spell', '')} ${level > m.spellLevel(k) ? `<small class="potion-level" title="Power Potion">★${level}</small>` : `<small>★${level}</small>`}</h3>${button(`spell-info:${k}`, `${icon('Info', 13)} ${d.role}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count">${d.effect}</small>${button(`brew:${k}`, issue ? `${icon('LockKeyhole', 13)} <span>${html(issue.label)}</span>` : (capacityLabel ?? '+ Add'), `game-btn ${blocked || !spellCapacity ? 'stone' : 'green'} shop-buy catalog-wrap`, `${blocked || !spellCapacity ? 'disabled' : ''} data-repeat title="${html(issue?.message ?? (capacityLabel ? 'Remove spells or upgrade a Spell Factory to make room.' : 'Hold to keep adding'))}" aria-label="${html(issue ? `${d.name}: ${issue.label}` : capacityLabel ? `${d.name}: ${capacityLabel}` : `Add one ${d.name}`)}"`)}${fill(`brew-fill:${k}`, room, `Fill: add ${room} ${d.name}, ${room * d.space} spell space${room * d.space === 1 ? '' : 's'}`)}<span class="army-bulk">${button(`remove-spell:${k}`, `${icon('Minus', 12)} Remove`, 'army-remove', `aria-label="Remove one ${d.name}" data-repeat ${m.state.spells[k] ? '' : 'disabled'}`)}${button(`remove-all-spell:${k}`, 'All', 'army-remove', `aria-label="Remove every ${d.name}" ${m.state.spells[k] > 1 ? '' : 'disabled'}`)}</span><small class="shop-note"><b data-army-count="spell:${k}">${m.state.spells[k]}</b> ready · ${d.space} spell space${d.space === 1 ? '' : 's'}</small></article>`;
     };
     const troopTiles = TROOP_ORDER.filter((k) => this.armyShown(k, false)).map(troopTile);
     const spellTiles = SPELL_ORDER.filter((k) => this.armyShown(k, true)).map(spellTile);
@@ -5516,12 +5555,13 @@ export class HUD {
 
   // ----------------------------------------------------------------- modals
   private modal() {
-    const titles: Record<string, string> = {
+    const titles: Record<NonNullable<Panel>, string> = {
       'troop-info': TROOPS[this.inspectedTroop].name,
       'spell-info': SPELLS[this.inspectedSpell].name,
       'army-presets': 'Quick armies',
       cookbook: ARMY_RECIPE_TEXTS.tab,
       'recipe-confirm': 'Confirm recipe changes',
+      'merge-details': 'Defense merge',
       'merge-confirm': 'Review defense merge',
       'battle-log': 'Battle log',
       blacksmith: 'Hero Equipment',
@@ -5552,12 +5592,13 @@ export class HUD {
       layouts: 'Saved layouts',
       surrender: 'End this battle?',
     };
-    const subtitles: Record<string, string> = {
+    const subtitles: Record<NonNullable<Panel>, string> = {
       'troop-info': 'Troop stats, abilities and upgrade requirements.',
       'spell-info': 'Spell effects, targets and upgrade requirements.',
       'army-presets': 'Save and equip army compositions.',
       cookbook: ARMY_RECIPE_TEXTS.info,
       'recipe-confirm': ARMY_RECIPE_TEXTS.autofix,
+      'merge-details': 'Check the requirements and locate eligible defenses.',
       'merge-confirm': 'Check the two defenses and the cost before starting.',
       'battle-log': 'Review your last 20 attacks and watch replays.',
       blacksmith: 'Equip your heroes and upgrade their abilities.',
@@ -5590,72 +5631,44 @@ export class HUD {
         ? 'Your village and army are safe.'
         : 'Your loot so far is kept.',
     };
-    const content =
-      this.panel === 'magic-items'
-        ? this.magicItems()
-        : this.panel === 'shortfall'
-          ? this.shortfallBody()
-          : this.panel === 'treasure'
-            ? this.treasureBody()
-            : this.panel === 'builders'
-              ? this.builderMenu()
-              : this.panel === 'trader' || this.panel === 'trader-equipment'
-                ? this.trader()
-                : this.panel === 'treasury'
-                  ? this.treasury()
-                  : this.panel === 'starter'
-                    ? this.starterPass()
-                    : this.panel === 'blacksmith'
-                      ? this.blacksmith()
-                      : this.panel === 'heroes'
-                        ? this.heroes()
-                        : this.panel === 'journey'
-                          ? this.journey()
-                          : this.panel === 'crafting'
-                            ? this.crafting()
-                            : this.panel === 'helpers'
-                              ? this.helpers()
-                              : this.panel === 'pets'
-                                ? this.pets()
-                                : this.panel === 'progression'
-                                  ? this.progression()
-                                  : this.panel === 'army-presets'
-                                    ? this.armyPresets()
-                                    : this.panel === 'cookbook'
-                                      ? this.cookbook()
-                                      : this.panel === 'battle-log'
-                                        ? this.battleLog()
-                                        : this.panel === 'spell-info'
-                                          ? this.spellInfo()
-                                          : this.panel === 'troop-info'
-                                            ? this.troopInfo()
-                                            : this.panel === 'campaign'
-                                              ? this.campaign()
-                                              : this.panel === 'campaign-scout'
-                                                ? this.campaignScout()
-                                                : this.panel === 'settings'
-                                                  ? this.settings()
-                                                  : this.panel === 'import-confirm'
-                                                    ? this.importConfirm()
-                                                    : this.panel === 'buildings'
-                                                      ? this.buildingList()
-                                                      : this.panel === 'achievements'
-                                                        ? this.achievements()
-                                                        : this.panel === 'research'
-                                                          ? this.research()
-                                                          : this.panel === 'info'
-                                                            ? this.info()
-                                                            : this.panel === 'layouts'
-                                                              ? this.layoutPanel()
-                                                              : this.panel === 'surrender'
-                                                                ? this.surrender()
-                                                                : this.panel === 'practice-cargo'
-                                                                  ? this.practiceCargoPanel()
-                                                                  : this.panel === 'recipe-confirm'
-                                                                    ? this.confirmRecipe()
-                                                                    : this.panel === 'merge-confirm'
-                                                                      ? this.mergePreview()
-                                                                      : this.help();
+    const bodies: Record<NonNullable<Panel>, () => string> = {
+      'magic-items': () => this.magicItems(),
+      'shortfall': () => this.shortfallBody(),
+      'treasure': () => this.treasureBody(),
+      'builders': () => this.builderMenu(),
+      'trader': () => this.trader(),
+      'trader-equipment': () => this.trader(),
+      'treasury': () => this.treasury(),
+      'starter': () => this.starterPass(),
+      'blacksmith': () => this.blacksmith(),
+      'heroes': () => this.heroes(),
+      'journey': () => this.journey(),
+      'crafting': () => this.crafting(),
+      'helpers': () => this.helpers(),
+      'pets': () => this.pets(),
+      'progression': () => this.progression(),
+      'army-presets': () => this.armyPresets(),
+      'cookbook': () => this.cookbook(),
+      'battle-log': () => this.battleLog(),
+      'spell-info': () => this.spellInfo(),
+      'troop-info': () => this.troopInfo(),
+      'campaign': () => this.campaign(),
+      'campaign-scout': () => this.campaignScout(),
+      'settings': () => this.settings(),
+      'import-confirm': () => this.importConfirm(),
+      'buildings': () => this.buildingList(),
+      'achievements': () => this.achievements(),
+      'research': () => this.research(),
+      'info': () => this.info(),
+      'layouts': () => this.layoutPanel(),
+      'surrender': () => this.surrender(),
+      'practice-cargo': () => this.practiceCargoPanel(),
+      'recipe-confirm': () => this.confirmRecipe(),
+      'merge-details': () => this.mergeDetails(),
+      'merge-confirm': () => this.mergePreview(),
+      'help': () => this.help(),
+    };
+    const content = bodies[this.panel!]();
     const parent = this.panelTrail.at(-1);
     const back =
       parent && PANEL_DETAIL_LINKS[parent.panel]?.includes(this.panel!)

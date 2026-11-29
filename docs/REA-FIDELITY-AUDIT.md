@@ -483,3 +483,9 @@ is drawn from the existing web state and interaction tests; the retained
 native data does not establish an equivalent visual treatment for every
 locked, busy, full, selected or depleted state. The authored state treatments
 and their verification are documented in [UI-ALIGNMENT.md](UI-ALIGNMENT.md).
+
+The [page and control audit](UI-CONTROL-AUDIT.md) follows up by checking every
+declared web dialog, the two drawers, all Shop categories and building-context
+controls against the existing gameplay data and dispatcher. It explicitly
+separates source-derived requirements from authored layout and wording, and
+reports runtime control coverage rather than claiming a matched native UI.

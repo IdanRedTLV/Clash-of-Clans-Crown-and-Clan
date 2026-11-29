@@ -845,3 +845,116 @@
   color: #ffedd1;
   pointer-events: none;
 }
+
+/* Catalog restrictions wrap on words, while currency badges stay intact. */
+.army-tile > .catalog-wrap {
+  white-space: normal;
+  overflow-wrap: normal;
+  min-width: 0;
+  gap: 3px;
+  flex-wrap: wrap;
+  line-height: 1.2;
+}
+.army-tile > .catalog-wrap > span:not(.catalog-price) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.army-tile > .catalog-wrap > svg {
+  flex-shrink: 0;
+}
+.catalog-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.merge-tile:not([data-shop-state='merge']) .shop-tile-art img {
+  filter: saturate(0.55);
+}
+.merge-tile .shop-buy {
+  white-space: nowrap;
+  font-size: 11px;
+  gap: 3px;
+}
+.merge-details-body {
+  padding: 16px 20px;
+}
+.merge-details-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+.merge-details-heading > img {
+  width: 96px;
+  max-width: 27%;
+  height: 86px;
+  object-fit: contain;
+}
+.merge-details-heading h2 {
+  font-size: clamp(18px, 3.8vw, 25px);
+  margin-bottom: 5px;
+}
+.merge-details-heading p {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ui-muted);
+}
+.merge-details-inputs {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0;
+  margin: 8px 0 12px;
+}
+.merge-details-inputs li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: var(--ui-paper);
+  font-size: 12px;
+  font-weight: 800;
+  min-width: 0;
+}
+.merge-details-inputs img {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+}
+.merge-details-inputs span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.merge-details-inputs small {
+  display: block;
+  color: var(--ui-muted);
+  font-size: 10px;
+}
+.merge-details-status {
+  margin: 10px 0;
+  color: var(--ui-muted);
+  font-weight: 700;
+  font-size: 12px;
+}
+.merge-details-body .confirm-actions {
+  flex-wrap: wrap;
+}
+.merge-details-body .confirm-actions .game-btn {
+  flex: 1 1 auto;
+  white-space: normal;
+}
+@media (max-width: 360px) {
+  .merge-details-body {
+    padding: 12px;
+  }
+  .merge-details-inputs li {
+    flex-direction: column;
+    text-align: center;
+  }
+}

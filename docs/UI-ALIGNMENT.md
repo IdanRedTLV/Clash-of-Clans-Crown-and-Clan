@@ -105,6 +105,13 @@ about unrecorded source-client state treatments.
   icon, rather than a separate sliced background. No simulation, battle rules,
   save schema, recording compatibility or asset files changed.
 
+## Control-level audit
+
+The [page and control audit](UI-CONTROL-AUDIT.md) extends the shared-window
+review to every declared dialog destination and the contextual controls, with
+repeatable action-family and real-launcher checks. It documents the evidence
+scope and corrected late-game requirements, keyboard tabs and return routes.
+
 ## Verification
 
 The [shared window tests](../tests/browser/game-theme.spec.ts) exercise ordinary

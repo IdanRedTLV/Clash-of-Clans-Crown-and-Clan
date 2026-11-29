@@ -4643,7 +4643,12 @@ h3 {
   margin-bottom: 14px;
   background: #f3e8c9;
 }
-.preset-title,
+.preset-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
 .composition-level {
   position: absolute;
   right: 2px;
@@ -4673,6 +4678,7 @@ h3 {
 }
 .preset-title label {
   flex: 1;
+  min-width: 0;
   font-size: 9px;
   font-weight: 800;
   text-transform: uppercase;
