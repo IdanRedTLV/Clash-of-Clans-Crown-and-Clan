@@ -27,6 +27,7 @@ import { spellCombatGuide } from './spell-combat-guide';
 import { troopDetailAvailability, troopDetailDescription } from './troop-details';
 import { spellDetailAvailability, spellDetailDescription } from './spell-details';
 import { quickArmyCapacity, quickArmySlot, quickArmyNameNote } from './quick-armies';
+import { COOKBOOK_FILTERS, cookbookMatches, cookbookRecipeView, type CookbookFilter } from './cookbook';
 import { rageModifiers } from '../game/native-rage';
 import { isSiege, superOriginal, superMinimum, superLicence } from '../game/special-troops';
 import { phoenixLifeFraction } from '../game/native-status';
@@ -1164,6 +1165,9 @@ export class HUD {
   private sharedArmyCode = '';
   private sharedArmyCopy = false;
   private quickArmyOpenCurrent = false;
+  private cookbookFilter: CookbookFilter = 'all';
+  private cookbookCastleOpen = new Set<string>();
+  private cookbookStripScroll = new Map<string, number>();
   private toastTimer?: ReturnType<typeof setTimeout>;
   private toastScope?: { battle: Battle | null; editing: boolean };
   private deferredResultToast?: string;
@@ -1427,6 +1431,10 @@ export class HUD {
           this.researchFilter.family = t.value as ArmyFamily;
           this.patchResearchFilter(true);
         }
+        if (this.panel === 'cookbook' && t.id === 'cookbook-filter') {
+          this.cookbookFilter = t.value as CookbookFilter;
+          this.patchCookbookFilter(true);
+        }
         if (this.panel === 'progression' && t.id === 'progression-jump')
           this.jumpToProgressionTier(Number(t.value));
         if (t.id === 'import-file' && t.files?.[0]) void this.import(t.files[0]);
@@ -1444,6 +1452,10 @@ export class HUD {
       const target = e.target;
       if (target instanceof HTMLDetailsElement && target.id === 'quick-current-composition')
         this.quickArmyOpenCurrent = target.open;
+      if (target instanceof HTMLDetailsElement && target.dataset.cookbookCastle) {
+        if (target.open) this.cookbookCastleOpen.add(target.dataset.cookbookCastle);
+        else this.cookbookCastleOpen.delete(target.dataset.cookbookCastle);
+      }
     }, { capture: true, signal });
     this.root.addEventListener(
       'input',
@@ -1957,6 +1969,11 @@ export class HUD {
       }
     }
     if (this.panel === 'treasure') this.treasureConfirm = null;
+    if (this.panel === 'cookbook' || this.panel === 'army-presets') {
+      this.cookbookFilter = 'all';
+      this.cookbookCastleOpen.clear();
+      this.cookbookStripScroll.clear();
+    }
     this.panelTrail = [];
     this.panel = null;
     const previous = this.drawerBefore;
@@ -2976,6 +2993,11 @@ export class HUD {
         if (fromTab) this.focusPresetTab();
         break;
       }
+      case 'cookbook-filter-reset':
+        this.cookbookFilter = 'all';
+        this.patchCookbookFilter(true);
+        this.modalEl.querySelector<HTMLSelectElement>('#cookbook-filter')?.focus();
+        break;
       case 'recipe-use': {
         if (this.panel !== 'cookbook' || m.battle) break;
         const recipe = m.armyRecipes.find(({ id }) => id === arg);
@@ -3014,7 +3036,15 @@ export class HUD {
         break;
       case 'recipe-save': {
         const [id, slot] = arg.split(',');
-        m.saveArmyRecipe(id, slot === undefined ? undefined : Number(slot));
+        const target = slot === undefined
+          ? (m.state.armyPresets ?? [null, null, null]).findIndex(p => !p)
+          : Number(slot);
+        if (m.saveArmyRecipe(id, slot === undefined ? undefined : target)) {
+          this.render();
+          // The third Save becomes three numbered overwrite targets. Keep focus on the saved slot.
+          const action = m.state.armyPresets?.every(Boolean) ? `recipe-save:${id},${target}` : `recipe-save:${id}`;
+          this.modalEl.querySelector<HTMLElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true });
+        }
         break;
       }
       case 'battle-log':
@@ -4096,6 +4126,8 @@ export class HUD {
     }
     const drawerBody = this.drawerEl.querySelector('.drawer-body');
     const modalScroll = this.modalScrollBody()?.scrollTop ?? 0;
+    for (const strip of Array.from(this.modalEl.querySelectorAll<HTMLElement>('.cookbook-body .quick-composition-strip')))
+      if (!strip.closest('[hidden]')) this.cookbookStripScroll.set(strip.id, strip.scrollLeft);
     const armyDrawer = this.drawerPanel === 'army';
     let drawerScroll = armyDrawer ? 0 : (drawerBody?.scrollLeft ?? 0);
     let drawerScrollY = armyDrawer ? 0 : (drawerBody?.scrollTop ?? 0);
@@ -4202,6 +4234,11 @@ export class HUD {
       this.modalMarkup = modalMarkup;
       if (this.panel === 'buildings') this.patchBuildingListFilter();
       if (this.panel === 'research') this.patchResearchFilter();
+      if (this.panel === 'cookbook') {
+        this.patchCookbookFilter();
+        for (const strip of Array.from(root.querySelectorAll<HTMLElement>('.cookbook-body .quick-composition-strip')))
+          strip.scrollLeft = this.cookbookStripScroll.get(strip.id) ?? 0;
+      }
       // A different window starts at its own beginning; a live update must
       // not move the reader. Back/confirmation routes restore their own view.
       this.modalScrollBody()?.scrollTo(0, updatingOpenDialog ? modalScroll : 0);
@@ -7239,7 +7276,7 @@ export class HUD {
       'troop-info': 'Troop stats, abilities and upgrade requirements.',
       'spell-info': 'Spell effects, targets and upgrade requirements.',
       'army-presets': 'Save and equip army compositions.',
-      cookbook: ARMY_RECIPE_TEXTS.info,
+      cookbook: 'Browse recipes for your Town Hall and save your favorites.',
       'recipe-confirm': ARMY_RECIPE_TEXTS.autofix,
       'merge-details': 'Check the requirements and locate eligible defenses.',
       'merge-confirm': 'Check the two defenses and the cost before starting.',
@@ -7351,13 +7388,13 @@ export class HUD {
       .map((k) => stack(k, SPELLS[k].name, spells[k], levels?.spellLevels[k]))
       .join('')}</div>`;
   }
-  private castleComposition(castle?: ArmyRecipe['castle'], named = false) {
+  private castleComposition(castle?: ArmyRecipe['castle'], named = false, key = 'castle') {
     if (!castle || (!castle.troops.length && !castle.spells.length)) return '';
     const army = emptyArmy(),
       spells = emptySpells();
     for (const [kind, count] of castle.troops) army[kind] += count;
     for (const [kind, count] of castle.spells) spells[kind] += count;
-    return `<details class="recipe-castle"><summary${named ? ' id="quick-castle-summary"' : ''}>${icon('ChevronRight', 15)} ${icon('Castle', 15)} Clan Castle · not used here</summary>${named ? this.quickArmyComposition(army, spells, 'castle') : this.composition(army, spells)}</details>`;
+    return `<details class="recipe-castle"${key !== 'castle' ? ` data-cookbook-castle="${key}"${this.cookbookCastleOpen.has(key) ? ' open' : ''}` : ''}><summary${named ? ` id="quick-castle-summary${key === 'castle' ? '' : `-${key}`}"` : ''}>${icon('ChevronRight', 15)} ${icon('Castle', 15)} Clan Castle · not used here</summary>${named ? this.quickArmyComposition(army, spells, key) : this.composition(army, spells)}</details>`;
   }
   /** A Quick army's heroes, items and pets, and what loading it here would change. */
   private presetHeroes(preset: ArmyPreset, note = 'When used here:') {
@@ -7380,7 +7417,7 @@ export class HUD {
       const name = isSpellKind(kind) ? SPELLS[kind].name : TROOPS[kind].name;
       return `<span data-composition-kind="${kind}" role="listitem" title="${html(name)}" aria-label="${count} ${html(name)}"><img src="${hudAsset(kind)}" alt=""><b>×${n(count)}</b><small>${html(name)}</small></span>`;
     };
-    const heading = key === 'shared' || key === 'castle' ? 'h5' : 'h4';
+    const heading = key === 'shared' || key.startsWith('castle') ? 'h5' : 'h4';
     const group = (name: string, family: string, kinds: ResearchKind[]) => kinds.length
       ? `<div class="quick-composition-group"><${heading}>${name} · ${family === 'siege' ? `${presetSiege(army)} siege` : `${kinds.length} ${kinds.length === 1 ? 'type' : 'types'}`}${kinds.length > 4 ? ' · Scroll to see all' : ''}</${heading}><div class="composition quick-composition-strip" data-composition-family="${family}" role="list" aria-label="${name} in composition" id="quick-composition-${key}-${family}" tabindex="0">${kinds.map((kind) => tile(kind, isSpellKind(kind) ? spells[kind] : army[kind])).join('')}</div></div>`
       : '';
@@ -7479,19 +7516,31 @@ export class HUD {
       );
     return `<div class="shop-tabs preset-tabs" role="tablist" aria-label="Army recipes">${tab('army-presets', 'Quick armies')}${tab('cookbook', ARMY_RECIPE_TEXTS.tab)}</div>`;
   }
-  /** The Cookbook: the client's Featured and Creator recipes for this Town Hall. */
+  private patchCookbookFilter(resetScroll = false) {
+    const modal = this.modalEl.querySelector<HTMLElement>('[data-panel="cookbook"]');
+    if (!modal) return;
+    const select = modal.querySelector<HTMLSelectElement>('#cookbook-filter');
+    if (select) select.value = this.cookbookFilter;
+    const cards = Array.from(modal.querySelectorAll<HTMLElement>('.recipe-card'));
+    let shown = 0;
+    for (const card of cards) {
+      card.hidden = !cookbookMatches(this.cookbookFilter, card.dataset.recipeState as ReturnType<typeof cookbookRecipeView>['state'], card.dataset.recipeGuide === 'true');
+      if (!card.hidden) shown++;
+    }
+    setText(modal.querySelector('[data-cookbook-count]'), `Showing ${shown} of ${cards.length} recipes`);
+    const empty = modal.querySelector<HTMLElement>('.cookbook-filter-empty');
+    if (empty) empty.hidden = shown !== 0;
+    if (resetScroll) modal.querySelector('.cookbook-body')?.scrollTo(0, 0);
+  }
+  /** Cookbook recipes are kept in catalog order for the current Town Hall. */
   private cookbook() {
-    const m = this.model,
-      recipes = m.armyRecipes;
-    const empty =
-      m.townhallLevel < FIRST_RECIPE_TOWN_HALL
-        ? `Featured and Creator recipes start appearing at Town Hall ${FIRST_RECIPE_TOWN_HALL}.`
-        : `No recipes for Town Hall ${m.townhallLevel} yet.`;
-    return `<div class="modal-body preset-body cookbook-body">${this.presetTabs()}<div id="preset-panel-${this.panel}" role="tabpanel" aria-labelledby="preset-tab-${this.panel}"><p class="preset-current">Current army: <b>${m.armySize}/${m.capacity}</b> troop spaces · <b>${m.spellHousing}/${m.spellCapacity}</b> spell spaces</p>${
-      recipes.length
-        ? recipes.map((recipe) => this.recipeCard(recipe)).join('')
-        : `<p class="preset-empty">${empty} Save your own armies under Quick armies.</p>`
-    }</div></div>`;
+    const m = this.model, recipes = m.armyRecipes;
+    const empty = m.townhallLevel < FIRST_RECIPE_TOWN_HALL
+      ? `Featured and Creator recipes start appearing at Town Hall ${FIRST_RECIPE_TOWN_HALL}.`
+      : `No recipes for Town Hall ${m.townhallLevel} yet.`;
+    const occupied = (m.state.armyPresets ?? []).filter(Boolean).length;
+    const filter = recipes.length ? `<div class="cookbook-filter"><label for="cookbook-filter">Show<select id="cookbook-filter">${COOKBOOK_FILTERS.map(([value,label]) => `<option value="${value}"${value === this.cookbookFilter ? ' selected' : ''}>${label}</option>`).join('')}</select></label><small role="status" data-cookbook-count>Showing ${recipes.length} of ${recipes.length} recipes</small></div>` : '';
+    return `<div class="cookbook-nav">${this.presetTabs()}${filter}</div><div class="modal-body preset-body cookbook-body"><div id="preset-panel-${this.panel}" role="tabpanel" aria-labelledby="preset-tab-${this.panel}"><section class="preset-current cookbook-overview"><h3>Town Hall ${m.townhallLevel} · ${recipes.length} ${recipes.length === 1 ? 'recipe' : 'recipes'}</h3><p>Current army · ${occupied} of 3 slots saved</p>${this.quickCapacity(m.state.army,m.state.spells)}${recipes.length ? '<p>Use replaces your army. Save keeps a copy in Quick armies.</p>' : ''}</section>${recipes.length ? `${recipes.map(recipe => this.recipeCard(recipe)).join('')}<div class="cookbook-filter-empty" hidden><p>No recipes match this filter.</p>${button('cookbook-filter-reset', 'Show all recipes', 'game-btn stone')}</div>` : `<div class="cookbook-empty"><p>${empty}</p><p>Save your own armies under Quick armies.</p></div>`}</div></div>`;
   }
   private recipeConfirmation?: { id: string; scroll: number };
   private returnToRecipe() {
@@ -7500,6 +7549,11 @@ export class HUD {
     // Reset the confirmation body's scroll before restoring the Cookbook position.
     this.show('cookbook');
     if (!pending) return;
+    const card = this.modalEl.querySelector<HTMLElement>(`[data-recipe="${pending.id}"]`);
+    if (card?.hidden) {
+      this.cookbookFilter = 'all';
+      this.patchCookbookFilter();
+    }
     this.modalEl.querySelector('.modal-body')?.scrollTo(0, pending.scroll);
     this.modalEl
       .querySelector<HTMLElement>(`[data-action="recipe-use:${pending.id}"]`)
@@ -7515,31 +7569,16 @@ export class HUD {
     return `<div class="modal-body confirm-body">${recipe ? `<h2>${html(recipe.name)}</h2><p>Using this recipe replaces your current army.</p>` : ''}${changes.length ? `<ul>${changes.map((change) => `<li>${html(change)}</li>`).join('')}</ul>` : ''}${issue ? `<p role="status">${html(issue)}</p>` : ''}<div class="confirm-actions">${button('recipe-confirm-cancel', 'Cancel', 'game-btn stone')}${button('recipe-confirm-use', 'Use army', 'game-btn green', issue ? 'disabled' : '')}</div></div>`;
   }
   private recipeCard(recipe: ArmyRecipe) {
-    const m = this.model,
-      issue = m.armyPreparationIssue(recipe.army, recipe.spells);
+    const m = this.model, view = cookbookRecipeView(m, recipe);
+    const creator = recipe.creator ? ARMY_RECIPE_TEXTS.creator.replace('<creator>', recipe.creator) : 'Featured';
     const siege = presetSiege(recipe.army);
-    const creator = recipe.creator
-      ? ARMY_RECIPE_TEXTS.creator.replace('<creator>', recipe.creator)
-      : 'Featured';
-    // Save keeps the recipe as a Quick army: in the first empty slot, or over a chosen one.
     const presets = m.state.armyPresets ?? [null, null, null];
-    const save = presets.some((p) => !p)
-      ? button(
-          `recipe-save:${recipe.id}`,
-          `${icon('Save', 16)} ${ARMY_RECIPE_TEXTS.save}`,
-          'game-btn stone',
-        )
-      : `<span class="recipe-slots">${ARMY_RECIPE_TEXTS.save} over ${[0, 1, 2]
-          .map((slot) =>
-            button(
-              `recipe-save:${recipe.id},${slot}`,
-              `${slot + 1}`,
-              'game-btn stone',
-              `aria-label="${ARMY_RECIPE_TEXTS.save} over ${html(presets[slot]!.name)}"`,
-            ),
-          )
-          .join('')}</span>`;
-    return `<article class="preset-card recipe-card" data-recipe="${recipe.id}"><div class="recipe-head"><h3>${html(recipe.name)}</h3><small>${html(creator)} · ${armySpace(recipe.army)} troop · ${spellSpace(recipe.spells)} spell spaces${siege ? ` · ${siege} siege` : ''}</small></div>${this.composition(recipe.army, recipe.spells)}${recipe.heroes.length ? this.presetHeroes(recipe, ARMY_RECIPE_TEXTS.autofix) : ''}${this.castleComposition(recipe.castle)}<div class="preset-actions">${button(`recipe-use:${recipe.id}`, `${icon('Check', 16)} ${issue ? ARMY_RECIPE_TEXTS.cannotTrain : 'Use army'}`, 'game-btn green', issue ? 'disabled' : '')}${save}${recipe.guide ? `<a class="game-btn stone" href="${html(recipe.guide)}" target="_blank" rel="noopener noreferrer">${icon('Play', 16)} Watch guide</a>` : ''}</div>${issue ? `<p class="preset-empty">${html(issue)}</p>` : ''}</article>`;
+    const free = presets.findIndex(p => !p);
+    const stateLabel = view.state === 'blocked' ? 'Cannot prepare' : view.state === 'review' ? 'Review lineup before use' : 'Ready to use';
+    const save = free >= 0
+      ? `<div class="recipe-save-choice">${button(`recipe-save:${recipe.id}`, `${icon('Save',16)} ${ARMY_RECIPE_TEXTS.save}`, 'game-btn stone', `title="Save recipe in Quick army slot ${free+1}" aria-description="Save recipe in Quick army slot ${free+1}"`)}<small>Save to slot ${free+1}</small></div>`
+      : `<div class="cookbook-overwrite"><p>Save over a Quick army slot · Undo available in Quick armies</p><div class="recipe-slots">${[0,1,2].map(slot => `<div class="recipe-slot-choice">${button(`recipe-save:${recipe.id},${slot}`, String(slot+1), 'game-btn stone', `aria-label="Save over ${html(presets[slot]!.name)}" title="Replace Quick army slot ${slot+1}"`)}<small>${html(presets[slot]!.name)}</small></div>`).join('')}</div></div>`;
+    return `<article class="preset-card recipe-card" data-recipe="${recipe.id}" data-recipe-state="${view.state}" data-recipe-guide="${!!recipe.guide}" aria-labelledby="recipe-heading-${recipe.id}"><div class="recipe-head"><h3 id="recipe-heading-${recipe.id}">${html(recipe.name)}</h3><small>${html(creator)} · ${armySpace(recipe.army)} troop · ${spellSpace(recipe.spells)} spell spaces${siege ? ` · ${siege} siege` : ''}</small></div><div class="recipe-state-row"><strong class="recipe-state-label">${html(stateLabel)}</strong>${view.savedSlots.length ? `<span class="recipe-saved-note">Saved in slot${view.savedSlots.length === 1 ? '' : 's'} ${view.savedSlots.map(slot => slot+1).join(', ')}</span>` : ''}</div>${this.quickCapacity(recipe.army,recipe.spells)}${view.issue ? `<p class="quick-status-message bad">${html(view.issue)} You can still save this recipe for later.</p>` : view.changes.length ? `<p class="quick-status-message">${view.changes.length} lineup or loadout ${view.changes.length === 1 ? 'note' : 'notes'} to review before using this army.</p>` : '<p class="quick-status-message">All preparation and lineup requirements are met.</p>'}<div class="preset-actions cookbook-card-actions">${button(`recipe-use:${recipe.id}`, `${icon('Check',16)} ${view.issue ? ARMY_RECIPE_TEXTS.cannotTrain : 'Use army'}`, 'game-btn green', `${view.issue ? 'disabled' : ''} aria-description="${html(view.issue ?? (view.changes.length ? 'Review lineup changes before replacing your army' : 'Replace the current prepared army'))}"`)}${recipe.guide ? `<a class="game-btn stone" href="${html(recipe.guide)}" target="_blank" rel="noopener noreferrer" title="Opens the creator’s video in a new tab">${icon('Play',16)} Watch guide</a>` : ''}${save}</div>${this.quickArmyComposition(recipe.army,recipe.spells,`recipe-${recipe.id}`)}${recipe.heroes.length ? this.presetHeroes(recipe,ARMY_RECIPE_TEXTS.autofix) : ''}${this.castleComposition(recipe.castle,true,`castle-${recipe.id}`)}</article>`;
   }
   private battleLog() {
     const log = this.model.state.raidLog ?? [];

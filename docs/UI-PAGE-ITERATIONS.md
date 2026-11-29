@@ -33,7 +33,7 @@ unverified native screen is described as an exact match.
 | 14 | Troop details | Complete |
 | 15 | Spell details | Complete |
 | 16 | Quick armies | Complete |
-| 17 | Cookbook | Pending |
+| 17 | Cookbook | Complete |
 | 18 | Recipe confirmation | Pending |
 | 19 | Defense merge details | Pending |
 | 20 | Defense merge review | Pending |
@@ -908,4 +908,56 @@ and text parity remains unverified.
 
 Commit: `Refine Quick armies slots, capacity feedback and sharing navigation`.
 
-**Next:** 17 — Cookbook.
+## 17 — Cookbook
+
+All 37 retained recipes remain in their existing Town Hall ranges and
+catalog order. The Cookbook distinguishes an actual troop/spell/siege
+preparation blocker from a hero, equipment or pet adjustment that
+requires review. The user's current capacities and Quick-army slot
+occupancy are visible, and Save is explicitly independent of Use.
+Recipes that cannot be prepared can still be saved for later.
+
+- The fixed Quick armies/Cookbook tabs and filter stay reachable
+  while cards scroll. All, Ready to use, Needs lineup review, Cannot
+  prepare, and With video guide filters report the visible count;
+  zero-result filters offer Show all recipes. Unsupported Town Hall
+  tiers retain the existing empty-catalog explanation.
+- Each card compares troop, spell and siege capacity with the current
+  village, identifies its readiness and exact blocker or review notes,
+  and shows whether the identical saved composition occupies a slot.
+  The existing unit art and counts now have readable names; troops,
+  spells and siege machines have separate scrollable strips. Excluded
+  Clan Castle rows use their own named disclosure, with open state and
+  horizontal position preserved during refreshes and review returns.
+- Use army remains disabled for blocked compositions, opens the
+  existing confirmation for lineup adjustments, and immediately
+  applies a ready composition. Returning from review restores the
+  filter, scroll position and focused recipe. Save shows the first
+  available slot; when all slots are occupied, the three numbered
+  overwrite actions identify their saved names and explain Undo.
+  Saving the third recipe transfers focus to its new slot action.
+  Watch guide retains the existing external destination and opens
+  in a separate tab.
+
+**Verified:** the comparable before/after sweep includes 135
+presentations across five viewports, 555 recipe-card observations
+and 2,635 before / 2,755 final control observations. The 135
+undersized Close observations fell to zero. Adding equipped-hero
+fixtures to the regression covers 175 presentations, 740 cards,
+9,020 named tile observations and 3,535 controls; no small,
+unreachable or overlapping controls or body/card overflow were
+observed. All 37 recipes saved in the first free slot and overwrote
+each of the three slots, with Undo restoring the previous snapshot.
+The 20 eligible Use routes applied the matching composition; the
+17 blocked routes left the original army unchanged. The tests also
+exercise filters, empty states, direct ready-to-use and reviewed
+routes, guide links, slot focus, keyboard tabs and compact safe-area
+layouts. Ten focused browser cases and 50 unit tests passed.
+Evidence is in `output/ui-page-iterations/17-cookbook/`.
+No recipe data, gameplay, payment or save-format rules were changed;
+the production build was not rerun. Exact original-client visual and
+text parity remains unverified.
+
+Commit: `Refine Cookbook recipe states, filters and slot actions`.
+
+**Next:** 18 — Recipe confirmation.

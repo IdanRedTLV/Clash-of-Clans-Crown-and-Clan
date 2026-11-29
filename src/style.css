@@ -8150,14 +8150,14 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
 .quick-capacity-note {
   font-weight: 700;
 }
-.quick-armies-body .preset-actions {
+:is(.quick-armies-body, .cookbook-body) .preset-actions {
   display: grid;
   grid-template-columns: repeat(2,minmax(0,1fr));
   gap: 7px;
   margin: 9px 0;
 }
-.quick-armies-body .preset-actions .game-btn,
-.quick-armies-body .army-import-preview .game-btn {
+:is(.quick-armies-body, .cookbook-body) .preset-actions .game-btn,
+:is(.quick-armies-body, .cookbook-body) .army-import-preview .game-btn {
   min-height: 44px;
   min-width: 44px;
   white-space: normal;
@@ -8168,7 +8168,7 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   line-height: 1.2;
   gap: 5px;
 }
-.quick-armies-body .game-btn svg {
+:is(.quick-armies-body, .cookbook-body) .game-btn svg {
   flex-shrink: 0;
 }
 .quick-composition-group {
@@ -8180,7 +8180,7 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   color: #6c5b43;
   margin: 0 0 5px;
 }
-.quick-armies-body .quick-composition-strip {
+:is(.quick-armies-body, .cookbook-body) .quick-composition-strip {
   display: flex;
   flex-wrap: nowrap;
   align-items: stretch;
@@ -8193,7 +8193,7 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   gap: 6px;
   margin: 0;
 }
-.quick-armies-body .quick-composition-strip > span {
+:is(.quick-armies-body, .cookbook-body) .quick-composition-strip > span {
   flex: 0 0 82px;
   width: 82px;
   height: auto;
@@ -8206,12 +8206,12 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   background: #e9dfc9;
   overflow: hidden;
 }
-.quick-armies-body .quick-composition-strip > span img {
+:is(.quick-armies-body, .cookbook-body) .quick-composition-strip > span img {
   display: block;
   width: 100%;
   height: 54px;
 }
-.quick-armies-body .quick-composition-strip > span small {
+:is(.quick-armies-body, .cookbook-body) .quick-composition-strip > span small {
   display: block;
   font-size: 10px;
   text-align: center;
@@ -8220,14 +8220,14 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   color: #57482f;
   overflow-wrap: anywhere;
 }
-.quick-armies-body .quick-composition-strip b {
+:is(.quick-armies-body, .cookbook-body) .quick-composition-strip b {
   padding: 1px 3px;
   background: #443b2f;
   border-radius: 3px;
   font-size: 11px;
 }
 .quick-current-composition > summary,
-.quick-armies-body .recipe-castle > summary {
+:is(.quick-armies-body, .cookbook-body) .recipe-castle > summary {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -8240,7 +8240,7 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
 .quick-current-composition[open] > summary svg:first-child {
   transform: rotate(90deg);
 }
-.quick-armies-body .preset-heroes {
+:is(.quick-armies-body, .cookbook-body) .preset-heroes {
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
@@ -8339,8 +8339,264 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   grid-template-columns: minmax(0, 1fr);
 }
 .quick-armies-body .army-import-preview,
-.quick-armies-body .quick-composition,
-.quick-armies-body .recipe-castle {
+:is(.quick-armies-body, .cookbook-body) .quick-composition,
+:is(.quick-armies-body, .cookbook-body) .recipe-castle {
   min-width: 0;
   max-width: 100%;
+}
+
+/* Cookbook shares the Quick armies vocabulary without changing the recipe catalog. */
+.modal[data-panel='cookbook'] .modal-header > div {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='cookbook'] .close-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.cookbook-nav {
+  flex-shrink: 0;
+  display: grid;
+  gap: 7px;
+  padding: 10px 24px;
+  border-bottom: 1px solid #cabc9f;
+  background: #ece3d0;
+}
+.cookbook-nav .preset-tabs {
+  margin: 0;
+  min-width: 0;
+}
+.cookbook-nav .preset-tabs .tab {
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px 8px;
+}
+.cookbook-filter {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: end;
+  gap: 8px;
+  min-width: 0;
+  color: #584a38;
+}
+.cookbook-filter label {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.cookbook-filter select {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 7px 8px;
+  border: 1px solid #ac9976;
+  border-radius: 6px;
+  background: #fffaf0;
+  color: #463c2f;
+  font-size: 13px;
+}
+.cookbook-filter > small {
+  align-self: center;
+  min-width: 0;
+  font-size: 11px;
+}
+.cookbook-body {
+  min-height: 0;
+}
+.cookbook-overview {
+  background: #e6ead8;
+  border: 1px solid #a9b698;
+  padding: 12px;
+  color: #544735;
+}
+.cookbook-overview h3 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.cookbook-overview h4 {
+  margin: 9px 0 2px;
+  font-size: 12px;
+}
+.cookbook-overview p {
+  margin: 5px 0;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.cookbook-body .recipe-card {
+  min-width: 0;
+}
+.cookbook-body .recipe-card[hidden],
+.cookbook-filter-empty[hidden] {
+  display: none;
+}
+.cookbook-body .recipe-head {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cookbook-body .recipe-head h3 {
+  line-height: 1.2;
+}
+.recipe-state-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+  color: #65573f;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.recipe-state-label,
+.recipe-saved-note {
+  max-width: 100%;
+  padding: 5px 8px;
+  border: 1px solid #cabc9f;
+  border-radius: 6px;
+  background: #f2e7cf;
+  overflow-wrap: anywhere;
+}
+[data-recipe-state='ready'] .recipe-state-label {
+  color: #3d6845;
+  background: #e1ead7;
+  border-color: #9bb08a;
+}
+[data-recipe-state='blocked'] .recipe-state-label {
+  color: #854a32;
+  background: #f2e0ce;
+  border-color: #d1ae8e;
+}
+.recipe-saved-note {
+  color: #3d6544;
+  background: #e4ead8;
+}
+.cookbook-body .cookbook-card-actions {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  align-items: stretch;
+  gap: 8px;
+}
+.cookbook-body .cookbook-card-actions .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 7px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.2;
+  gap: 5px;
+}
+.cookbook-card-actions .game-btn svg {
+  flex-shrink: 0;
+}
+.recipe-save-choice {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.recipe-save-choice small,
+.cookbook-overwrite p,
+.recipe-slot-choice small {
+  font-size: 10px;
+  line-height: 1.3;
+  color: #6b5c44;
+  overflow-wrap: anywhere;
+}
+.cookbook-overwrite {
+  grid-column: 1 / -1;
+  padding: 8px;
+  background: #ece3d0;
+  border: 1px solid #cabc9f;
+  border-radius: 7px;
+}
+.cookbook-overwrite p {
+  margin: 0 0 7px;
+}
+.cookbook-overwrite .recipe-slots {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 7px;
+  align-items: start;
+}
+.recipe-slot-choice {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  text-align: center;
+}
+.recipe-slot-choice .game-btn {
+  width: 100%;
+}
+.cookbook-body .recipe-castle .composition {
+  opacity: 1;
+}
+.cookbook-filter-empty,
+.cookbook-empty {
+  padding: 16px;
+  border: 1px solid #cabc9f;
+  border-radius: 8px;
+  background: #eee6d6;
+  color: #574a37;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.cookbook-filter-empty .game-btn {
+  min-height: 44px;
+  margin-top: 9px;
+}
+@media (max-width: 700px) {
+  .cookbook-nav {
+    padding: 8px 14px;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .modal[data-panel='cookbook'] .modal-header {
+    padding: 8px 16px;
+    align-items: center;
+  }
+  .modal[data-panel='cookbook'] .modal-header h1 {
+    margin: 0;
+    font-size: 24px;
+  }
+  .modal[data-panel='cookbook'] .modal-header small,
+  .modal[data-panel='cookbook'] .modal-header p {
+    display: none;
+  }
+  .cookbook-nav {
+    display: flex;
+    align-items: end;
+    gap: 8px;
+    padding: 5px 12px;
+  }
+  .cookbook-nav .preset-tabs {
+    flex: 1;
+    gap: 4px;
+  }
+  .cookbook-filter {
+    flex: 1.5;
+    gap: 6px;
+  }
+  .cookbook-filter > small {
+    max-width: 74px;
+    font-size: 10px;
+  }
+  .cookbook-filter select {
+    font-size: 12px;
+    padding: 5px;
+  }
+}
+@media (max-width: 360px) {
+  .modal[data-panel='cookbook'] .modal-header {
+    padding: 14px 12px 12px;
+  }
+  .modal[data-panel='cookbook'] .modal-header h1 {
+    font-size: 23px;
+  }
+  .cookbook-nav {
+    padding-inline: 10px;
+  }
 }

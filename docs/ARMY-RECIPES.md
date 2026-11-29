@@ -90,3 +90,12 @@ Quick armies can also [share current or saved compositions as local links](ARMY-
 Opening a link offers a preview before applying the receiving village’s housing,
 unlock and hero rules. Outgoing shares use a separate local format. The Army link field also accepts
 original-game links and source codes through the [pinned code adapter](../reference/army-codes/README.md).
+
+
+The [Cookbook UI follow-up](UI-PAGE-ITERATIONS.md#17--cookbook)
+adds an availability/guide filter, the current-village capacity
+comparison, readiness versus lineup-review states, and named troop,
+spell, siege and excluded Castle previews. The slot actions show
+their actual destination and saved names, including Undo on an
+overwrite; the catalog order, model preparation rules, hero
+substitution plan and 37 retained recipes are unchanged.
