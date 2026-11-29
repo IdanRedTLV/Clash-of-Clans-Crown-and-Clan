@@ -578,7 +578,8 @@ test('the gem shortcut advertises achievements', async ({ page }) => {
 test('buildings can be found and selected from the keyboard alone', async ({ page }) => {
   await page.keyboard.press('b');
   await expect(page.locator('#modal-title')).toHaveText('Buildings');
-  const item = page.locator('.building-list-item', { hasText: 'Town Hall' }).first();
+  // Requirement labels can also mention Town Hall; select the actual building name.
+  const item = page.getByRole('button', { name: /^Locate Town Hall, level/ });
   await item.focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('.building-context h2')).toHaveText('Town Hall');

@@ -2010,3 +2010,251 @@
   line-height: 1.15;
   padding: 4px;
 }
+
+/* A building directory is a map locator, not another purchase catalog. Keep
+   the search and category controls in reach while the owned rows scroll. */
+.modal[data-panel='buildings'] {
+  width: min(900px, 100%);
+}
+.modal[data-panel='buildings'] .modal-header {
+  align-items: center;
+  padding: 10px 16px;
+  gap: 8px;
+}
+.modal[data-panel='buildings'] .modal-header > div:first-child {
+  min-width: 0;
+}
+.modal[data-panel='buildings'] .modal-header h1 {
+  font-size: 25px;
+  margin: 3px 0;
+  line-height: 1.15;
+}
+.modal[data-panel='buildings'] .modal-header p {
+  font-size: 12px;
+  line-height: 1.3;
+}
+.modal[data-panel='buildings'] .modal-header :is(.close-btn, .panel-back-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  margin-left: 0;
+}
+.building-list-controls {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(145px, 0.5fr) auto;
+  align-items: end;
+  gap: 7px 8px;
+  padding: 10px 16px 8px;
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-paper-shade);
+}
+.building-list-controls label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ui-muted);
+}
+.building-list-controls :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: #fffaf0;
+  font:
+    600 16px/1.2 'Clash Text',
+    sans-serif;
+  pointer-events: auto;
+}
+.building-list-controls :is(input, select):focus-visible {
+  outline: 2px solid #225b70;
+  outline-offset: 1px;
+}
+.building-list-reset {
+  min-width: 56px;
+  min-height: 44px;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+.building-list-count {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--ui-muted);
+}
+.building-list-body {
+  min-height: 0;
+  padding: 12px 16px 18px;
+  scroll-padding: 8px;
+  touch-action: pan-y;
+}
+.building-list-section + .building-list-section {
+  margin-top: 15px;
+}
+.building-list-section[hidden],
+.building-list > li[hidden],
+.building-list-empty[hidden] {
+  display: none;
+}
+.building-list-section h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 17px var(--heading);
+  line-height: 1.2;
+  margin-bottom: 7px;
+  color: var(--ink);
+}
+.building-list-section h2 small {
+  font:
+    700 12px/1.2 'Clash Text',
+    sans-serif;
+  color: var(--ui-muted);
+  background: var(--ui-paper-shade);
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  padding: 2px 7px;
+}
+.building-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  margin: 0;
+  gap: 6px;
+}
+.building-list > li {
+  min-width: 0;
+}
+.building-list-item {
+  min-width: 0;
+  min-height: 72px;
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) 17px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: 100%;
+}
+.building-list-art {
+  display: block;
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+}
+.building-list-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.2;
+}
+.building-list-copy b {
+  font-size: 14px;
+  color: var(--ink);
+}
+.building-list-copy small {
+  font-size: 11px;
+  color: var(--ui-muted);
+  font-weight: 600;
+}
+.building-list-copy .building-list-status {
+  font-size: 12px;
+  color: #695d48;
+  font-weight: 700;
+}
+.building-list-item > svg {
+  color: var(--ui-muted);
+}
+.building-list-item[data-building-list-state='upgrade'] .building-list-status,
+.building-list-item[data-building-list-state='collect'] .building-list-status {
+  color: #35683c;
+}
+.building-list-item:is(
+    [data-building-list-state='construction'],
+    [data-building-list-state='running']
+  )
+  .building-list-status {
+  color: #286073;
+}
+.building-list-item:is(
+    [data-building-list-state='storage'],
+    [data-building-list-state='builders'],
+    [data-building-list-state='resources'],
+    [data-building-list-state='townhall'],
+    [data-building-list-state='prerequisite']
+  )
+  .building-list-status {
+  color: #894c2d;
+}
+.building-list-item[data-building-list-state='maximum'] .building-list-status {
+  color: #675a31;
+}
+.building-list-empty {
+  padding: 22px 12px;
+  color: var(--ui-muted);
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.builder-directory-entry {
+  margin: 0 0 12px;
+}
+.builder-directory-entry > .game-btn {
+  width: 100%;
+  min-height: 44px;
+}
+.skip-link {
+  top: var(--hud-top);
+  max-width: calc(100vw - var(--hud-left) - var(--hud-right));
+  white-space: normal;
+  min-height: 44px;
+}
+@media (max-width: 440px) {
+  .building-list-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 8px 10px;
+  }
+  .building-search-label {
+    grid-column: 1 / -1;
+  }
+  .building-list-body {
+    padding: 10px;
+  }
+}
+@media (max-height: 420px) and (min-aspect-ratio: 4/3) {
+  .modal[data-panel='buildings'] .modal-header {
+    padding: 6px 10px;
+  }
+  .modal[data-panel='buildings'] .modal-header h1 {
+    font-size: 21px;
+    margin: 1px 0;
+  }
+  .modal[data-panel='buildings'] .modal-header .window-location {
+    font-size: 8px;
+  }
+  .modal[data-panel='buildings'] .modal-header p {
+    font-size: 11px;
+  }
+  .building-list-controls {
+    grid-template-columns: minmax(0, 1fr) minmax(124px, 0.7fr) auto;
+    padding: 5px 9px;
+    gap: 4px 6px;
+  }
+  .building-search-label {
+    grid-column: auto;
+  }
+  .building-list-body {
+    padding: 7px 9px 12px;
+  }
+  .building-list-section h2 {
+    font-size: 16px;
+    margin-bottom: 5px;
+  }
+}

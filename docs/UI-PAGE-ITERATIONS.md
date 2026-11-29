@@ -25,7 +25,7 @@ unverified native screen is described as an exact match.
 | 06 | Obstacle and decoration context controls | Complete |
 | 07 | Placement and move previews, cancel/error states | Complete |
 | 08 | Edit village mode, wall rows, undo/redo | Complete |
-| 09 | Buildings list | Pending |
+| 09 | Buildings list | Complete |
 | 10 | Building details | Pending |
 | 11 | Builders | Pending |
 | 12 | Town Hall progression | Pending |
@@ -483,3 +483,64 @@ Exact native visual and text parity remains unverified.
 Commit: `Refine village editor and wall row controls`.
 
 **Next:** 09 — Buildings list.
+
+
+### 09 — Buildings list
+
+The directory is a local map-locator/accessibility surface. Retained REA
+catalog and [building presentation](BUILDING-PRESENTATION.md) evidence,
+[facility progression](FACILITY-PROGRESSION.md) and the simulation underpin
+building names, levels and eligibility; no native directory widget or wording
+has been established by the reference.
+
+- Every placed building has its own row, grouped into Army, Defenses,
+  Resources and Traps, with the existing level portrait, current level and
+  one-based anchor tile (the same numbering as the keyboard map cursor).
+  Sorting is deterministic even for duplicate, same-level walls and huts.
+  A row is a locator, not a purchase or collection action.
+- The fixed search/category strip shows filtered and total counts, has exact
+  `level N` and `tile X,Y` matching as well as name search, and provides Reset
+  and a no-results state. All rows remain mounted during filter changes; the
+  native input and select retain focus and typing. The list scrolls beneath
+  these controls. Close and Back have 44-pixel physical targets, including
+  short landscape and simulated cutout sizes.
+- Running construction, normal upgrades, Gear Up, weapon, Guardian,
+  supercharge and module jobs show their own identity and live deadline.
+  Producer labels give the actually collectible amount, any remaining stored
+  amount or full storage. Idle labels distinguish maximum level, Town Hall
+  gate, building prerequisite, busy builders, insufficient currency and
+  storage capacity, with reasons exposed to assistive technology. Wall
+  eligibility follows actual Gold/Elixir and Wall Ring quotes, including
+  occupied builders. Status updates patch the existing row rather than
+  replacing it during passive economy or timer updates.
+- Builders now offers a visible Browse all buildings route for touch users,
+  with Back to the same launcher. B and the keyboard shortcut button remain;
+  B opens with search focused. Closing without selection preserves a prior
+  map selection and returns focus; activating a row centers and selects
+  the actual building ID and aligns an active map cursor. Edit-mode selection
+  returns to its Move control. The shortcut is not offered in battle or
+  behind a dialog.
+
+**Verified:** all 50 building kinds in five model snapshot profiles
+(funded, maximum, running construction/upgrade, short wallet and Town Hall
+restricted) at five screen sizes: 1,250 row observations and 100 fixed
+filter/header control observations. Synthetic high-tier/unfinished fixtures
+exercise presentation without granting new gameplay options. The comparable
+baseline had 715 ambiguous generic Ready labels and 25 physical Close
+controls below 44 pixels; the final baseline has none. All sampled rows and
+controls fit and are reachable. Fifty individual row activations were checked
+against the selected building ID and contextual card. A 354-entry fixture
+(including 350 walls) verified duplicate identity, exact tile/level search,
+filter/reset, scroll and focus stability. Twelve distinct Chromium cases
+passed (five new, seven existing keyboard/map and Builder-menu cases);
+31 unit tests, TypeScript and documentation links passed. The existing
+keyboard test now selects the actual Town Hall accessible name instead of
+matching the words "Town Hall" in another building's requirement label.
+Portrait and landscape notch cases passed. Screenshots and audit JSON are
+in `output/ui-page-iterations/09-buildings/`. No new asset, simulation or
+purchase rule was introduced; the production build was not rerun. Exact
+native visual and text parity remains unverified.
+
+Commit: `Refine building directory labels and navigation`.
+
+**Next:** 10 — Building details.

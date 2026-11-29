@@ -2746,13 +2746,17 @@ export class VillageScene extends Phaser.Scene {
     this.onSelect();
   }
   /** Centres the camera on a building (keyboard and card navigation). */
-  focusBuilding(id: number) {
+  focusBuilding(id: number, alignCursor = false) {
     const b = this.model.buildings.find((v) => v.id === id);
     if (!b) return;
     const size = BUILDINGS[b.kind].size,
       p = iso(b.x + size / 2, b.y + size / 2);
     this.cameras.main.centerOn(p.x, p.y);
     this.clampCamera();
+    if (alignCursor && this.keyCursor) {
+      this.keyCursor = { x: b.x, y: b.y };
+      this.drawKeyCursor();
+    }
   }
   /** Restore the village view against the current viewport after a raid or replay. */
   private restoreHomeCamera() {
