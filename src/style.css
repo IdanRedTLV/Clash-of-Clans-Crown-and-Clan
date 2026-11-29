@@ -10010,3 +10010,575 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     height: 90px;
   }
 }
+
+/* Blacksmith: a persistent wallet and hero tabs, readable item cards and exact ore review. */
+.modal[data-panel='blacksmith'] .modal-header > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='blacksmith'] .modal-header :is(.close-btn, .panel-back-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.blacksmith-toolbar {
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 8px 24px 0;
+  background: #e8dec9;
+  border-bottom: 1px solid #cabc9f;
+}
+.blacksmith-overview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: #594932;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.blacksmith-overview > span {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+  justify-content: end;
+}
+.blacksmith-overview .resource-icon {
+  height: 15px;
+  width: 15px;
+}
+.blacksmith-toolbar .ore-wallet {
+  margin: 0 0 7px;
+  gap: 6px;
+  min-width: 0;
+}
+.blacksmith-toolbar .ore-balance {
+  min-width: 0;
+  padding: 6px;
+  gap: 5px;
+  box-shadow: none;
+}
+.blacksmith-toolbar .ore-balance img {
+  width: 32px;
+  height: 32px;
+}
+.blacksmith-toolbar .ore-balance > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.blacksmith-toolbar .ore-balance b {
+  display: inline;
+  font-size: 14px;
+  margin-left: 4px;
+}
+.blacksmith-toolbar .ore-balance small {
+  white-space: normal;
+  font-size: 10px;
+  display: inline;
+}
+.blacksmith-toolbar .ore-balance small span {
+  font-size: inherit;
+}
+.blacksmith-toolbar .shop-tabs {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 5px;
+  padding: 0 0 6px;
+  margin: 0;
+  scrollbar-width: thin;
+}
+.blacksmith-toolbar .tab {
+  flex: 0 0 auto;
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 12px;
+  padding: 7px 12px;
+  white-space: nowrap;
+}
+.modal[data-panel='blacksmith'] .blacksmith-body {
+  min-height: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.blacksmith-body > div,
+.blacksmith-body .king-loadout,
+.blacksmith-body .loadout-label {
+  min-width: 0;
+}
+.blacksmith-body .equipment-locked {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.blacksmith-body .equipment-locked > span {
+  min-width: 0;
+  flex: 1;
+  line-height: 1.4;
+}
+.blacksmith-body .equipment-locked .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  white-space: normal;
+}
+.blacksmith-body .equipment-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.blacksmith-body .equipment-slot {
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.blacksmith-body .equipment-slot span {
+  min-width: 0;
+}
+.blacksmith-body .equipment-slot small {
+  display: block;
+  font-size: 10px;
+  margin-top: 4px;
+}
+.blacksmith-body .equipment-catalog-title {
+  margin: 0 0 9px;
+  color: #4e4130;
+  font-size: 16px;
+  line-height: 1.3;
+}
+.blacksmith-body .equipment-catalog {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 15px;
+  min-width: 0;
+}
+.blacksmith-body .equipment-card {
+  min-width: 44px;
+  min-height: 44px;
+  gap: 3px;
+  padding: 8px 6px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.blacksmith-body .equipment-card[data-item-state='equipped'] {
+  background: linear-gradient(#708d6a, #476449);
+  border-color: #9db184;
+}
+.blacksmith-body .equipment-card[data-item-state='epic'] {
+  background: linear-gradient(#8a719d, #654d7f);
+  border-color: #b6a0d1;
+}
+.blacksmith-body .equipment-card[data-item-state='locked'] {
+  background: linear-gradient(#858477, #67665a);
+  border-color: #aaa99a;
+}
+.blacksmith-body .equipment-card.selected {
+  border-color: #e7ca74;
+  box-shadow:
+    inset 0 0 0 2px #755a29,
+    0 3px #8c6b33;
+}
+.blacksmith-body .equipment-card img {
+  height: 65px;
+  width: 80px;
+  margin: 2px 0;
+}
+.blacksmith-body .equipment-card strong {
+  font-size: 13px;
+  line-height: 1.3;
+}
+.blacksmith-body .equipment-badge {
+  font-size: 9px;
+  line-height: 1.25;
+  letter-spacing: 0;
+}
+.blacksmith-body .equipment-level {
+  font-size: 10px;
+  line-height: 1.25;
+  margin: 0;
+}
+.blacksmith-body .equipment-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.blacksmith-body .equipment-detail-heading > div {
+  min-width: 0;
+  flex: 1;
+}
+.blacksmith-body .equipment-detail-heading > img {
+  flex-shrink: 0;
+}
+.blacksmith-body .equipment-detail-heading h2 {
+  line-height: 1.2;
+}
+.blacksmith-body .equipment-detail-heading p {
+  font-size: 12px;
+  line-height: 1.35;
+}
+.blacksmith-body #blacksmith-item-heading:focus,
+.blacksmith-body #ore-review-heading:focus {
+  outline: 2px solid #44788b;
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.blacksmith-body [data-action='equipment-catalog-back'] {
+  min-height: 44px;
+  min-width: 44px;
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+.blacksmith-body .equipment-description {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #63543b;
+  margin: 10px 0;
+}
+.blacksmith-body .equipment-stats {
+  table-layout: fixed;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+}
+.blacksmith-body .equipment-stats th:first-child {
+  width: 47%;
+}
+.blacksmith-body .equipment-stats td,
+.blacksmith-body .equipment-stats th {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.4;
+}
+.blacksmith-body .equipment-stats .better {
+  color: #416b42;
+}
+.blacksmith-body .equipment-equip {
+  display: grid;
+  gap: 7px;
+  margin: 13px 0;
+  padding: 9px;
+  border: 1px solid #cabc9f;
+  border-radius: 7px;
+  background: #e8dec8;
+  min-width: 0;
+}
+.blacksmith-body .equipment-equip > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+.blacksmith-body .equipment-equip > div > :only-child {
+  grid-column: 1/-1;
+}
+.blacksmith-body .equipment-equip .game-btn,
+.blacksmith-body .equipment-upgrade .game-btn,
+.blacksmith-body .ore-confirm-body .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  font-size: 12px;
+}
+.blacksmith-body .blacksmith-upgrade {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 7px;
+  padding: 10px;
+  background: #f1e8d5;
+  border: 1px solid #cabc9f;
+  border-radius: 8px;
+}
+.blacksmith-body .blacksmith-upgrade h3 {
+  font-size: 16px;
+  color: #4c3e2c;
+  line-height: 1.25;
+  margin: 0;
+}
+.blacksmith-body .equipment-upgrade p {
+  font-size: 12px;
+  line-height: 1.4;
+  margin: 0;
+}
+.blacksmith-body .equipment-cost {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+.blacksmith-body .equipment-cost > div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px;
+  border: 1px solid #cabc9f;
+  border-radius: 7px;
+  background: #fff9ed;
+  min-width: 0;
+}
+.blacksmith-body .equipment-cost > div.short {
+  color: #914f32;
+  background: #f4e4d4;
+  border-color: #d4b498;
+}
+.blacksmith-body .equipment-cost > div > span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+.blacksmith-body .equipment-cost img {
+  flex-shrink: 0;
+  width: 25px;
+  height: 25px;
+  object-fit: contain;
+}
+.blacksmith-body .equipment-cost small {
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.blacksmith-body [data-upgrade-note] {
+  font-weight: 800;
+  color: #416b42;
+}
+.blacksmith-body [data-equipment-state='short'] [data-upgrade-note] {
+  color: #355f78;
+}
+.blacksmith-body
+  :is([data-equipment-state='capped'], [data-equipment-state='preview'])
+  [data-upgrade-note] {
+  color: #8b4e32;
+}
+.blacksmith-body .max-level {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.blacksmith-body .ore-confirm-body {
+  margin: 12px 0 0;
+  padding: 11px;
+  background: #f0e2d0;
+  border: 1px solid #cfb18f;
+  border-radius: 8px;
+  min-width: 0;
+}
+.blacksmith-body .ore-confirm-body h3 {
+  font-size: 16px;
+  line-height: 1.25;
+  margin: 0 0 7px;
+  color: #5a412b;
+}
+.blacksmith-body .ore-confirm-body > p {
+  font-size: 12px;
+  line-height: 1.4;
+  margin: 6px 0;
+}
+.blacksmith-body .missing-ores > div {
+  height: auto;
+  min-height: 44px;
+  padding: 7px 0;
+  gap: 6px;
+  line-height: 1.35;
+}
+.blacksmith-body .missing-ores > div > img {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+.blacksmith-body .missing-ores > div > span {
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.blacksmith-body .missing-ores small {
+  display: block;
+  font-size: 10px;
+  color: #79634b;
+}
+.blacksmith-body .missing-ores strong {
+  flex-shrink: 0;
+  min-width: 0;
+  gap: 3px;
+  font-size: 12px;
+}
+.blacksmith-body .ore-confirm-body .confirm-actions {
+  margin: 8px 0 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 7px;
+}
+.blacksmith-body .ore-insufficient {
+  font-weight: 800;
+}
+@media (max-width: 700px) {
+  .blacksmith-toolbar {
+    padding: 7px 12px 0;
+  }
+  .blacksmith-toolbar .ore-balance {
+    flex-direction: row;
+    align-items: center;
+    text-align: left;
+    padding: 5px;
+    gap: 4px;
+  }
+  .blacksmith-toolbar .ore-balance img {
+    width: 24px;
+    height: 24px;
+  }
+  .blacksmith-toolbar .ore-balance b {
+    display: block;
+    font-size: 12px;
+    margin-left: 0;
+  }
+  .blacksmith-toolbar .ore-balance small {
+    font-size: 9px;
+  }
+  .blacksmith-toolbar .tab {
+    font-size: 11px;
+    padding: 6px 9px;
+  }
+  .blacksmith-body .equipment-catalog {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .blacksmith-body .equipment-card img {
+    height: 53px;
+  }
+  .blacksmith-body .equipment-card strong {
+    font-size: 12px;
+  }
+}
+@media (max-width: 360px) {
+  .modal[data-panel='blacksmith'] .modal-header {
+    padding: 11px 12px;
+  }
+  .modal[data-panel='blacksmith'] .modal-header h1 {
+    font-size: 22px;
+  }
+  .blacksmith-toolbar .ore-balance {
+    gap: 3px;
+    padding: 4px;
+  }
+  .blacksmith-toolbar .ore-balance img {
+    width: 19px;
+    height: 19px;
+  }
+  .blacksmith-toolbar .ore-balance > span {
+    font-size: 9px;
+  }
+  .blacksmith-body .equipment-catalog {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .blacksmith-body .equipment-slots {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .blacksmith-body .equipment-slot img {
+    height: 33px;
+    width: 33px;
+  }
+  .blacksmith-body .equipment-stats {
+    font-size: 10px;
+  }
+  .blacksmith-body .equipment-stats th {
+    font-size: 9px;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .modal[data-panel='blacksmith'] .modal-header {
+    padding: 7px 16px;
+    align-items: center;
+  }
+  .modal[data-panel='blacksmith'] .modal-header h1 {
+    font-size: 23px;
+    margin: 0;
+  }
+  .modal[data-panel='blacksmith'] .modal-header small,
+  .modal[data-panel='blacksmith'] .modal-header p {
+    display: none;
+  }
+  .blacksmith-toolbar {
+    padding: 4px 12px 0;
+  }
+  .blacksmith-overview {
+    margin-bottom: 3px;
+    font-size: 11px;
+  }
+  .blacksmith-toolbar .ore-wallet {
+    margin-bottom: 3px;
+  }
+  .blacksmith-toolbar .ore-balance {
+    padding: 3px 5px;
+    flex-direction: row;
+    text-align: left;
+  }
+  .blacksmith-toolbar .ore-balance img {
+    width: 24px;
+    height: 24px;
+  }
+  .blacksmith-toolbar .ore-balance b {
+    display: inline;
+    margin-left: 3px;
+    font-size: 12px;
+  }
+  .blacksmith-toolbar .ore-balance small {
+    display: inline;
+    font-size: 9px;
+  }
+  .blacksmith-toolbar .shop-tabs {
+    padding-bottom: 3px;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .blacksmith-body .equipment-catalog {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .blacksmith-body .equipment-card {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    align-content: center;
+    align-items: center;
+    text-align: left;
+    gap: 2px 6px;
+    padding: 6px;
+  }
+  .blacksmith-body .equipment-card img {
+    grid-column: 1;
+    grid-row: 1/4;
+    width: 42px;
+    height: 42px;
+    margin: 0;
+  }
+  .blacksmith-body .equipment-card :is(.equipment-badge, strong, .equipment-level) {
+    grid-column: 2;
+    text-align: left;
+    line-height: 1.2;
+  }
+  .blacksmith-body .equipment-card .equipment-badge {
+    grid-row: 1;
+  }
+  .blacksmith-body .equipment-card strong {
+    grid-row: 2;
+    font-size: 12px;
+  }
+  .blacksmith-body .equipment-card .equipment-level {
+    grid-row: 3;
+    font-size: 10px;
+  }
+}

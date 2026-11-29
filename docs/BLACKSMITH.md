@@ -48,3 +48,13 @@ The Blacksmith is available through its building action and through either equip
 The building is based on Supercell's [official promotional reference](https://clashofclans.inbox.supercell.com/lqe2co20rkhw/4XIRh0hx2cnsBG7u45mfbL/949f41ea5973332577ad698079d8a9f4/Blacksmith_square_feature.jpg). Equipment silhouettes were inspected using the native-icon references hosted by Goblins Farm; ore shapes were checked against the official equipment announcement's images. The shipped building and six icons are generated recreations, not native pixel copies. Exact prompts, original output names, reference URLs and source hashes are retained in `art/source/blacksmith-v1/provenance.json` and the three adjacent prompt files. Built-in image_gen was used. The initial icon sheet had an opaque colored glow; a second generated green-matte version supplies the final icons. `scripts/blacksmith-assets.mjs` preserves building alpha, keys/despills the icons, removes filtering spill and registers each sprite. `--check` verifies the output bytes and runs in CI.
 
 Earthquake graphics are local battle-clock fractures and a fading ring, with reduced-motion support and cleanup on exit. They are not native particle/ground-deformation assets. Exact first-pulse native sequencing, percentage rounding, one-millisecond wall-damage modifiers, native targeting and overkill ordering remain open. Blacksmith levels 2+, later Common/Epic gear, actual ore reward systems, multiplayer, Clan Wars, Hero Journey and physical-device performance still need implementation/verification. The production-clone goal is incomplete.
+
+
+## Full roster UI audit
+
+The [Blacksmith iteration](UI-PAGE-ITERATIONS.md#22--hero-equipment--blacksmith)
+checks all 42 equipment items. Player-facing attributes are projected from the
+linked level's ability and spell rows, and the UI distinguishes the forge cap
+from the item maximum. The inline ore review retains the quoted item, level
+and approved ceiling, displays the actual current missing ore cost, and
+blocks increased or stale quotes before the existing model transaction.

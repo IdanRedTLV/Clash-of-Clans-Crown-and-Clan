@@ -38,7 +38,7 @@ unverified native screen is described as an exact match.
 | 19 | Defense merge details | Complete |
 | 20 | Defense merge review | Complete |
 | 21 | Hero Hall | Complete |
-| 22 | Hero Equipment / Blacksmith | Pending |
+| 22 | Hero Equipment / Blacksmith | Complete |
 | 23 | Pet House | Pending |
 | 24 | Hero's Journey | Pending |
 | 25 | Helper Hut | Pending |
@@ -1170,3 +1170,64 @@ text parity remains unverified; the production build was not rerun.
 Commit: `Refine Hero Hall roster, level gates and upgrade feedback`.
 
 **Next:** 22 — Hero Equipment / Blacksmith.
+
+
+### 22 — Hero Equipment / Blacksmith
+
+The baseline covered all 42 items, including nine ownership, cap and payment
+states for each. It allowed an Upgrade button at the current forge cap even
+though the model refused it. The long ability identifier rows were not usable
+player-facing information, and the wallet/catalog overflowed compact phones.
+The [equipment dossier](../reference/official-wiki/heroes-pets/hero-equipment.md),
+[Blacksmith data](BLACKSMITH.md), pinned items, abilities and spells, and the
+existing model transactions supply the underlying item types, costs, levels,
+ability attributes and upgrade restrictions.
+
+- The ore wallet (actual held/capacity for all three ores), gem balance, forge
+  level and hero tabs remain available while browsing. The paired slot cards
+  and all 42 catalog tiles show meaningful states. Tabs return to their
+  catalog; selecting either equipped slot or a catalog item opens the exact
+  detail and focuses its heading. Back to catalog restores the selected tile.
+  The active tab remains reachable with touch and keyboard navigation.
+- Every item's original description and attribute labels are authored from
+  the retained mechanics rather than exposing raw internal ability IDs. Typed
+  values come from the linked ability/spell row at the inspected level, and
+  the table compares the current and next levels where available. Forge
+  previews, locked Common items, unowned Epics, the actual current cap and
+  global maximum have separate labels. The required forge tier is explicit
+  and capped upgrades are disabled. Both equipment slots support the model's
+  existing move/exchange behavior; the UI never invents another item.
+- The upgrade quote names each required ore, current balance, missing quantity
+  and instant/no-builder behavior. Missing ore opens an explicit review with
+  the reviewed item/level, stored ore contribution, exact missing prices,
+  current gem balance and reviewed gem ceiling. The live actual price may
+  decrease (including to zero); an increased price or stale level disables
+  confirmation until the user cancels and reviews again. A successful
+  transaction uses the model's existing expected-level and gem-ceiling check.
+  Cancel or Close does not charge; the original item and appropriate focus
+  remain on return. Epic purchase availability follows the existing price and
+  wallet rules. No game economy, upgrade, equip or acquisition rules changed.
+- All action targets meet 44 pixels. The persistent wallet and horizontally
+  scrollable tabs remain separate from the content; compact landscape item
+  cards and wrapped text address the short-screen clipping. The missing or
+  constructing forge identifies the actual Shop or locate action.
+
+**Verified:** 1,890 before/after screen presentations (42 items × nine states ×
+five viewport sizes). The baseline's 1,890 undersized Close controls and 756
+horizontal body overflows fell to zero; 37,210 final control observations
+(34,780 before) passed. All 190 incorrectly enabled cap-state upgrade
+observations were corrected. The attributes were checked at every retained
+item level and gates across all ten forge levels. Every item was opened from
+its own catalog tile, moved through both equipment slots, upgraded with ore,
+and taken through ore review cancel and confirm; every unowned Epic was
+purchased through its named action. All six tabs and both equipped-slot
+links per hero, preview/locate, Hero Hall and Trader return paths, live
+repricing, stale-level rejection, and portrait/landscape cutouts passed.
+Sixteen focused browser cases, 70 unit tests, test typechecking and Markdown
+link validation passed. Evidence is in
+`output/ui-page-iterations/22-blacksmith/`. Exact original-client visual and
+text parity remains unverified; the production build was not rerun.
+
+Commit: `Refine Blacksmith inventory, ability attributes and ore review`.
+
+**Next:** 23 — Pet House.

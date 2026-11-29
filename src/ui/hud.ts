@@ -55,10 +55,8 @@ import {
 } from '../game/native-campaign';
 import { sweeperStats } from '../game/air-control-stats';
 import {
-  flag as sourceFlag,
   nativeRow,
   num as sourceNumber,
-  seconds as sourceSeconds,
   tiles as sourceTiles,
   text as sourceText,
 } from '../game/native-data';
@@ -144,6 +142,8 @@ import { Fullscreen, safariTab } from './fullscreen';
 import { typingTarget } from './keyboard';
 import { compatibleReplayVersion } from '../game/replay';
 import { heroHallState, heroHallUpgradeView } from './hero-hall';
+import { blacksmithView, type OreReview } from './blacksmith-view';
+import { equipmentAttributes, EQUIPMENT_DESCRIPTIONS } from './equipment-attributes';
 import {
   HERO_KINDS,
   HERO_SOURCE,
@@ -161,7 +161,6 @@ import {
   itemName as nativeItemName,
   itemRarity,
   itemStats as nativeItemStats,
-  itemUpgradeCost,
   itemUnlockBlacksmith,
   petLevelCap,
   petMaxLevel,
@@ -1164,7 +1163,7 @@ export class HUD {
   private inspectedSpell: SpellKind = 'lightning';
   private inspectedSmithHero: HeroKind = 'king';
   private inspectedNativeItem = '';
-  private nativeOrePurchase: { slug: string; level: number; gems: number } | null = null;
+  private nativeOrePurchase: OreReview | null = null;
   private presetNames = new Map<number, { name: string; preset: ArmyPreset | null }>();
   /** A shared layout link or code waiting to be copied into a slot (pasted or opened). */
   private layoutCode = '';
@@ -2230,13 +2229,16 @@ export class HUD {
         this.inspectedSmithHero = 'king';
         this.inspectedNativeItem = LEGACY_ITEM[arg];
         this.show('blacksmith');
+        this.focusEquipmentDetail();
         break;
       case 'blacksmith-hero':
         this.nativeOrePurchase = null;
-        this.inspectedSmithHero = (HERO_KINDS as string[]).includes(arg)
-          ? (arg as HeroKind)
-          : 'king';
+        this.inspectedSmithHero = HERO_KINDS.includes(arg as HeroKind) ? (arg as HeroKind) : 'king';
         this.show('blacksmith');
+        this.modalScrollBody()?.scrollTo(0, 0);
+        this.modalEl
+          .querySelector<HTMLElement>(`[data-action="blacksmith-hero:${this.inspectedSmithHero}"]`)
+          ?.focus({ preventScroll: true });
         break;
       case 'trader-equipment-hero':
         if (HERO_KINDS.includes(arg as HeroKind) && m.heroProgress(arg as HeroKind)) {
@@ -2246,53 +2248,86 @@ export class HUD {
         break;
       case 'native-item':
       case 'native-slot': {
-        const fromOtherWindow = this.panel !== 'blacksmith';
+        if (!validItem(arg)) break;
         this.nativeOrePurchase = null;
-        if (validItem(arg)) this.inspectedSmithHero = itemHero(arg);
+        this.inspectedSmithHero = itemHero(arg);
         this.inspectedNativeItem = arg;
         this.show('blacksmith');
-        // A link from a hero's equipped item opens that item's details rather
-        // than leaving the player to find it below the equipment catalog.
-        if (fromOtherWindow)
-          this.modalEl.querySelector('.equipment-detail')?.scrollIntoView({ block: 'start' });
+        this.focusEquipmentDetail();
+        break;
+      }
+      case 'equipment-catalog-back': {
+        if (this.panel !== 'blacksmith') break;
+        this.nativeOrePurchase = null;
+        this.render();
+        const selected = this.modalEl.querySelector<HTMLElement>(
+          `[data-action="native-item:${this.inspectedNativeItem}"]`,
+        );
+        selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        selected?.focus({ preventScroll: true });
         break;
       }
       case 'native-equip': {
         const [slug, rawSlot] = arg.split(',');
-        if (Number(rawSlot) <= 1) m.equipItem(this.inspectedSmithHero, slug, Number(rawSlot));
+        if (m.equipItem(this.inspectedSmithHero, slug, Number(rawSlot))) {
+          this.render();
+          this.focusEquipmentDetail();
+        }
         break;
       }
       case 'native-upgrade': {
         const [slug, rawLevel] = arg.split(','),
           level = Number(rawLevel);
-        if (!m.blacksmith) break;
-        if (m.gear.levels[slug] !== level) break;
-        const cost = itemUpgradeCost(slug, level);
-        if (!cost) break;
-        const gems = ORE_KEYS.reduce(
-          (sum, k) => sum + Math.max(0, cost[k] - m.ores[k]) * ORES[k].gems,
-          0,
-        );
-        if (gems > 0) {
-          this.nativeOrePurchase = { slug, level, gems };
-          this.show('blacksmith');
-        } else if (m.upgradeItem(slug, level)) this.audio.play('build');
+        if (!validItem(slug) || this.panel !== 'blacksmith' || this.nativeOrePurchase) break;
+        const view = blacksmithView(m, slug);
+        if (view.level !== level || !view.canUpgrade) break;
+        if (view.gems > 0) {
+          this.nativeOrePurchase = { slug, level, gems: view.gems };
+          this.render();
+          const review = this.modalEl.querySelector<HTMLElement>('#ore-review-heading');
+          review?.scrollIntoView({ block: 'start' });
+          review?.focus({ preventScroll: true });
+        } else if (m.upgradeItem(slug, level)) {
+          this.audio.play('build');
+          this.render();
+          this.focusEquipmentDetail();
+        }
         break;
       }
       case 'native-ore-buy': {
         const purchase = this.nativeOrePurchase;
-        this.nativeOrePurchase = null;
-        if (purchase && m.upgradeItem(purchase.slug, purchase.level, purchase.gems))
+        if (!purchase || !blacksmithView(m, purchase.slug, purchase).canConfirm) {
+          this.render();
+          break;
+        }
+        if (m.upgradeItem(purchase.slug, purchase.level, purchase.gems)) {
+          this.nativeOrePurchase = null;
           this.audio.play('build');
-        this.show('blacksmith');
+          this.render();
+          this.focusEquipmentDetail();
+        } else this.render();
         break;
       }
-      case 'native-ore-cancel':
+      case 'native-ore-cancel': {
+        const purchase = this.nativeOrePurchase;
         this.nativeOrePurchase = null;
-        this.show('blacksmith');
+        this.render();
+        const btn = purchase
+          ? this.modalEl.querySelector<HTMLElement>(
+              `[data-action="native-upgrade:${purchase.slug},${purchase.level}"]:enabled`,
+            )
+          : null;
+        if (btn) {
+          btn.scrollIntoView({ block: 'nearest' });
+          btn.focus({ preventScroll: true });
+        } else this.focusEquipmentDetail();
         break;
+      }
       case 'epic-buy':
-        m.buyEpicItem(arg);
+        if (m.buyEpicItem(arg) && this.panel === 'blacksmith') {
+          this.render();
+          this.focusEquipmentDetail();
+        }
         break;
       case 'close':
         this.closePanel();
@@ -4295,6 +4330,7 @@ export class HUD {
       this.modalMarkup = modalMarkup;
       if (this.panel === 'buildings') this.patchBuildingListFilter();
       if (this.panel === 'research') this.patchResearchFilter();
+      if (this.panel === 'blacksmith') this.modalEl.querySelector<HTMLElement>('.shop-tabs [aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
       if (this.panel === 'cookbook') {
         this.patchCookbookFilter();
         for (const strip of Array.from(root.querySelectorAll<HTMLElement>('.cookbook-body .quick-composition-strip')))
@@ -6688,152 +6724,200 @@ export class HUD {
       .map((hero) => tab(hero, HERO_SOURCE[hero].replace('Barbarian ', '')))
       .join('')}</div>`;
   }
-  /** Native equipment for one hero: two loadout slots, the full catalog, upgrades and Epic offers. */
+  private focusEquipmentDetail() {
+    const heading = this.modalEl.querySelector<HTMLElement>('#blacksmith-item-heading');
+    heading?.scrollIntoView({ block: 'start' });
+    heading?.focus({ preventScroll: true });
+  }
+  private equipmentUpgradeNote(view: ReturnType<typeof blacksmithView>) {
+    return (
+      view.upgradeIssue ??
+      (view.gems
+        ? `Missing ore costs ${n(view.gems)} gems. Review the purchase before upgrading.`
+        : 'All required ore is available.')
+    );
+  }
+  private equipmentConfirmNote(view: ReturnType<typeof blacksmithView>) {
+    return (
+      view.reviewIssue ??
+      (view.reviewGems
+        ? `Use stored ore first, then pay ${n(view.reviewGems)} gems for the missing ore.`
+        : 'Your stored ore now covers the entire upgrade. No gems are needed.')
+    );
+  }
+  private equipmentOreReview(view: ReturnType<typeof blacksmithView>) {
+    if (!view.review) return '';
+    return `<section class="ore-confirm-body" aria-label="Review missing ore"><h3 id="ore-review-heading" tabindex="-1">Review ore purchase</h3><p>${html(nativeItemName(view.slug))} · Reviewed level ${view.review.level} → ${view.review.level + 1}</p><div class="missing-ores">${view.reviewRows.map((row) => `<div data-review-ore="${row.kind}">${gearImage(row.kind)}<span><b data-review-missing>${n(row.missing)}</b> ${ORES[row.kind].name}<small> · Use <b data-review-used>${n(row.used)}</b> from storage</small></span><strong>${gem}<b data-review-ore-gems>${n(row.gems)}</b></strong></div>`).join('')}</div><p class="gem-balance">You have ${gem} <b data-review-wallet>${n(view.wallet)}</b> gems</p><p class="ore-review-maximum">Reviewed gem ceiling: ${n(view.review.gems)}</p><p role="status" data-ore-review-note class="${view.reviewIssue ? 'ore-insufficient' : ''}">${html(this.equipmentConfirmNote(view))}</p><div class="confirm-actions">${button('native-ore-cancel', 'Cancel', 'game-btn stone')}${button('native-ore-buy', `<span data-review-action-label>${view.reviewGems ? 'Buy & upgrade' : 'Upgrade with stored ore'}</span> ${gem} <span data-review-gems>${n(view.reviewGems)}</span>`, `game-btn ${view.canConfirm ? 'green' : 'stone'}`, `${view.canConfirm ? '' : 'disabled'} aria-description="${html(this.equipmentConfirmNote(view))}"`)}</div></section>`;
+  }
+  /** Native equipment for one hero: exact slot, cap, linked attributes and ore quote. */
   private nativeBlacksmith(hero: HeroKind) {
     const m = this.model,
       gear = m.gear,
       catalog = heroItems(hero),
-      loadout = (gear.loadouts[hero] ?? []).filter((slug) => gear.levels[slug] !== undefined),
-      unlocked = !!m.blacksmith;
+      loadout = (gear.loadouts[hero] ?? []).filter((s) => gear.levels[s] !== undefined),
+      smith = m.blacksmith;
     let slug = this.inspectedNativeItem;
     if (!catalog.includes(slug)) slug = loadout[0] ?? catalog[0] ?? '';
-    const level = gear.levels[slug],
-      owned = level !== undefined,
-      rarity = slug ? itemRarity(slug) : null,
-      cap = slug ? itemLevelCap(slug, m.blacksmithLevel) : 0,
-      max = slug ? itemMaxLevel(slug) : 0,
-      cost = owned && slug ? itemUpgradeCost(slug, level) : null;
-    const unlockLevel = !owned && rarity === 'COMMON' ? itemUnlockBlacksmith(slug) : 0;
-    const purchase = this.nativeOrePurchase;
-    const stats = slug ? nativeItemStats(slug, owned ? level : 1) : null;
-    const abilityRow = (name: string) => {
-      const ability = stats?.abilities.find((entry) => entry.name === name);
-      return ability && nativeRow('abilities', ability.name, ability.level);
-    };
-    const puppetRow = abilityRow('BarbarianKingSpawnBarbarians');
-    const vialRow = abilityRow('BarbarianKingRage');
-    const arrowRow = abilityRow('ArcherQueenPierceProjectile');
-    const arrowDamage = sourceNumber(arrowRow, 'Damage');
-    const arrowRadius = sourceTiles(arrowRow, 'PenetratingRadius');
-    const abilityRows = arrowRow
-      ? [
-          ['Arrow damage', damageNumber(arrowDamage)],
-          [
-            'Damage to Air Defenses',
-            damageNumber(
-              arrowDamage * (1 + sourceNumber(arrowRow, 'ExtraDamagePercentageAgainstTarget') / 100),
-            ),
-          ],
-          ['Piercing radius', `${arrowRadius} ${arrowRadius === 1 ? 'tile' : 'tiles'}`],
+    this.inspectedNativeItem = slug;
+    const view = blacksmithView(m, slug, this.nativeOrePurchase),
+      { level, owned, rarity, cap, max, cost, unlockLevel } = view;
+    const stats = nativeItemStats(slug, level ?? 1),
+      attributes = equipmentAttributes(slug, level ?? 1),
+      next = owned && cost ? new Map(equipmentAttributes(slug, level + 1)) : null;
+    const catalogCards = catalog
+      .map((s) => {
+        const known = gear.levels[s],
+          own = known !== undefined,
+          rar = itemRarity(s),
+          equipped = loadout.includes(s),
+          limit = itemLevelCap(s, m.blacksmithLevel),
+          badge = equipped
+            ? 'Equipped'
+            : own
+              ? 'Available'
+              : rar === 'EPIC'
+                ? 'Epic · not owned'
+                : `Locked · Forge ${itemUnlockBlacksmith(s)}`;
+        return button(
+          `native-item:${s}`,
+          `<span class="equipment-badge">${html(badge)}</span>${nativeItemImage(s)}<strong>${html(nativeItemName(s))}</strong><span class="equipment-level">${own ? `Level ${known} / ${itemMaxLevel(s)}${known < itemMaxLevel(s) && known >= limit && smith ? ' · At cap' : ''}` : rar}</span>`,
+          `equipment-card ${s === slug ? 'selected' : ''}`,
+          `data-item-state="${equipped ? 'equipped' : own ? 'owned' : rar === 'EPIC' ? 'epic' : 'locked'}" aria-pressed="${s === slug}"`,
+        );
+      })
+      .join('');
+    const lock = smith
+      ? ''
+      : `<div class="equipment-locked">${icon('LockKeyhole', 20)}<span>${view.building?.constructing ? `Blacksmith under construction · <b data-upgrade="${view.building.id}">${time(((view.building.upgradeEnd ?? m.clock) - m.clock) / 1000)}</b> left. Equipment upgrades unlock when it finishes.` : `Build a Blacksmith at Town Hall 8 to equip and upgrade items. ${m.heroProgress(hero) ? 'Your default equipment is ready for battle.' : 'Recruit a hero to use equipment in battle.'}`}</span>${view.building?.constructing ? button(`select-building:${view.building.id}`, 'Locate Blacksmith', 'game-btn blue') : button('shop', 'Shop', 'game-btn green')}</div>`;
+    const entries = attributes
+      .map(([label, value]) => {
+        const after = next?.get(label) ?? value;
+        return `<tr><td>${html(label)}</td><td>${html(value)}</td>${next ? `<td class="${after !== value ? 'better' : ''}">${html(after)}</td>` : ''}</tr>`;
+      })
+      .join('');
+    const equips = owned
+      ? `<section class="equipment-equip"><span class="equipped-label">${view.equippedSlot >= 0 ? `${icon('Check', 18)} Equipped in slot ${view.equippedSlot + 1}` : 'Not currently equipped'}</span><div>${[
+          0, 1,
         ]
-      : puppetRow
-        ? [
-            ['Barbarians summoned', n(sourceNumber(puppetRow, 'TroopCount'))],
-            [
-              'Summoned Barbarian level',
-              sourceFlag(puppetRow, 'CopySpawnnedTroopLevelFromAvatar')
-                ? 'Matches your Barbarian level'
-                : n(sourceNumber(puppetRow, 'TroopLevel', 1)),
-            ],
-          ]
-        : vialRow
-          ? [
-              ['Damage boost', `+${n(sourceNumber(vialRow, 'BoostDamagePercentage'))}%`],
-              [
-                'Movement speed boost',
-                `+${damageNumber(sourceTiles(vialRow, 'SpeedBoost'))} tiles/s`,
-              ],
-              ['Duration', time(sourceSeconds(vialRow, 'DeactivateAfterTime'))],
-            ]
-          : [['Abilities', stats?.abilities.map((ability) => ability.name).join(', ') || '—']];
-    return `<div class="modal-body blacksmith-body">
-      <div class="ore-wallet" aria-label="Ore storage">${ORE_KEYS.map((k) => `<div class="ore-balance ${k}">${gearImage(k)}<span>${ORES[k].name}<b>${n(m.ores[k])}<small> / ${n(m.oreCapacity[k])}</small></b></span></div>`).join('')}</div>
-      ${this.smithTabs()}
-      <div${m.heroProgress(hero) ? ` id="blacksmith-hero-panel" role="tabpanel" aria-labelledby="blacksmith-hero-tab-${hero}"` : ''}>
-      ${unlocked ? '' : `<div class="equipment-locked">${icon('LockKeyhole', 20)}<span>Build a Blacksmith at Town Hall 8 to equip and upgrade items. Your default equipment is ready for battle.</span>${button('shop', 'Shop', 'game-btn green')}</div>`}
-      <div class="king-loadout"><img class="loadout-portrait" src="${heroPortrait(hero)}" alt="${HERO_SOURCE[hero]}"><div class="loadout-label"><span class="eyebrow">${HERO_SOURCE[hero].toUpperCase()}</span><h2>Equipped abilities</h2><p>Active items trigger together when the hero uses their ability. Passive effects work while deployed.</p></div><div class="equipment-slots">${[
-        0, 1,
-      ]
-        .map((slot) => {
-          const equipped = loadout[slot];
-          return equipped
-            ? button(
-                `native-slot:${equipped}`,
-                `${nativeItemImage(equipped)}<span>Slot ${slot + 1}<b>${nativeItemName(equipped)}</b></span><em>${gear.levels[equipped]}</em>`,
-                'equipment-slot',
-                `aria-label="Slot ${slot + 1}: ${nativeItemName(equipped)}, level ${gear.levels[equipped]}"`,
-              )
-            : `<span class="equipment-slot" aria-label="Slot ${slot + 1}: empty">Slot ${slot + 1}<b>Empty</b></span>`;
-        })
-        .join('')}</div></div>
-      <div class="equipment-catalog" role="group" aria-label="${HERO_SOURCE[hero]} equipment">${catalog
-        .map((s) => {
-          const own = gear.levels[s] !== undefined;
-          return button(
-            `native-item:${s}`,
-            `<span class="equipment-badge">${loadout.includes(s) ? 'Equipped' : own ? 'Available' : itemRarity(s) === 'EPIC' ? 'Epic' : 'Locked'}</span>${nativeItemImage(s)}<strong>${nativeItemName(s)}</strong><span class="equipment-level">${own ? `Level ${gear.levels[s]} / ${itemMaxLevel(s)}` : itemRarity(s)}</span>`,
-            `equipment-card ${s === slug ? 'selected' : ''}`,
-            `aria-pressed="${s === slug}"`,
-          );
-        })
-        .join('')}</div>
-      ${
-        slug
-          ? `<section class="equipment-detail" aria-label="${nativeItemName(slug)} details"><div class="equipment-detail-heading">${nativeItemImage(slug)}<div><span class="eyebrow">${rarity} · ${stats!.passive ? 'PASSIVE' : 'ACTIVE ABILITY'}</span><h2>${nativeItemName(slug)}</h2><p>${owned ? `Level ${level} / ${max}` : `${rarity} item · ${unlockLevel ? `Requires Blacksmith level ${unlockLevel}` : 'Not owned'}`}</p></div></div>
-      ${
-        stats
-          ? `<table class="equipment-stats"><thead><tr><th>Attribute</th><th>${owned ? `Level ${level}` : 'Level 1'}</th></tr></thead><tbody>${[
-              ['Hitpoint increase', stats.hp ? `+${n(stats.hp)}` : '—'],
-              ['Damage per second', stats.dps ? `+${n(stats.dps)}` : '—'],
-              ['Hitpoint recovery', stats.heal ? n(stats.heal) : '—'],
-              [
-                'Attack speed',
-                stats.attackSpeed ? `+${Math.round(stats.attackSpeed * 100)}%` : '—',
-              ],
-              ...abilityRows,
-            ]
-              .map(([label, value]) => `<tr><td>${label}</td><td>${value}</td></tr>`)
-              .join('')}</tbody></table>`
-          : ''
-      }
-      ${arrowRow ? '<p class="hero-stats-note">Fires one piercing arrow through buildings and defending ground and air units in its path.</p>' : ''}
-      ${owned ? `<div class="equipment-equip">${loadout.includes(slug) ? `<span class="equipped-label">${icon('Check', 18)} Equipped in slot ${loadout.indexOf(slug) + 1}</span>` : [0, 1].map((slot) => button(`native-equip:${slug},${slot}`, `Equip in slot ${slot + 1}`, 'game-btn blue', unlocked && !m.battle ? '' : 'disabled')).join('')}</div>` : ''}
-      ${!owned && rarity === 'EPIC' ? `<div class="equipment-upgrade"><div><b>Buy for ${gem} ${n(EPIC_ITEM_GEMS)}</b><p>Instant · Epic items are sold, not forged</p></div>${button(`epic-buy:${slug}`, `${icon('ArrowBigUp', 20)} Buy`, 'game-btn green', unlocked && m.state.gems >= EPIC_ITEM_GEMS && !m.battle ? '' : 'disabled')}</div>` : ''}
-      ${
-        owned && cost
-          ? `<div class="equipment-upgrade"><div><b>Upgrade to level ${level + 1}</b><p>Instant · No builder needed</p><div class="equipment-cost">${ORE_KEYS.filter(
-              (k) => cost[k],
+          .filter((slot) => slot !== view.equippedSlot)
+          .map((slot) =>
+            button(
+              `native-equip:${slug},${slot}`,
+              view.equippedSlot >= 0 ? `Move to slot ${slot + 1}` : `Equip in slot ${slot + 1}`,
+              'game-btn blue',
+              `${view.canEquip ? '' : 'disabled'} aria-description="${html(view.slots[slot] ? `Replace ${nativeItemName(view.slots[slot])}${view.equippedSlot >= 0 ? ' by exchanging slots' : ''}` : 'Equip in the empty slot')}"`,
+            ),
+          )
+          .join('')}</div></section>`
+      : '';
+    const epic =
+      !owned && rarity === 'EPIC'
+        ? `<div class="equipment-upgrade" data-equipment-state="epic"><div><b>Buy for ${gem} ${n(EPIC_ITEM_GEMS)}</b><p>Permanent level 1 unlock · Instant</p><p data-epic-note>${html(view.epicIssue ?? 'Available for purchase with gems.')}</p></div>${button(`epic-buy:${slug}`, 'Buy Epic equipment', `game-btn ${view.canBuyEpic ? 'green' : 'stone'}`, view.canBuyEpic ? '' : 'disabled')}</div>`
+        : '';
+    const upgrade =
+      owned && cost
+        ? `<section class="equipment-upgrade blacksmith-upgrade" data-equipment-state="${view.state}"><h3>Upgrade to level ${level + 1}</h3><p>Instant · No builder needed</p><div class="equipment-cost">${view.rows.map((row) => `<div data-cost-ore="${row.kind}" class="${row.missing ? 'short' : ''}">${gearImage(row.kind)}<span><b>${n(row.required)} ${ORES[row.kind].name}</b><small>Available: <b data-cost-held>${n(row.held)}</b> · Missing: <b data-cost-missing>${n(row.missing)}</b></small></span></div>`).join('')}</div><p role="status" data-upgrade-note>${html(this.equipmentUpgradeNote(view))}</p>${button(`native-upgrade:${slug},${level}`, `${icon('ArrowBigUp', 18)} <span data-upgrade-label>${view.gems ? 'Review missing ore' : 'Upgrade'}</span>`, `game-btn ${view.canUpgrade && !view.review ? (view.gems ? 'blue' : 'green') : 'stone'}`, `${view.canUpgrade && !view.review ? '' : 'disabled'} aria-description="${html(this.equipmentUpgradeNote(view))}"`)}</section>`
+        : owned
+          ? `<p class="max-level" data-equipment-state="maximum">Maximum item level</p>`
+          : '';
+    return `<div class="blacksmith-toolbar"><div class="blacksmith-overview"><b>${smith ? `Blacksmith ${smith.level}` : 'Equipment preview'}</b><span>${gem} <b data-smith-gems>${n(m.state.gems)}</b> gems${smith?.upgradeEnd ? ` · Upgrading to ${smith.level + 1}` : ''}</span></div><div class="ore-wallet" aria-label="Ore storage">${ORE_KEYS.map((k) => `<div class="ore-balance ${k}">${gearImage(k)}<span>${ORES[k].name}<b data-ore-held="${k}">${n(m.ores[k])}</b><small> / <span data-ore-cap="${k}">${n(m.oreCapacity[k])}</span></small></span></div>`).join('')}</div>${this.smithTabs()}</div><div class="modal-body blacksmith-body"><div${m.heroProgress(hero) ? ` id="blacksmith-hero-panel" role="tabpanel" aria-labelledby="blacksmith-hero-tab-${hero}"` : ''}>${lock}<div class="king-loadout"><img class="loadout-portrait" src="${heroPortrait(hero)}" alt=""><div class="loadout-label"><span class="eyebrow">${HERO_SOURCE[hero].toUpperCase()}</span><h2>Equipped abilities</h2><p>Active items trigger together when the hero uses their ability. Passive effects work while deployed.</p></div><div class="equipment-slots">${[
+      0, 1,
+    ]
+      .map((slot) => {
+        const equipped = loadout[slot];
+        return equipped
+          ? button(
+              `native-slot:${equipped}`,
+              `${nativeItemImage(equipped)}<span>Slot ${slot + 1}<b>${html(nativeItemName(equipped))}</b><small>Level ${gear.levels[equipped]}</small></span>`,
+              'equipment-slot',
+              `aria-label="Slot ${slot + 1}: ${html(nativeItemName(equipped))}, level ${gear.levels[equipped]}"`,
             )
-              .map(
-                (k) =>
-                  `<span class="${m.ores[k] < cost[k] ? 'short' : ''}">${gearImage(k)}${n(cost[k])}<small>${ORES[k].name}</small></span>`,
-              )
-              .join(
-                '',
-              )}</div></div>${button(`native-upgrade:${slug},${level}`, `${icon('ArrowBigUp', 20)} Upgrade`, 'game-btn green', unlocked && !m.battle ? '' : 'disabled')}</div>`
-          : ''
+          : `<span class="equipment-slot" aria-label="Slot ${slot + 1}: empty">Slot ${slot + 1}<b>Empty</b></span>`;
+      })
+      .join(
+        '',
+      )}</div></div><h3 class="equipment-catalog-title">${html(HERO_SOURCE[hero])} equipment · ${catalog.filter((s) => gear.levels[s] !== undefined).length}/${catalog.length} owned</h3><div class="equipment-catalog" role="group" aria-label="${html(HERO_SOURCE[hero])} equipment">${catalogCards}</div><section class="equipment-detail" aria-label="${html(nativeItemName(slug))} details" data-equipment-slug="${slug}"><div class="equipment-detail-heading">${nativeItemImage(slug)}<div><span class="eyebrow">${rarity} · ${stats.passive ? 'PASSIVE' : 'ACTIVE ABILITY'}</span><h2 id="blacksmith-item-heading" tabindex="-1">${html(nativeItemName(slug))}</h2><p>${owned ? `Level ${level} / ${max} · Blacksmith cap ${cap}` : rarity === 'COMMON' ? `Requires Blacksmith level ${unlockLevel}` : 'Epic item · Not owned'}</p></div></div>${button('equipment-catalog-back', 'Back to catalog', 'game-btn stone', 'aria-label="Back to equipment catalog"')}<p class="equipment-description">${html(EQUIPMENT_DESCRIPTIONS[slug] ?? 'Equipment attributes at the inspected level.')}</p><table class="equipment-stats"><thead><tr><th>Attribute</th><th>${owned ? `Level ${level}` : 'Level 1'}</th>${next ? `<th>Level ${level + 1}</th>` : ''}</tr></thead><tbody>${entries}</tbody></table>${equips}${epic}${upgrade}${this.equipmentOreReview(view)}</section></div><p class="ore-source-note">Ore comes from the Star Bonus (collect it under Achievements), and missing ore can be purchased with gems during an upgrade. Hero’s Journey quests (Hero Hall, Town Hall 7+) open Ore Chests. Clan War rewards are not available in this village.</p></div>`;
+  }
+  private patchBlacksmith() {
+    const m = this.model,
+      slug = this.inspectedNativeItem;
+    if (!validItem(slug)) return;
+    const view = blacksmithView(m, slug, this.nativeOrePurchase);
+    for (const k of ORE_KEYS) {
+      setText(this.modalEl.querySelector(`[data-ore-held="${k}"]`), n(m.ores[k]));
+      setText(this.modalEl.querySelector(`[data-ore-cap="${k}"]`), n(m.oreCapacity[k]));
+    }
+    setText(this.modalEl.querySelector('[data-smith-gems]'), n(view.wallet));
+    for (const row of view.rows) {
+      const card = this.modalEl.querySelector<HTMLElement>(`[data-cost-ore="${row.kind}"]`);
+      card?.classList.toggle('short', row.missing > 0);
+      setText(card?.querySelector('[data-cost-held]'), n(row.held));
+      setText(card?.querySelector('[data-cost-missing]'), n(row.missing));
+    }
+    for (const row of view.reviewRows) {
+      const extra = this.modalEl.querySelector<HTMLElement>(`[data-review-ore="${row.kind}"]`);
+      setText(extra?.querySelector('[data-review-missing]'), n(row.missing));
+      setText(extra?.querySelector('[data-review-used]'), n(row.used));
+      setText(extra?.querySelector('[data-review-ore-gems]'), n(row.gems));
+    }
+    const upgrade = this.modalEl.querySelector<HTMLButtonElement>(
+      `[data-action="native-upgrade:${slug},${view.level}"]`,
+    );
+    const update = (
+      control: HTMLButtonElement | null,
+      enabled: boolean,
+      color: string,
+      reason?: string,
+    ) => {
+      if (!control) return;
+      const focused = document.activeElement === control;
+      control.disabled = !enabled;
+      for (const c of ['green', 'blue', 'stone'])
+        control.classList.toggle(c, c === (enabled ? color : 'stone'));
+      if (reason && control.getAttribute('aria-description') !== reason)
+        control.setAttribute('aria-description', reason);
+      if (focused && !enabled) {
+        const fallback =
+          this.modalEl.querySelector<HTMLElement>('[data-action="native-ore-cancel"]') ??
+          this.modalEl.querySelector<HTMLElement>('#blacksmith-item-heading');
+        fallback?.focus({ preventScroll: true });
       }
-      ${owned && !cost ? `<p class="max-level">${level >= max ? 'Maximum item level' : `Upgrade the Blacksmith to raise this item further (cap ${cap}).`}</p>` : ''}
-      ${
-        purchase && purchase.slug === slug
-          ? `<div class="ore-confirm-body"><p>Use your stored ore and buy the missing amount below.</p><div class="missing-ores">${ORE_KEYS.filter(
-              (k) => cost && cost[k] > m.ores[k],
-            )
-              .map((k) => {
-                const missing = cost![k] - m.ores[k];
-                return `<div>${gearImage(k)}<span><b>${n(missing)}</b> ${ORES[k].name}</span><strong>${gem}${n(missing * ORES[k].gems)}</strong></div>`;
-              })
-              .join(
-                '',
-              )}</div><p class="gem-balance">You have ${gem} <b>${n(m.state.gems)}</b> gems</p>${purchase.gems > m.state.gems ? '<p class="ore-insufficient">Not enough gems. Earn more by clearing obstacles and completing achievements.</p>' : ''}<div class="confirm-actions">${button('native-ore-cancel', 'Cancel', 'game-btn stone')}${button('native-ore-buy', `Buy & upgrade ${gem} ${n(purchase.gems)}`, 'game-btn green', purchase.gems > m.state.gems || m.gear.levels[slug] !== purchase.level ? 'disabled' : '')}</div></div>`
-          : ''
-      }
-      </section>`
-          : '<p class="hero-stats-note">Select an item to inspect it.</p>'
-      }
-      </div>
-      <p class="ore-source-note">Ore comes from the Star Bonus (collect it under Achievements), and missing ore can be purchased with gems during an upgrade. Hero’s Journey quests (Hero Hall, Town Hall 7+) open Ore Chests. Clan War rewards are not available in this village.</p>
-    </div>`;
+    };
+    const note = this.equipmentUpgradeNote(view);
+    setText(
+      this.modalEl.querySelector('[data-upgrade-label]'),
+      view.gems ? 'Review missing ore' : 'Upgrade',
+    );
+    setText(this.modalEl.querySelector('[data-upgrade-note]'), note);
+    update(upgrade, view.canUpgrade && !view.review, view.gems ? 'blue' : 'green', note);
+    const state = this.modalEl.querySelector<HTMLElement>('.blacksmith-upgrade');
+    if (state) state.dataset.equipmentState = view.state;
+    const epicNote = view.epicIssue ?? 'Available for purchase with gems.';
+    setText(this.modalEl.querySelector('[data-epic-note]'), epicNote);
+    update(
+      this.modalEl.querySelector<HTMLButtonElement>(`[data-action="epic-buy:${slug}"]`),
+      view.canBuyEpic,
+      'green',
+      epicNote,
+    );
+    if (view.review) {
+      const reviewNote = this.equipmentConfirmNote(view),
+        status = this.modalEl.querySelector<HTMLElement>('[data-ore-review-note]');
+      status?.classList.toggle('ore-insufficient', !!view.reviewIssue);
+      setText(status, reviewNote);
+      setText(this.modalEl.querySelector('[data-review-wallet]'), n(view.wallet));
+      setText(this.modalEl.querySelector('[data-review-gems]'), n(view.reviewGems));
+      setText(
+        this.modalEl.querySelector('[data-review-action-label]'),
+        view.reviewGems ? 'Buy & upgrade' : 'Upgrade with stored ore',
+      );
+      update(
+        this.modalEl.querySelector<HTMLButtonElement>('[data-action="native-ore-buy"]'),
+        view.canConfirm,
+        'green',
+        reviewNote,
+      );
+    }
   }
   /**
    * Every hero's equipment, King included, is the native `gear` record the battles carry. With
@@ -9750,6 +9834,7 @@ export class HUD {
     if (this.panel === 'merge-details') this.patchMergeFunding();
     if (this.panel === 'merge-confirm') this.patchMergeReview();
     if (this.panel === 'heroes') this.patchHeroHall();
+    if (this.panel === 'blacksmith') this.patchBlacksmith();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();
