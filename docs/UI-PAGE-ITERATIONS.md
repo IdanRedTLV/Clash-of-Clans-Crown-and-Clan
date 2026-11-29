@@ -43,7 +43,7 @@ unverified native screen is described as an exact match.
 | 24 | Hero's Journey | Complete |
 | 25 | Helper Hut | Complete |
 | 26 | Crafting Station | Complete |
-| 27 | Magic items | Pending |
+| 27 | Magic items | Complete |
 | 28 | Weekly Deals | Pending |
 | 29 | Epic Equipment | Pending |
 | 30 | Treasury | Pending |
@@ -1460,3 +1460,59 @@ not rerun.
 Commit: `Refine Crafting Station module quotes, upgrade reviews and timers`.
 
 **Next:** 27 — Magic items.
+
+
+### 27 — Magic items
+
+The retained [Magic items catalog and rules](MAGIC-ITEMS.md) supply all 21
+pinned-client item definitions, stack limits, sale values and boost effects.
+The local Mighty Morsel is retained as the 22nd inventory entry without an
+implemented effect. The inventory audit covers every entry empty, held,
+full and with legacy surplus; active/expired timed effects, full/partial/missing
+storage, capped or missing combat units, and every running Book target type.
+
+- The fixed inventory index shows total held items, owned kinds, active boosts
+  and gem balance; it jumps to each of the 22 cards and links to Weekly Deals.
+  Held items stay first; active timers remain visible even with zero potions
+  held. Counts distinguish empty, full, remaining slots and legacy surplus.
+  All 21 sale actions show the exact one-item gem return; focus remains on the
+  item when its last copy moves to the empty group. The retained, zero-value
+  Mighty Morsel cannot be accidentally sold through the model.
+- Runes display storage balance, capacity and the exact amount they add.
+  Full and missing storage states disable Use with the actual reason. Each
+  timed potion shows duration, work-rate or combat-level effect, remaining
+  time and extension total. The same model issue used by the transaction
+  disables Power/Hero Potions when no level can be raised. Countdown, wallet,
+  Rune and potion updates patch the mounted controls.
+- Books identify the actual building/location, construction, weapon, guardian,
+  gear-up, supercharge, crafted module, hero, pet or troop/spell research job
+  and its level/remaining work. Specific Books retain priority; the Book of
+  Everything explains reserved targets. An inventory action verifies the
+  selected job identity and Book before consuming it, instead of silently
+  finishing a different research or using a different item if the target changes.
+- Contextual Hammers link to Buildings, Laboratory (spell filter for the spell
+  Hammer), Hero Hall or Pet House. Wall Rings report currently affordable
+  upgrades and link to the filtered wall directory; Super Potion opens the
+  Super Troop catalog and returns to the original inventory control; Shovel
+  locates a real eligible obstacle and focuses its existing action. These
+  routes do not change the original item prerequisites or consume an item.
+  The former undersized Close control and all new controls meet the 44-pixel
+  target on the audited portrait and landscape sizes.
+
+**Verified:** 98 state fixtures at five viewport sizes (490 before/after
+presentations), 3,620 baseline and 5,200 final control observations, with zero
+undersized/unreachable controls or horizontal overflow after correction. The
+69 focused model/preview tests and ten focused Chromium browser cases passed,
+including all 21 sales, all three Runes, six timed potion activations/extensions,
+specific and fallback Book actions, stale research rejection, every navigation
+route, and the existing Hammer, Shovel, Super Potion/reload and Trader checks.
+The earlier viewport-only potion test now explicitly scrolls to the expanded
+card and checks its live boost rather than assuming it is on the first screen.
+Typechecking and Markdown links passed. Evidence is in
+`output/ui-page-iterations/27-magic-items/`. Exact original-client visual and
+full-text parity remain unverified; this is the authored Crown & Clan UI.
+The production build was not rerun.
+
+Commit: `Refine Magic items inventory, live previews and item routes`.
+
+**Next:** 28 — Weekly Deals.

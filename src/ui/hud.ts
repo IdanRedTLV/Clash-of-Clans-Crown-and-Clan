@@ -178,7 +178,8 @@ import {
   JOURNEY_TOWN_HALL,
   type JourneyReward,
 } from '../game/heroes-journey';
-import { MAGIC_ITEMS, MAGIC_ITEM_KINDS } from '../game/magic-items';
+import { MAGIC_ITEMS, MAGIC_ITEM_KINDS, validMagicItem } from '../game/magic-items';
+import { magicBookTargets, magicInventorySummary, magicInventoryView } from './magic-inventory';
 import {
   conversionQuote,
   conversionResourceName,
@@ -433,7 +434,7 @@ const PANEL_DETAIL_LINKS: Partial<Record<NonNullable<Panel>, readonly NonNullabl
   heroes: ['blacksmith', 'pets'],
   journey: ['heroes', 'blacksmith', 'magic-items', 'progression'],
   achievements: ['starter'],
-  'magic-items': ['trader'],
+  'magic-items': ['trader', 'buildings', 'research', 'heroes', 'pets'],
   trader: ['trader-equipment', 'magic-items'],
   'trader-equipment': ['trader', 'blacksmith'],
   'merge-details': ['progression'],
@@ -1156,7 +1157,13 @@ export class HUD {
         launcher: FocusMark | null;
         scoutScroll: number;
       }
-    | ({ panel: 'battle-log' } & BattleLogReturn);
+    | ({ panel: 'battle-log' } & BattleLogReturn)
+    | {
+        panel: 'magic-items';
+        previous: PanelReturn;
+        trail: PanelReturn[];
+        focus: FocusMark | null;
+      };
   private repeatAttack?: RepeatAttack;
   private replayLogReturn?: BattleLogReturn;
   private tab = 'All';
@@ -1442,6 +1449,8 @@ export class HUD {
         const t = e.target as HTMLInputElement;
         if (this.panel === 'buildings' && t.id === 'building-category')
           this.setBuildingListFilter(t);
+        if (this.panel === 'magic-items' && t.id === 'magic-item-jump' && validMagicItem(t.value))
+          this.magicItemJump = t.value;
         if (this.panel === 'research' && t.id === 'research-family') {
           this.researchFilter.family = t.value as ArmyFamily;
           this.patchResearchFilter(true);
@@ -2069,7 +2078,14 @@ export class HUD {
         }
       : drawer === 'army' && this.panel === 'battle-log'
         ? { panel: 'battle-log', ...this.captureBattleLogReturn() }
-        : undefined;
+        : drawer === 'army' && this.panel === 'magic-items'
+          ? {
+              panel: 'magic-items',
+              previous: this.capturePanel('magic-items'),
+              trail: [...this.panelTrail],
+              focus: this.focusBefore,
+            }
+          : undefined;
     this.repeatAttack = repeatAttack;
     // Remember the launcher (the Train or Shop button) so closing the sheet can return to it.
     if (!this.drawerPanel)
@@ -2106,7 +2122,11 @@ export class HUD {
     }
     if (!previous || this.model.battle) this.render();
     else if (previous.panel === 'battle-log') this.returnToBattleLog(previous);
-    else {
+    else if (previous.panel === 'magic-items') {
+      this.panelTrail = previous.trail;
+      this.restorePanel(previous.previous);
+      this.focusBefore = previous.focus;
+    } else {
       this.show(previous.panel);
       this.focusBefore = previous.focus;
       const scout = this.modalEl.querySelector('.campaign-scout-content');
@@ -2597,17 +2617,62 @@ export class HUD {
         this.render();
         break;
       case 'item-sell':
-        m.sellMagicItem(arg);
-        this.render();
-        break;
       case 'item-rune':
-        m.useRune(arg);
+      case 'item-potion': {
+        if (!validMagicItem(arg)) break;
+        const used =
+          verb === 'item-sell'
+            ? m.sellMagicItem(arg)
+            : verb === 'item-rune'
+              ? m.useRune(arg)
+              : m.usePotion(arg);
         this.render();
+        if (used && this.panel === 'magic-items') this.focusMagicCard(arg, a);
         break;
-      case 'item-potion':
-        m.usePotion(arg);
+      }
+      case 'item-jump': {
+        const kind = this.modalEl.querySelector<HTMLSelectElement>('#magic-item-jump')?.value;
+        if (this.panel === 'magic-items' && validMagicItem(kind)) this.focusMagicCard(kind);
+        break;
+      }
+      case 'item-route': {
+        if (this.panel !== 'magic-items') break;
+        if (arg === 'wall') {
+          this.openBuildingList();
+          this.buildingListFilter.query = 'Wall';
+          this.patchBuildingListFilter(true);
+        } else if (arg === 'spells') {
+          this.show('research');
+          this.researchFilter = { open: true, query: '', family: 'spells' };
+          this.render();
+        } else if (arg === 'super') {
+          this.armyFilter = { query: '', show: 'all', family: 'super' };
+          this.showDrawer('army');
+        }
+        break;
+      }
+      case 'item-obstacle': {
+        if (this.panel !== 'magic-items' || m.battle) break;
+        const obstacle = m.obstacles.find(
+          (o) => o.id === Number(arg) && !o.movable && !o.removeEnd,
+        );
+        if (!obstacle) {
+          this.render();
+          break;
+        }
+        this.panel = null;
+        this.panelTrail = [];
+        this.drawerBefore = null;
+        m.cancel();
+        m.selected = -obstacle.id;
+        this.scene.focusObstacle(obstacle.id, true);
+        m.changed();
         this.render();
+        this.contextEl
+          .querySelector<HTMLElement>(`[data-action="obstacle-shovel:${obstacle.id}"]`)
+          ?.focus({ preventScroll: true });
         break;
+      }
       case 'book-building':
       case 'book-research':
       case 'book-hero':
@@ -2623,11 +2688,28 @@ export class HUD {
         const pet = verb === 'book-pet' ? m.petProgress.research?.kind : undefined;
         const petSource = this.actionSource?.closest<HTMLElement>('[data-pet]')?.dataset.pet;
         if (pet && this.panel === 'pets' && petSource && petSource !== pet) break;
-        const book = m.booksFor(target)[0];
+        const inventoryBook =
+          this.panel === 'magic-items'
+            ? this.actionSource?.closest<HTMLElement>('[data-item]')?.dataset.item
+            : undefined;
+        if (inventoryBook) {
+          const key = this.actionSource?.dataset.itemBookKey;
+          const job = magicBookTargets(m).find((j) => j.action === a && j.key === key);
+          if (!job || m.booksFor(job.target)[0] !== inventoryBook) {
+            m.notify('This upgrade or its available Book has changed. Review the current targets.');
+            this.render();
+            this.focusMagicCard(inventoryBook);
+            break;
+          }
+        }
+        const book = inventoryBook ?? m.booksFor(target)[0];
         const used = book && m.useBook(book, target);
         this.render();
-        if (used && verb === 'book-hero' && this.panel === 'heroes') this.focusHeroCard(arg as HeroKind, `hero-upgrade:${arg}`);
+        if (used && verb === 'book-hero' && this.panel === 'heroes')
+          this.focusHeroCard(arg as HeroKind, `hero-upgrade:${arg}`);
         if (used && pet && this.panel === 'pets') this.focusPetCard(pet, `pet-research:${pet}`);
+        if (used && inventoryBook && this.panel === 'magic-items')
+          this.focusMagicCard(inventoryBook);
         break;
       }
       case 'hammer-building':
@@ -6788,72 +6870,159 @@ export class HUD {
     });
     return `${heroes.length ? this.smithTabs('trader-equipment-hero') : ''}<div class="modal-body trader-equipment-body"${heroes.length ? ` id="trader-equipment-hero-panel" role="tabpanel" aria-labelledby="trader-equipment-hero-tab-${hero}"` : ''}>${cards.length ? `<div class="magic-item-grid">${cards.join('')}</div>` : `<p class="army-empty">${heroes.length ? 'This hero has no Epic equipment.' : 'Recruit a hero at the Hero Hall to see its Epic equipment.'}</p>`}</div><footer class="modal-footer trader-footer"><div class="trader-wallet">${gem} ${n(m.state.gems)} gems</div>${button('trader', `${icon('ShoppingBasket', 16)} Weekly Deals`, 'game-btn stone')}<span>Buy once. Equip at the Blacksmith.</span></footer>`;
   }
-  /** The Town Hall's magic items: what each does, how many are held, and its use or sale. */
-  private magicItems() {
-    const m = this.model;
-    const held = (k: string) => m.magicItemCount(k);
-    const kinds = [...MAGIC_ITEM_KINDS].sort((a, b) => Number(!held(a)) - Number(!held(b)));
-    const use = (k: string) => {
-      const effect = MAGIC_ITEMS[k].effect;
-      // A running potion shows its time even when none is left to drink.
-      const left = 'boost' in effect ? m.boostLeft(effect.boost) : 0;
-      const running = left
-        ? `<small class="item-note">${icon('Clock3', 12)} ${time(left)} left</small>`
-        : '';
-      if (!held(k)) return running;
-      if ('fill' in effect)
-        return button(
-          `item-rune:${k}`,
-          'Use',
-          'game-btn green',
-          m.state[effect.fill] >= m.resourceCap(effect.fill) ? 'disabled' : '',
+  private magicItemJump = MAGIC_ITEM_KINDS[0];
+  private focusMagicCard(kind: string, action?: string) {
+    this.magicItemJump = kind;
+    const select = this.modalEl.querySelector<HTMLSelectElement>('#magic-item-jump');
+    if (select) select.value = kind;
+    const card = this.modalEl.querySelector<HTMLElement>(`[data-item="${kind}"]`);
+    const target =
+      (action && card?.querySelector<HTMLElement>(`[data-action="${action}"]:enabled`)) ||
+      card?.querySelector<HTMLElement>('h3');
+    target?.scrollIntoView({ block: action ? 'nearest' : 'start' });
+    target?.focus({ preventScroll: true });
+  }
+  private magicRuneNote(view: ReturnType<typeof magicInventoryView>) {
+    const rune = view.rune!;
+    return !rune.capacity
+      ? `Build storage for ${GEM_TEXTS[rune.resource]} first.`
+      : !rune.added
+        ? 'Storage is already full.'
+        : `Using one Rune adds ${n(rune.added)} ${GEM_TEXTS[rune.resource]}, filling storage.`;
+  }
+  private magicPotionNote(view: ReturnType<typeof magicInventoryView>) {
+    const boost = view.boost!;
+    if (view.held && boost.issue) return boost.issue;
+    if (!view.held)
+      return boost.left
+        ? 'The active boost continues even with no potion held.'
+        : 'No potion held.';
+    return boost.left
+      ? `Extend by ${time(boost.seconds)} · ${time(boost.left + boost.seconds)} total remaining.`
+      : `Activate for ${time(boost.seconds)}.`;
+  }
+  private magicItemRoutes(kind: string) {
+    const m = this.model,
+      effect = MAGIC_ITEMS[kind].effect;
+    if ('upgrade' in effect) {
+      if (effect.upgrade.includes('building')) {
+        const eligible = m.state.buildings.filter((b) => {
+          if (b.kind === 'wall' || b.constructing || b.upgradeEnd) return false;
+          const issue = m.upgradeIssue(b);
+          return !issue || issue.kind === 'resources';
+        }).length;
+        return `<p class="inventory-note">${eligible} ${eligible === 1 ? 'building' : 'buildings'} can use this Hammer now. It covers the upgrade cost but requires an eligible target and free builder.</p>${button('buildings', 'Browse buildings', 'game-btn blue')}`;
+      }
+      if (effect.upgrade.includes('hero'))
+        return `<p class="inventory-note">Instantly upgrade an eligible hero or pet. Heroes still need a free builder.</p>${button('heroes', 'Hero Hall', 'game-btn blue')}${button('pets', 'Pet House', 'game-btn blue')}`;
+      return `<p class="inventory-note">Choose eligible ${effect.upgrade.includes('spell') ? 'spell' : 'troop'} research in the Laboratory; the Hammer covers its cost.</p>${button(effect.upgrade.includes('spell') ? 'item-route:spells' : 'research', 'Laboratory', 'game-btn blue')}`;
+    }
+    if ('ring' in effect) {
+      const walls = m.state.buildings
+        .filter((b) => b.kind === 'wall')
+        .flatMap((b) => {
+          const rings = m.wallRingQuote([b.id])?.rings;
+          return rings ? [rings] : [];
+        });
+      const affordable = walls.filter((cost) => cost <= m.magicItemCount(kind)).length;
+      return `<p class="inventory-note">${affordable} of ${walls.length} upgradeable walls can be paid for with your Rings.${walls.length ? ` Lowest cost: ${Math.min(...walls)}.` : ''} No builder needed.</p>${button('item-route:wall', 'Browse walls', 'game-btn blue')}`;
+    }
+    if ('super' in effect)
+      return `<p class="inventory-note">Choose an eligible Super Troop; the potion pays for its normal boost.</p>${button('item-route:super', 'Super Troops', 'game-btn blue')}`;
+    if ('shovel' in effect) {
+      const candidates = m.obstacles.filter((o) => !o.movable && !o.removeEnd);
+      const first = candidates[0];
+      return `<p class="inventory-note">${candidates.length} fixed ${candidates.length === 1 ? 'obstacle can' : 'obstacles can'} be made movable. Choose an obstacle on the village map.</p>${first ? button(`item-obstacle:${first.id}`, `Locate ${html(OBSTACLES[first.kind].name)}`, 'game-btn blue', `aria-label="Locate ${html(OBSTACLES[first.kind].name)} at tile ${first.x}, ${first.y}"`) : '<small class="inventory-note">No eligible obstacle currently available.</small>'}`;
+    }
+    return '<p class="inventory-note">Retained in your inventory; no use or sale is implemented for this item.</p>';
+  }
+  private patchMagicItems() {
+    const m = this.model,
+      jobs = magicBookTargets(m),
+      summary = magicInventorySummary(m);
+    setText(this.modalEl.querySelector('[data-inventory-held]'), n(summary.held));
+    setText(this.modalEl.querySelector('[data-inventory-owned]'), String(summary.owned));
+    setText(this.modalEl.querySelector('[data-inventory-active]'), String(summary.active));
+    setText(this.modalEl.querySelector('[data-inventory-gems]'), n(m.state.gems));
+    for (const kind of MAGIC_ITEM_KINDS) {
+      const card = this.modalEl.querySelector<HTMLElement>(`[data-item="${kind}"]`);
+      if (!card) continue;
+      const view = magicInventoryView(m, kind, jobs);
+      if (view.rune) {
+        setText(card.querySelector('[data-item-rune-balance]'), n(view.rune.balance));
+        setText(card.querySelector('[data-item-rune-capacity]'), n(view.rune.capacity));
+        setText(card.querySelector('[data-item-rune-note]'), this.magicRuneNote(view));
+        const use = card.querySelector<HTMLButtonElement>('[data-action^="item-rune:"]');
+        if (use) {
+          use.disabled = !view.rune.added;
+          use.setAttribute('aria-description', this.magicRuneNote(view));
+        }
+      }
+      if (view.boost) {
+        setText(card.querySelector('[data-item-boost-left]'), time(view.boost.left));
+        card.querySelector('[data-item-boost-active]')?.toggleAttribute('hidden', !view.boost.left);
+        setText(card.querySelector('[data-item-potion-note]'), this.magicPotionNote(view));
+        const use = card.querySelector<HTMLButtonElement>('[data-action^="item-potion:"]');
+        if (use) {
+          use.disabled = !!view.boost.issue;
+          setText(use, view.boost.left ? 'Extend' : 'Use');
+          use.setAttribute(
+            'aria-label',
+            `${view.boost.left ? 'Extend' : 'Use'} ${view.definition.name}`,
+          );
+          use.setAttribute('aria-description', this.magicPotionNote(view));
+        }
+      }
+      for (const target of Array.from(
+        card.querySelectorAll<HTMLButtonElement>('[data-item-book-key]'),
+      )) {
+        const job = view.books.find((j) => j.key === target.dataset.itemBookKey);
+        target.disabled = !job;
+        setText(
+          target.querySelector('[data-item-book-timer]'),
+          job ? time((job.end - m.clock) / 1000) : 'Job changed',
         );
-      if ('boost' in effect) {
-        return `${running}${button(`item-potion:${k}`, left ? 'Extend' : 'Use', 'game-btn green')}`;
       }
-      if ('finish' in effect) {
-        const targets = [
-          ...m.state.buildings
-            .filter((b) => b.upgradeEnd)
-            .map(
-              (b) => [`book-building:${b.id}`, BUILDINGS[b.kind].name, { building: b.id }] as const,
-            ),
-          ...(m.state.research ? [['book-research', 'Research', { research: true }] as const] : []),
-          ...HERO_KINDS.filter((h) => m.heroProgress(h)?.upgradeEnd).map(
-            (h) => [`book-hero:${h}`, HERO_SOURCE[h], { hero: h }] as const,
-          ),
-          ...(m.state.pets?.research ? [['book-pet', 'Pet', { pet: true }] as const] : []),
-        ].filter(([, , target]) => m.booksFor(target as never)[0] === k);
-        return targets.length
-          ? targets
-              .map(([action, name]) => button(action, `Finish ${name}`, 'game-btn green'))
-              .join('')
-          : '<small class="item-note">Nothing it can finish is upgrading.</small>';
-      }
-      const where =
-        'upgrade' in effect
-          ? effect.upgrade.includes('building')
-            ? 'Use it from a building’s card.'
-            : effect.upgrade.includes('hero')
-              ? 'Use it in the Hero Hall or Pet House.'
-              : 'Use it in the Laboratory.'
-          : 'ring' in effect
-            ? 'Use it from a wall’s card.'
-            : 'super' in effect
-              ? 'Use it on a Super Troop in the army.'
-              : 'shovel' in effect
-                ? 'Use it from an obstacle’s card.'
-                : 'Kept until its use arrives.';
-      return `<small class="item-note">${where}</small>`;
-    };
-    return `<div class="modal-body magic-items-body"><div class="magic-item-grid">${kinds
-      .map((k) => {
-        const d = MAGIC_ITEMS[k];
-        return `<article class="magic-item ${held(k) ? '' : 'empty'}" data-item="${k}">${d.icon ? `<img src="/${d.icon.path}" alt="" width="${d.icon.width / 2}" height="${d.icon.height / 2}" loading="lazy">` : ''}<div><h3>${d.name} <b>${held(k)}/${d.max}</b></h3><p>${html(d.description)}</p><div class="magic-item-actions">${use(k)}${held(k) && d.gemValue ? button(`item-sell:${k}`, `Sell ${gem} ${d.gemValue}`, 'game-btn stone') : ''}</div></div></article>`;
-      })
-      .join(
-        '',
-      )}</div></div><footer class="modal-footer">${gem} ${n(m.state.gems)} gems ${button('trader', `${icon('ShoppingBasket', 16)} Weekly Deals`, 'game-btn orange')}<span>Items that do not fit are sold for their gems</span></footer>`;
+    }
+  }
+  /** The Town Hall inventory, with the catalogue in stable held-first order. */
+  private magicItems() {
+    const m = this.model,
+      jobs = magicBookTargets(m),
+      summary = magicInventorySummary(m);
+    const views = new Map(
+      MAGIC_ITEM_KINDS.map((kind) => [kind, magicInventoryView(m, kind, jobs)]),
+    );
+    const kinds = [...MAGIC_ITEM_KINDS].sort(
+      (a, b) =>
+        Number(!views.get(a)!.held) - Number(!views.get(b)!.held) ||
+        Number(!views.get(a)!.boost?.left) - Number(!views.get(b)!.boost?.left),
+    );
+    const cards = kinds.map((kind) => {
+      const view = views.get(kind)!,
+        d = view.definition,
+        effect = d.effect;
+      let body = '';
+      if (view.rune) {
+        const r = view.rune;
+        body = `<div class="inventory-use"><div class="inventory-facts"><span>Available ${resource(r.resource)} <b data-item-rune-balance>${n(r.balance)}</b></span><span>Capacity <b data-item-rune-capacity>${n(r.capacity)}</b></span></div><p class="inventory-note" data-item-rune-note>${html(this.magicRuneNote(view))}</p>${view.held ? button(`item-rune:${kind}`, 'Use', 'game-btn green', `${r.added ? '' : 'disabled'} aria-label="Use ${html(d.name)}" aria-description="${html(this.magicRuneNote(view))}"`) : ''}</div>`;
+      } else if (view.boost) {
+        const b = view.boost;
+        body = `<div class="inventory-use"><div class="inventory-facts"><span>${icon('Clock3', 14)} ${time(b.seconds)}</span><span>${b.multiplier ? `${b.multiplier}× speed` : 'Town Hall combat level'}</span></div><span class="inventory-active" data-item-boost-active ${b.left ? '' : 'hidden'}>${icon('Clock3', 15)} Active · <b data-item-boost-left>${time(b.left)}</b> left</span><p class="inventory-note" data-item-potion-note>${html(this.magicPotionNote(view))}</p>${view.held ? button(`item-potion:${kind}`, b.left ? 'Extend' : 'Use', 'game-btn green', `${b.issue ? 'disabled' : ''} aria-label="${b.left ? 'Extend' : 'Use'} ${html(d.name)}" aria-description="${html(this.magicPotionNote(view))}"`) : ''}</div>`;
+      } else if ('finish' in effect && view.held) {
+        body = `<div class="inventory-use">${view.books.length ? `<small class="inventory-target-label">Choose an upgrade to finish now</small><div class="inventory-book-targets">${view.books.map((job) => button(job.action, `<span><b>Finish ${html(job.name)}</b><small>${html(job.detail)}</small></span><small class="inventory-book-time">${icon('Clock3', 14)} <b data-item-book-timer>${time((job.end - m.clock) / 1000)}</b></small>`, 'game-btn green inventory-book-target', `data-item-book-key="${html(job.key)}" aria-label="Use ${html(d.name)} to finish ${html(job.name)}, ${html(job.detail)}"`)).join('')}</div>` : '<p class="inventory-note">No eligible upgrade is currently running.</p>'}${view.reserved ? `<p class="inventory-note">${view.reserved} ${view.reserved === 1 ? 'target has' : 'targets have'} a specific Book available first.</p>` : ''}</div>`;
+      } else if (view.held || 'kept' in effect)
+        body = `<div class="inventory-use inventory-routes">${this.magicItemRoutes(kind)}</div>`;
+      const stock = view.surplus
+        ? 'Legacy surplus'
+        : !view.held
+          ? 'Empty'
+          : !view.space
+            ? 'Full'
+            : `${view.space} free ${view.space === 1 ? 'slot' : 'slots'}`;
+      return `<article class="magic-item inventory-card ${view.held ? '' : 'empty'}" data-item="${kind}" data-item-stock="${view.surplus ? 'surplus' : !view.held ? 'empty' : !view.space ? 'full' : 'held'}"><div class="inventory-art">${d.icon ? `<img src="/${d.icon.path}" alt="" width="${d.icon.width / 2}" height="${d.icon.height / 2}" loading="lazy">` : `<span>${icon('Sparkles', 30)}</span>`}</div><div class="inventory-content"><h3 tabindex="-1" id="inventory-heading-${kind}">${html(d.name)} <b>${view.held}/${d.max}</b></h3><p class="inventory-stock">${stock}${view.surplus ? ` · ${view.surplus} above limit` : ''}</p><p>${html(d.description)}</p></div>${body || (view.held && d.gemValue) ? `<div class="magic-item-actions inventory-actions">${body}${view.held && d.gemValue ? `<div class="inventory-sale"><small>Sell one item for ${n(d.gemValue)} gems</small>${button(`item-sell:${kind}`, `Sell ${gem} ${n(d.gemValue)}`, 'game-btn stone', `aria-label="Sell one ${html(d.name)} for ${n(d.gemValue)} gems"`)}</div>` : ''}</div>` : ''}</article>`;
+    });
+    return `<div class="inventory-toolbar"><div class="inventory-summary"><span><b data-inventory-held>${n(summary.held)}</b> items · <b data-inventory-owned>${summary.owned}</b>/${MAGIC_ITEM_KINDS.length} kinds</span><span><b data-inventory-active>${summary.active}</b> active · ${gem} <b data-inventory-gems>${n(m.state.gems)}</b> gems</span>${button('trader', `${icon('ShoppingBasket', 16)} Weekly Deals`, 'game-btn orange')}</div><div class="inventory-jump"><label for="magic-item-jump">Jump to item</label><select id="magic-item-jump" aria-label="Jump to magic item">${MAGIC_ITEM_KINDS.map((kind) => `<option value="${kind}" ${kind === this.magicItemJump ? 'selected' : ''}>${html(MAGIC_ITEMS[kind].name)}</option>`).join('')}</select>${button('item-jump', 'View', 'game-btn stone', 'aria-label="View selected magic item"')}</div></div><div class="modal-body magic-items-body inventory-body"><p class="inventory-overflow">Held items appear first. New rewards that do not fit are exchanged for their listed gem value; older surplus can remain.</p><div class="magic-item-grid">${cards.join('')}</div></div>`;
   }
   private focusHeroCard(kind: HeroKind, preferredAction?: string) {
     const card = this.modalEl.querySelector<HTMLElement>(`[data-hero="${kind}"]`);
@@ -10414,6 +10583,7 @@ export class HUD {
     if (this.panel === 'journey') this.patchJourney();
     if (this.panel === 'helpers') this.patchHelperHut();
     if (this.panel === 'crafting') this.patchCrafting();
+    if (this.panel === 'magic-items') this.patchMagicItems();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();

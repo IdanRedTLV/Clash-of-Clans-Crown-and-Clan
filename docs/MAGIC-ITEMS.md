@@ -18,7 +18,7 @@ Super Giant, Super Hog Rider, Clone, Freeze and Healing, source-tier facts, poti
 research, advancing note/footer countdowns, mounted dialogs and automatic expiry.
 Existing model checks verify that battles record the boosted levels.
 
-The Town Hall card has an **Items** button that opens the village's magic items. Each item shows what it does, how many are held out of its limit, its use, and a Sell button that cashes one in for gems.
+The Town Hall card has an **Items** button that opens the village's magic items. Each item shows what it does, how many are held out of its limit, its use, and a Sell button that cashes one in for gems. The inventory index jumps to every card, shows the exact Rune fill and timed potion readiness/extension, and names every eligible Book target with its location or level and live work remaining. Contextual items have links to the appropriate upgrade picker or map target; the Super Troop catalog returns to the inventory. The retained Mighty Morsel has no sale or use. See the [Magic items page audit](UI-PAGE-ITERATIONS.md#27--magic-items) for the full state and control review.
 
 ## Source
 

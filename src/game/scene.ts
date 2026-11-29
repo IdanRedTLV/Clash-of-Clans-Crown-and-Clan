@@ -2758,6 +2758,19 @@ export class VillageScene extends Phaser.Scene {
       this.drawKeyCursor();
     }
   }
+  /** Centre the map on the exact obstacle selected from the inventory. */
+  focusObstacle(id: number, alignCursor = false) {
+    const obstacle = this.model.obstacles.find((o) => o.id === id);
+    if (!obstacle) return;
+    const size = OBSTACLES[obstacle.kind].size;
+    const p = iso(obstacle.x + size / 2, obstacle.y + size / 2);
+    this.cameras.main.centerOn(p.x, p.y);
+    this.clampCamera();
+    if (alignCursor && this.keyCursor) {
+      this.keyCursor = { x: obstacle.x, y: obstacle.y };
+      this.drawKeyCursor();
+    }
+  }
   /** Restore the village view against the current viewport after a raid or replay. */
   private restoreHomeCamera() {
     const view = this.homeCamera;

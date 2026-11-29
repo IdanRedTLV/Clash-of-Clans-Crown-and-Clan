@@ -43,11 +43,13 @@ test('the Town Hall keeps magic items to use or sell at phone size', async ({ pa
     ]),
   ).toEqual([2, 5]);
   const potion = panel.locator('[data-action="item-potion:builder-potion"]');
+  await potion.scrollIntoViewIfNeeded();
   await expect(potion).toBeInViewport();
   const box = (await potion.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(44);
   await potion.click();
-  await expect(panel.locator('[data-item="builder-potion"]')).toContainText('1h left');
+  await expect(panel.locator('[data-item="builder-potion"] [data-item-boost-active]')).toBeVisible();
+  expect(await page.evaluate(() => window.__game.model.boostLeft('builders'))).toBeGreaterThan(3500);
 });
 
 test('a building card finishes with a Book and upgrades with a Hammer', async ({ page }) => {

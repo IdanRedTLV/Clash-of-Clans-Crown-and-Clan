@@ -12082,3 +12082,312 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     gap: 8px;
   }
 }
+
+/* Magic inventory: independent item cards, precise use quotes, and a fixed catalogue index. */
+.modal[data-panel='magic-items'] .modal-header > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='magic-items'] .modal-header :is(.close-btn, .panel-back-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.inventory-toolbar {
+  flex-shrink: 0;
+  display: grid;
+  gap: 6px;
+  background: #e8dec9;
+  border-bottom: 1px solid #cabc9f;
+  padding: 8px 16px;
+  color: #51432d;
+  min-width: 0;
+}
+.inventory-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+.inventory-summary > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inventory-summary .resource-icon {
+  vertical-align: middle;
+}
+.inventory-toolbar .game-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 5px 9px;
+  font-size: 12px;
+  white-space: normal;
+}
+.inventory-jump {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+.inventory-jump select {
+  min-height: 44px;
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  background: #fff7e0;
+  border: 1px solid #b49f72;
+  color: #51432d;
+  border-radius: 7px;
+  padding: 6px;
+}
+.inventory-overflow {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #655438;
+}
+.inventory-body {
+  min-width: 0;
+}
+.inventory-body .magic-item-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  align-items: start;
+}
+.inventory-body .inventory-card {
+  min-width: 0;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.inventory-body .inventory-card.empty {
+  opacity: 1;
+  background: #ebe5d7;
+}
+.inventory-art {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  min-height: 56px;
+  background: #ded2b5;
+  border-radius: 9px;
+}
+.inventory-body .inventory-art img {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+}
+.inventory-art span {
+  color: #746341;
+}
+.inventory-content {
+  min-width: 0;
+}
+.inventory-body .inventory-content h3 {
+  font-size: 16px;
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+.inventory-content h3 b {
+  white-space: nowrap;
+}
+.inventory-content h3:focus-visible {
+  outline: 2px solid #9b7026;
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.inventory-body .inventory-stock {
+  font-size: 11px;
+  color: #655438;
+  font-weight: 750;
+  margin: 3px 0;
+}
+.inventory-card[data-item-stock='full'] .inventory-stock {
+  color: #4c6928;
+}
+.inventory-card[data-item-stock='surplus'] .inventory-stock {
+  color: #984c2c;
+}
+.inventory-body .inventory-content > p:last-child {
+  margin: 4px 0 0;
+}
+.inventory-body .inventory-actions {
+  grid-column: 1/-1;
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+}
+.inventory-use {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid #d3c49c;
+  padding-top: 8px;
+  min-width: 0;
+}
+.inventory-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  color: #51432d;
+  font-size: 12px;
+}
+.inventory-facts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.inventory-body .inventory-note {
+  font-size: 12px;
+  color: #655438;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.inventory-active {
+  background: #e1ebc4;
+  border: 1px solid #a4b77b;
+  border-radius: 7px;
+  padding: 6px 8px;
+  color: #476324;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.inventory-active[hidden] {
+  display: none;
+}
+.inventory-target-label {
+  color: #675638;
+  font-weight: 800;
+  font-size: 12px;
+}
+.inventory-book-targets {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.inventory-body .inventory-book-target {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  min-width: 0;
+  min-height: 52px;
+  padding: 7px 10px;
+}
+.inventory-book-target > span {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.inventory-book-target small {
+  color: inherit;
+  font-size: 11px;
+  line-height: 1.25;
+}
+.inventory-book-time {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  justify-content: end;
+}
+.inventory-body .inventory-actions .game-btn {
+  min-height: 44px;
+  min-width: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.inventory-routes {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 115px), 1fr));
+}
+.inventory-routes > :is(p, small) {
+  grid-column: 1/-1;
+}
+.inventory-sale {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid #d3c49c;
+  padding-top: 7px;
+}
+.inventory-sale small {
+  font-size: 12px;
+  color: #655438;
+}
+@media (max-width: 700px) {
+  .inventory-summary {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+  }
+  .inventory-summary > span:nth-child(2) {
+    grid-row: 2;
+  }
+  .inventory-summary .game-btn {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+}
+@media (max-width: 380px) {
+  .modal[data-panel='magic-items'] .modal-header h1 {
+    font-size: 24px;
+    line-height: 1.1;
+  }
+  .inventory-toolbar {
+    padding: 6px 8px;
+  }
+  .inventory-jump {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .inventory-jump label {
+    grid-column: 1/-1;
+  }
+  .inventory-body .inventory-card {
+    padding: 9px;
+    grid-template-columns: 48px minmax(0, 1fr);
+  }
+  .inventory-art {
+    width: 48px;
+    min-height: 48px;
+  }
+  .inventory-body .inventory-art img {
+    width: 42px;
+    height: 42px;
+  }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .modal[data-panel='magic-items'] .modal-header {
+    padding-block: 3px;
+  }
+  .modal[data-panel='magic-items'] .modal-header p {
+    display: none;
+  }
+  .inventory-toolbar {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+  .inventory-summary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 4px 8px;
+  }
+  .inventory-summary > span:nth-child(2) {
+    grid-row: auto;
+  }
+  .inventory-summary .game-btn {
+    grid-row: auto;
+    grid-column: auto;
+  }
+}

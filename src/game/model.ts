@@ -5039,7 +5039,7 @@ export class GameModel {
   }
   /** Cash one item in for its gems. */
   sellMagicItem(kind: MagicItemKind) {
-    if (this.battle || !this.magicItemCount(kind)) return false;
+    if (this.battle || !this.magicItemCount(kind) || !MAGIC_ITEMS[kind]?.gemValue) return false;
     this.spendItem(kind);
     const gems = MAGIC_ITEMS[kind].gemValue;
     this.state.gems += gems;
@@ -5240,21 +5240,27 @@ export class GameModel {
     this.changed();
     return true;
   }
+  /** Why a held potion with a timed effect cannot be used right now. */
+  potionUseIssue(kind: MagicItemKind): string | undefined {
+    const effect = MAGIC_ITEMS[kind]?.effect;
+    if (!effect || !('boost' in effect)) return 'This item is not a timed potion.';
+    if (this.battle) return 'Return home to use this potion.';
+    if (!this.magicItemCount(kind)) return 'No potion held.';
+    if ((effect.boost === 'army' || effect.boost === 'heroes') && !this.potionRaises(effect.boost))
+      return effect.boost === 'army'
+        ? 'Your troops and spells are already at their Town Hall maximum.'
+        : this.heroLineup.length
+          ? 'Your heroes and pets are already at their Town Hall maximum.'
+          : 'You have no hero to boost.';
+    return undefined;
+  }
   /** Builder, Research, Pet and Resource Potions; another of a running kind extends it. */
   usePotion(kind: MagicItemKind) {
     const effect = MAGIC_ITEMS[kind]?.effect;
     if (this.battle || !effect || !('boost' in effect) || !this.magicItemCount(kind)) return false;
-    if (
-      (effect.boost === 'army' || effect.boost === 'heroes') &&
-      !this.potionRaises(effect.boost)
-    ) {
-      this.notify(
-        effect.boost === 'army'
-          ? 'Your troops and spells are already at their Town Hall maximum.'
-          : this.heroLineup.length
-            ? 'Your heroes and pets are already at their Town Hall maximum.'
-            : 'You have no hero to boost.',
-      );
+    const issue = this.potionUseIssue(kind);
+    if (issue) {
+      this.notify(issue);
       return false;
     }
     const boosts = (this.state.boosts ??= {});
