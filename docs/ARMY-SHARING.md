@@ -79,3 +79,13 @@ After packaging, `node scripts/preset-capacity-production-check.mjs` exercises
 a spell-only refusal, an in-progress upgrade across reload, and replacement
 once the upgrade completes. It verifies the loaded Balloon and Lightning
 stock during Practice and replay.
+
+
+The [Quick armies UI follow-up](UI-PAGE-ITERATIONS.md#16--quick-armies)
+adds direct section jumps, the live troop/spell/siege capacities, named
+composition strips, explicit saved-slot readiness and replacement
+wording, and a Clear link action. The current overview and outgoing
+links use the same prepared-army snapshot; queued preparation and
+research are excluded. Sharing and importing retain the existing
+atomic model and link formats. Dense original-code and local previews
+stay inside the dialog, including their excluded Castle names.

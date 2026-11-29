@@ -50,8 +50,10 @@ for (const [width, height] of [
     await expect(page.locator('.army-import-notes')).toContainText('ground/air mode');
     const castle = page.locator('.army-import-preview .recipe-castle');
     await castle.locator('summary').click();
-    await expect(castle.locator('[title="Barbarian"]')).toHaveText('×1');
-    await expect(castle.locator('[title="Healing Spell"]')).toHaveText('×1');
+    await expect(castle.locator('[title="Barbarian"]')).toContainText('×1');
+    await expect(castle.locator('[title="Barbarian"]')).toContainText('Barbarian');
+    await expect(castle.locator('[title="Healing Spell"]')).toContainText('×1');
+    await expect(castle.locator('[title="Healing Spell"]')).toContainText('Healing Spell');
     await expect(page.locator('.army-import-preview')).toContainText(
       '4 troop spaces · 0 spell spaces',
     );

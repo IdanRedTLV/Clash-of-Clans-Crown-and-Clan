@@ -4491,7 +4491,7 @@ export class GameModel {
     this.changed();
   }
   /** A fresh composition snapshot excludes research, balances and other village state. */
-  private currentArmyComposition(name: string): ArmyPreset {
+  currentArmyComposition(name: string): ArmyPreset {
     const gear = this.gear,
       pets = this.petProgress;
     const heroes = this.heroLineup.map((kind) => ({

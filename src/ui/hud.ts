@@ -26,6 +26,7 @@ import { superDragonBurstStats } from '../game/native-super-dragon';
 import { spellCombatGuide } from './spell-combat-guide';
 import { troopDetailAvailability, troopDetailDescription } from './troop-details';
 import { spellDetailAvailability, spellDetailDescription } from './spell-details';
+import { quickArmyCapacity, quickArmySlot, quickArmyNameNote } from './quick-armies';
 import { rageModifiers } from '../game/native-rage';
 import { isSiege, superOriginal, superMinimum, superLicence } from '../game/special-troops';
 import { phoenixLifeFraction } from '../game/native-status';
@@ -269,6 +270,8 @@ import {
   timedBattle,
   EPIC_ITEM_GEMS,
   raidHeroes,
+  type Army,
+  type SpellBook,
   type Battle,
   type Building,
   type Save,
@@ -1159,6 +1162,8 @@ export class HUD {
   /** A shared layout link or code waiting to be copied into a slot (pasted or opened). */
   private layoutCode = '';
   private sharedArmyCode = '';
+  private sharedArmyCopy = false;
+  private quickArmyOpenCurrent = false;
   private toastTimer?: ReturnType<typeof setTimeout>;
   private toastScope?: { battle: Battle | null; editing: boolean };
   private deferredResultToast?: string;
@@ -1435,6 +1440,11 @@ export class HUD {
       },
       { signal },
     );
+    this.root.addEventListener('toggle', (e) => {
+      const target = e.target;
+      if (target instanceof HTMLDetailsElement && target.id === 'quick-current-composition')
+        this.quickArmyOpenCurrent = target.open;
+    }, { capture: true, signal });
     this.root.addEventListener(
       'input',
       (e) => {
@@ -1486,15 +1496,14 @@ export class HUD {
         }
         if (t.id.startsWith('preset-name-')) {
           const slot = Number(t.id.slice('preset-name-'.length));
-          this.presetNames.set(slot, {
-            name: t.value,
-            preset: this.model.state.armyPresets?.[slot] ?? null,
-          });
+          const preset = this.model.state.armyPresets?.[slot] ?? null;
+          this.presetNames.set(slot, { name: t.value, preset });
+          setText(this.root.querySelector(`#preset-name-note-${slot}`), quickArmyNameNote(slot, preset, t.value));
         }
         if (t.id === 'army-code') {
           this.sharedArmyCode = t.value;
-          const preview = this.root.querySelector('.army-import-preview');
-          if (preview) preview.innerHTML = this.sharedArmyPreview();
+          this.sharedArmyCopy = false;
+          this.patchSharedArmyPreview();
         }
         if (t.id === 'layout-code') {
           this.layoutCode = t.value;
@@ -2753,6 +2762,10 @@ export class HUD {
           this.returnToUnitArmy(this.inspectedSpell);
           break;
         }
+        if (this.panel === 'army-presets' && this.drawerBefore?.panel === 'army') {
+          this.closePanel();
+          break;
+        }
         const family = this.actionSource?.dataset.armyFamily as ArmyFamily | undefined;
         if (family && ['all', 'elixir', 'dark', 'siege', 'spells'].includes(family))
           this.armyFilter = { query: '', show: 'all', family };
@@ -3010,9 +3023,25 @@ export class HUD {
       case 'army-share':
         void this.shareArmy(arg === 'current' ? undefined : Number(arg));
         break;
+      case 'preset-jump': {
+        if (this.panel !== 'army-presets') break;
+        const target = this.modalEl.querySelector<HTMLElement>(arg === 'current' ? '#quick-current' : arg === 'shared' ? '#quick-shared' : `[data-preset-slot="${arg}"]`);
+        target?.scrollIntoView({ block: 'start' });
+        target?.querySelector<HTMLElement>('[data-quick-heading]')?.focus({ preventScroll: true });
+        break;
+      }
+      case 'army-code-clear':
+        this.sharedArmyCode = '';
+        this.sharedArmyCopy = false;
+        this.patchSharedArmyPreview();
+        this.modalEl.querySelector<HTMLInputElement>('#army-code')?.focus({ preventScroll: true });
+        break;
       case 'army-import': {
         const code = armyFromLink(this.sharedArmyCode) ?? this.sharedArmyCode.trim();
-        if (m.useSharedArmy(code)) this.sharedArmyCode = '';
+        if (m.useSharedArmy(code)) {
+          this.sharedArmyCode = '';
+          this.sharedArmyCopy = false;
+        }
         this.render();
         break;
       }
@@ -7322,13 +7351,13 @@ export class HUD {
       .map((k) => stack(k, SPELLS[k].name, spells[k], levels?.spellLevels[k]))
       .join('')}</div>`;
   }
-  private castleComposition(castle?: ArmyRecipe['castle']) {
+  private castleComposition(castle?: ArmyRecipe['castle'], named = false) {
     if (!castle || (!castle.troops.length && !castle.spells.length)) return '';
     const army = emptyArmy(),
       spells = emptySpells();
     for (const [kind, count] of castle.troops) army[kind] += count;
     for (const [kind, count] of castle.spells) spells[kind] += count;
-    return `<details class="recipe-castle"><summary>${icon('ChevronRight', 15)} ${icon('Castle', 15)} Clan Castle · not used here</summary>${this.composition(army, spells)}</details>`;
+    return `<details class="recipe-castle"><summary${named ? ' id="quick-castle-summary"' : ''}>${icon('ChevronRight', 15)} ${icon('Castle', 15)} Clan Castle · not used here</summary>${named ? this.quickArmyComposition(army, spells, 'castle') : this.composition(army, spells)}</details>`;
   }
   /** A Quick army's heroes, items and pets, and what loading it here would change. */
   private presetHeroes(preset: ArmyPreset, note = 'When used here:') {
@@ -7345,30 +7374,60 @@ export class HUD {
       .join(' · ');
     return `<p class="preset-heroes">${icon('ShieldCheck', 14)} ${heroes}</p>${plan.changes.length ? `<p class="preset-empty">${note} ${plan.changes.map(html).join(' · ')}.</p>` : ''}`;
   }
+  /** Visible names and separate housing families, without changing recipe or battle-log cards. */
+  private quickArmyComposition(army: Army, spells: SpellBook, key: string) {
+    const tile = (kind: ResearchKind, count: number) => {
+      const name = isSpellKind(kind) ? SPELLS[kind].name : TROOPS[kind].name;
+      return `<span data-composition-kind="${kind}" role="listitem" title="${html(name)}" aria-label="${count} ${html(name)}"><img src="${hudAsset(kind)}" alt=""><b>×${n(count)}</b><small>${html(name)}</small></span>`;
+    };
+    const heading = key === 'shared' || key === 'castle' ? 'h5' : 'h4';
+    const group = (name: string, family: string, kinds: ResearchKind[]) => kinds.length
+      ? `<div class="quick-composition-group"><${heading}>${name} · ${family === 'siege' ? `${presetSiege(army)} siege` : `${kinds.length} ${kinds.length === 1 ? 'type' : 'types'}`}${kinds.length > 4 ? ' · Scroll to see all' : ''}</${heading}><div class="composition quick-composition-strip" data-composition-family="${family}" role="list" aria-label="${name} in composition" id="quick-composition-${key}-${family}" tabindex="0">${kinds.map((kind) => tile(kind, isSpellKind(kind) ? spells[kind] : army[kind])).join('')}</div></div>`
+      : '';
+    return `<div class="quick-composition">${group('Troops', 'troops', TROOP_ORDER.filter(k => !isSiege(k) && army[k]))}${group('Spells', 'spells', SPELL_ORDER.filter(k => spells[k]))}${group('Siege machines', 'siege', TROOP_ORDER.filter(k => isSiege(k) && army[k]))}</div>`;
+  }
+  private quickCapacity(army: Army, spells: SpellBook) {
+    return `<div class="quick-capacities">${quickArmyCapacity(this.model, army, spells).map((v) =>
+      `<div class="quick-capacity" data-quick-capacity="${v.kind}" data-capacity-state="${v.state}" data-amount="${v.amount}" data-limit="${v.limit}"><small>${v.label}</small><b>${n(v.amount)} / ${n(v.limit)}</b><span class="quick-capacity-meter" aria-hidden="true"><i style="width:${v.percent}%"></i></span>${v.state === 'over-capacity' ? '<small class="quick-capacity-note">Above capacity</small>' : v.state === 'unavailable' ? '<small class="quick-capacity-note">Unavailable</small>' : ''}</div>`).join('')}</div>`;
+  }
   private armyPresets() {
     const m = this.model;
-    return `<div class="modal-body preset-body">${this.presetTabs()}<div id="preset-panel-${this.panel}" role="tabpanel" aria-labelledby="preset-tab-${this.panel}"><p class="preset-current">Current army: <b>${m.armySize}/${m.capacity}</b> troop spaces · <b>${m.spellHousing}/${m.spellCapacity}</b> spell spaces</p>${[
-      0, 1, 2,
-    ]
-      .map((slot) => {
-        const p = m.state.armyPresets?.[slot] ?? null;
-        // A draft belongs to these contents; an overwrite or Undo restores the saved name.
-        if (this.presetNames.get(slot)?.preset !== p) this.presetNames.delete(slot);
-        const issue = p ? m.armyPreparationIssue(p.army, p.spells) : null;
-        return `<article class="preset-card"><div class="preset-title"><span class="preset-number">${slot + 1}</span><label for="preset-name-${slot}">Army name<input id="preset-name-${slot}" maxlength="32" value="${html(this.presetNames.get(slot)?.name ?? p?.name ?? `Army ${slot + 1}`)}"></label><small>${p ? `${armySpace(p.army)} troop · ${spellSpace(p.spells)} spell spaces${presetSiege(p.army) ? ` · ${presetSiege(p.army)} siege` : ''}` : 'Empty slot'}</small></div>${p ? this.composition(p.army, p.spells) : '<p class="preset-empty">Build an army in the Army drawer, then save it here.</p>'}${p?.heroes?.length ? this.presetHeroes(p) : ''}<div class="preset-actions">${button(`preset-save:${slot}`, `${icon('Save', 16)} ${p ? 'Save current army' : 'Save army'}`, 'game-btn stone', m.canSaveArmyPreset ? '' : 'disabled')}${m.canUndoSlot('preset', slot) ? button(`preset-undo:${slot}`, `${icon('RotateCcw', 16)} Undo save`, 'game-btn stone') : ''}${button(`army-share:${slot}`, `${icon('Upload', 16)} Share`, 'game-btn stone', p ? '' : 'disabled')}${button(`preset-load:${slot}`, `${icon('Check', 16)} ${issue ? 'Cannot use army' : 'Use army'}`, 'game-btn green', p && !issue ? '' : 'disabled')}</div>${issue ? `<p class="preset-empty">${issue}</p>` : ''}</article>`;
-      })
-      .join(
-        '',
-      )}<div class="preset-actions">${button('army-share:current', `${icon('Upload', 16)} Share current army`, 'game-btn stone', m.canSaveArmyPreset ? '' : 'disabled')}${button('army', `${icon('Swords', 17)} Edit current army`, 'game-btn blue')}</div><section class="layout-import army-import"><h3>${icon('Download', 18)} Shared army</h3><label for="army-code">Army link</label><input id="army-code" inputmode="url" autocomplete="off" spellcheck="false" maxlength="8192" placeholder="Paste a Crown &amp; Clan or Clash army link" value="${html(this.sharedArmyCode)}"><div class="army-import-preview" aria-live="polite">${this.sharedArmyPreview()}</div></section></div></div>`;
+    const canSave = m.canSaveArmyPreset;
+    const current = m.currentArmyComposition('Current army');
+    const shareCurrent = !!m.armyShareCode();
+    const currentIssue = m.armyPreparationIssue(current.army, current.spells);
+    const jump = (target: string, label: string, description: string) =>
+      button(`preset-jump:${target}`, label, 'game-btn stone', `aria-label="${description}"`);
+    const nav = `<div class="quick-army-nav">${this.presetTabs()}<nav class="quick-army-jump" aria-label="Quick army sections">${jump('current', 'Current', 'Go to current army')}${[0, 1, 2].map(slot => jump(String(slot), String(slot + 1), `Go to army slot ${slot + 1}`)).join('')}${jump('shared', 'Link', 'Go to shared army link')}</nav></div>`;
+    const overview = `<section class="preset-current quick-current" id="quick-current"><h3 id="quick-current-heading" data-quick-heading tabindex="-1">Current army</h3>${this.quickCapacity(current.army, current.spells)}<p class="quick-current-note">${canSave ? 'Save the prepared troops, spells and selected heroes. Research levels and queued preparation are not included.' : 'Add troops or a Siege Machine before saving or sharing an army.'}</p>${currentIssue ? `<p class="quick-status-message bad">${html(currentIssue)}</p>` : ''}${m.queuedSize || m.queuedSpellHousing ? `<p class="quick-current-note">Not saved: ${n(m.queuedSize)} queued troop spaces · ${n(m.queuedSpellHousing)} queued spell spaces.</p>` : ''}<div class="preset-actions quick-current-actions">${button('army-share:current', `${icon('Upload', 16)} Share current army`, 'game-btn stone', `${shareCurrent ? '' : 'disabled'} title="${shareCurrent ? 'Share the prepared army and hero lineup' : canSave ? 'This composition cannot be encoded as a link' : 'Add troops or a Siege Machine first'}"`)}${button('army', `${icon('Swords', 17)} Edit current army`, 'game-btn blue')}</div>${m.armySize || m.siegeCount || m.spellCount ? `<details class="quick-current-composition" id="quick-current-composition" ${this.quickArmyOpenCurrent ? 'open' : ''}><summary id="quick-current-composition-summary">${icon('ChevronRight', 16)} View current composition</summary>${this.quickArmyComposition(current.army, current.spells, 'current')}${current.heroes?.length ? this.presetHeroes(current, 'If loaded:') : ''}</details>` : ''}</section>`;
+    const slots = [0, 1, 2].map(slot => {
+      const view = quickArmySlot(m, slot), p = view.preset;
+      // A draft belongs to these contents; an overwrite or Undo restores the saved name.
+      if (this.presetNames.get(slot)?.preset !== p) this.presetNames.delete(slot);
+      const name = this.presetNames.get(slot)?.name ?? p?.name ?? `Army ${slot + 1}`;
+      const title = p ? `Slot ${slot + 1} · ${view.label}` : `Slot ${slot + 1} · Empty`;
+      const saveReason = canSave ? p ? 'Replace this saved slot with the prepared army' : 'Save the prepared army to this slot' : 'Add troops or a Siege Machine to the current army first';
+      return `<article class="preset-card quick-preset-card" data-preset-slot="${slot}" data-preset-state="${view.state}" aria-labelledby="quick-slot-heading-${slot}"><h3 class="quick-slot-heading" id="quick-slot-heading-${slot}" tabindex="-1" data-quick-heading>${html(title)}</h3><div class="preset-title"><span class="preset-number" aria-hidden="true">${slot + 1}</span><label for="preset-name-${slot}">Army name<input id="preset-name-${slot}" maxlength="32" autocomplete="off" aria-describedby="preset-name-note-${slot}" value="${html(name)}"></label></div><p class="quick-name-note" id="preset-name-note-${slot}" data-preset-name-note>${html(quickArmyNameNote(slot, p, name))}</p>${p ? this.quickCapacity(p.army, p.spells) : ''}${view.issue ? `<p class="quick-status-message bad">${html(view.issue)}</p>` : ''}<div class="preset-actions quick-slot-actions">${button(`preset-save:${slot}`, `${icon('Save', 16)} ${p ? 'Save current army' : 'Save army'}`, 'game-btn stone', `${canSave ? '' : 'disabled'} title="${html(saveReason)}" aria-description="${html(saveReason)}"`)}${button(`preset-load:${slot}`, `${icon('Check', 16)} ${view.issue ? 'Cannot use army' : 'Use army'}`, 'game-btn green', `${p && !view.issue ? '' : 'disabled'} aria-description="${html(view.issue ?? (p ? 'Replace the current prepared army and apply saved heroes' : 'Save an army in this slot first'))}"`)}${button(`army-share:${slot}`, `${icon('Upload', 16)} Share`, 'game-btn stone', `${view.share ? '' : 'disabled'} title="${view.share ? 'Share this saved army' : p ? 'This composition cannot be encoded as a link' : 'Save an army first'}"`)}${view.undo ? button(`preset-undo:${slot}`, `${icon('RotateCcw', 16)} Undo save`, 'game-btn stone', 'title="Restore the previous saved army"') : ''}</div>${p ? this.quickArmyComposition(p.army, p.spells, String(slot)) : '<p class="preset-empty">Build a composition in the Army drawer, then save it here.</p>'}${p?.heroes?.length ? this.presetHeroes(p) : ''}</article>`;
+    }).join('');
+    return `${nav}<div class="modal-body preset-body quick-armies-body"><div id="preset-panel-${this.panel}" role="tabpanel" aria-labelledby="preset-tab-${this.panel}">${overview}${slots}<section class="layout-import army-import" id="quick-shared"><h3 id="quick-shared-heading" tabindex="-1" data-quick-heading>${icon('Download', 18)} Shared army</h3><p class="quick-current-note" data-army-link-hint>${this.sharedArmyCopy ? 'Link ready to copy. Select the field to copy it manually.' : 'Paste an army link or code to preview it before replacing your current army.'}</p><label for="army-code">Army link</label><div class="quick-link-field"><input id="army-code" inputmode="url" autocomplete="off" spellcheck="false" maxlength="8192" placeholder="Paste a Crown &amp; Clan or Clash army link" value="${html(this.sharedArmyCode)}">${button('army-code-clear', 'Clear link', 'game-btn stone', this.sharedArmyCode ? '' : 'disabled')}</div><div class="army-import-preview" aria-live="polite">${this.sharedArmyPreview()}</div></section></div></div>`;
+  }
+  private patchSharedArmyPreview() {
+    const field = this.modalEl.querySelector<HTMLInputElement>('#army-code');
+    if (field && field.value !== this.sharedArmyCode) field.value = this.sharedArmyCode;
+    const clear = this.modalEl.querySelector<HTMLButtonElement>('[data-action="army-code-clear"]');
+    if (clear) clear.disabled = !this.sharedArmyCode;
+    setText(this.modalEl.querySelector('[data-army-link-hint]'), this.sharedArmyCopy ? 'Link ready to copy. Select the field to copy it manually.' : 'Paste an army link or code to preview it before replacing your current army.');
+    const preview = this.modalEl.querySelector('.army-import-preview');
+    if (preview) preview.innerHTML = this.sharedArmyPreview();
   }
   private sharedArmyPreview() {
     const code = armyFromLink(this.sharedArmyCode) ?? this.sharedArmyCode.trim(),
       decoded = code ? decodeSharedArmy(code) : null,
       preset = decoded?.preset;
     if (!preset)
-      return `<p class="layout-import-summary${code ? ' bad' : ''}">${code ? 'This army link is damaged or unsupported.' : 'Preview an army link here before using it.'}</p>`;
+      return `<p class="layout-import-summary${code ? ' bad' : ''}" data-army-import-state="${code ? 'invalid' : 'empty'}">${code ? 'This army link is damaged or unsupported.' : 'Preview an army link here before using it.'}</p>`;
     const issue = this.model.armyPreparationIssue(preset.army, preset.spells);
-    return `<h4>${html(preset.name)}</h4><p class="layout-import-summary">${armySpace(preset.army)} troop spaces · ${spellSpace(preset.spells)} spell spaces${presetSiege(preset.army) ? ` · ${presetSiege(preset.army)} siege` : ''}</p>${this.composition(preset.army, preset.spells)}${preset.heroes?.length ? this.presetHeroes(preset) : ''}${this.castleComposition(decoded?.castle)}${decoded!.notes.length ? `<p class="preset-empty army-import-notes">${decoded!.notes.map(html).join(' · ')}.</p>` : ''}${issue ? `<p class="layout-import-summary bad">${html(issue)}</p>` : ''}${button('army-import', `${icon('Check', 16)} Use shared army`, 'game-btn green', issue ? 'disabled' : '')}`;
+    return `<div class="quick-shared-result" data-army-import-state="${issue ? 'blocked' : 'ready'}"><h4>${html(preset.name)}</h4><p class="layout-import-summary">${armySpace(preset.army)} troop spaces · ${spellSpace(preset.spells)} spell spaces${presetSiege(preset.army) ? ` · ${presetSiege(preset.army)} siege` : ''}</p>${this.quickCapacity(preset.army, preset.spells)}${issue ? `<p class="layout-import-summary bad">${html(issue)}</p>` : '<p class="quick-status-message">Ready to use. This replaces your current prepared army.</p>'}${button('army-import', `${icon('Check', 16)} Use shared army`, 'game-btn green', issue ? 'disabled' : '')}${this.quickArmyComposition(preset.army, preset.spells, 'shared')}${preset.heroes?.length ? this.presetHeroes(preset) : ''}${this.castleComposition(decoded?.castle, true)}${decoded!.notes.length ? `<p class="preset-empty army-import-notes">${decoded!.notes.map(html).join(' · ')}.</p>` : ''}</div>`;
   }
   private async shareArmy(slot?: number) {
     const code = this.model.armyShareCode(slot);
@@ -7390,6 +7449,7 @@ export class HUD {
       // A browser may refuse both APIs; retain the selectable manual-copy fallback.
     }
     this.sharedArmyCode = link;
+    this.sharedArmyCopy = true;
     this.render();
     const field = this.root.querySelector<HTMLInputElement>('#army-code');
     field?.focus();
@@ -7398,6 +7458,7 @@ export class HUD {
   }
   receiveArmy(code: string) {
     this.sharedArmyCode = code;
+    this.sharedArmyCopy = false;
     if (this.model.battle) {
       this.model.notify('Shared army ready. Return home and open Quick armies to use it.');
       return;

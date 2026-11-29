@@ -32,7 +32,7 @@ unverified native screen is described as an exact match.
 | 13 | Laboratory | Complete |
 | 14 | Troop details | Complete |
 | 15 | Spell details | Complete |
-| 16 | Quick armies | Pending |
+| 16 | Quick armies | Complete |
 | 17 | Cookbook | Pending |
 | 18 | Recipe confirmation | Pending |
 | 19 | Defense merge details | Pending |
@@ -857,4 +857,55 @@ Exact original-client visual and text parity remains unverified.
 
 Commit: `Refine spell details, source effects and research navigation`.
 
-**Next:** 16 — Quick armies.
+## 16 — Quick armies
+
+The three saved slots now disclose their live state: empty, ready to use,
+matching the prepared troops and spells, or blocked by the village's
+actual preparation requirements. Each shows weighted troop and spell
+housing separately from siege reserves, compared with the current
+village's capacities. The current-army overview uses the same snapshot
+that Save and Share use; queued preparation and research levels are
+explicitly excluded. Spell-only/empty preparation explains why Save and
+Share are unavailable. Share requires an encodable composition, not
+merely an occupied slot.
+
+- The current army, all three slots, and shared link have fixed section
+  jumps alongside Quick armies/Cookbook tabs. Each jump focuses the
+  intended heading; Close, tabs, jump controls, name fields, disclosure
+  summaries and action buttons have at least 44-pixel targets.
+- Name drafts explain that Save current army replaces the saved
+  composition, rather than renaming it in isolation. Save, Use, Share
+  and Undo remain separate actions above the preview. Undo restores
+  the previous saved name and composition; unrelated drafts remain.
+  Edit current army returns to the originating Army catalog and filters.
+- Prepared and saved compositions show visible names and counts in
+  separate troop, spell and siege strips, with keyboard/touch scrolling
+  for long rosters. Hero equipment, pet and substitution notes are
+  retained. Current composition can be expanded without losing its
+  disclosure state during refreshes.
+- Shared links show empty, damaged, ready or blocked states, actual
+  capacity checks, and a clear replacement explanation. Clear link
+  restores the field and focus without changing the army. When sharing
+  APIs fail, the manual-copy message and selected link remain visible.
+  Original-code Clan Castle exclusions retain their disclosure and
+  now include visible unit names.
+
+**Verified:** the baseline and final sweep covered 30 presentations
+(six saved/current/import states, five viewport sizes), 90 slot
+observations and 575 before / 780 final control observations. The
+30 undersized Close observations fell to zero; all final controls
+fit and remained reachable and no slot/body overflow was observed,
+including a dense 70-type composition. The three-slot action sweep
+saved, overwrote, undid, equipped and shared each slot, verifying
+names and the encoded model counts. Browser tests cover invalid and
+blocked links, native Castle previews, share-sheet/clipboard fallback,
+reload, safe areas, draft retention, keyboard tabs and blocked
+preparation during facility progression. 32 distinct focused browser
+cases and 112 unit tests passed. Evidence is in `output/ui-page-iterations/16-quick-armies/`.
+No gameplay, payment, save-format or share-format rules were changed;
+the production build was not rerun. Exact original-client visual
+and text parity remains unverified.
+
+Commit: `Refine Quick armies slots, capacity feedback and sharing navigation`.
+
+**Next:** 17 — Cookbook.
