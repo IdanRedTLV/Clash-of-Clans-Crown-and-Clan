@@ -2212,12 +2212,27 @@ export class GameModel {
       return false;
     }
     if (this.state[quote.resource] < quote.cost) {
+      // A gem confirmation must still pay for the same valid pair. Do not
+      // charge for a different pair or for work that became unavailable.
+      const lockedInputs = inputs.map((input) => input.id);
       this.lacking(
         quote.resource,
         quote.cost,
         `You need ${quote.cost.toLocaleString()} ${quote.resource}.`,
         () => {
-          this.merge(result, anchor, reviewed);
+          this.merge(result, anchor, lockedInputs);
+        },
+        () => {
+          const current = this.mergeCandidates(result, anchor, lockedInputs);
+          return (
+            current.issue ??
+            (this.busy >= this.builders
+              ? 'All builders are busy.'
+              : this.state[quote.resource] < quote.cost &&
+                  quote.cost > this.resourceCap(quote.resource)
+                ? 'Storage cannot hold the full merge cost.'
+                : null)
+          );
         },
       );
       return false;

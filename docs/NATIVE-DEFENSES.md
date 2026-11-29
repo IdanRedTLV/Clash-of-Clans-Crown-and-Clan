@@ -121,6 +121,9 @@ Bombs and Giant Bombs push troops of ≤ 3 housing by `Pushback` (1 tile).
   The Shop merge details present these exact model requirements, distinct
   owned candidates, occupied and allowed result counts, funding and builder
   availability, and level-one result stats. See [iteration 19](UI-PAGE-ITERATIONS.md#19--defense-merge-details).
+  The review retains ordered input IDs and the actual result tile through
+  cancellation and resource confirmation. A gem offer rechecks these inputs,
+  the builder and storage before charging; see [iteration 20](UI-PAGE-ITERATIONS.md#20--defense-merge-review).
 - **Gear-ups.** One Cannon (level 7+), Archer Tower (10+) and Mortar (8+) can gear up for
   1 M / 3 M / 6 M Gold and 2/7/14 days (client `GearUp*`, `<Name>_gearup` limit 1). This village
   has no Builder Base, so the Master Builder prerequisite (Double Cannon 4, BB Archer Tower 6,

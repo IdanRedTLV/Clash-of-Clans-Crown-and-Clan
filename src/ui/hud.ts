@@ -30,6 +30,7 @@ import { quickArmyCapacity, quickArmySlot, quickArmyNameNote } from './quick-arm
 import { COOKBOOK_FILTERS, cookbookMatches, cookbookRecipeView, type CookbookFilter } from './cookbook';
 import { recipeReviewView } from './recipe-review';
 import { mergeDetailsView, mergeFundingView } from './merge-details';
+import { createMergeReview, mergeReviewView, type PendingMergeReview } from './merge-review';
 import type { PresetHero } from '../game/army';
 import { rageModifiers } from '../game/native-rage';
 import { isSiege, superOriginal, superMinimum, superLicence } from '../game/special-troops';
@@ -430,14 +431,15 @@ const PANEL_DETAIL_LINKS: Partial<Record<NonNullable<Panel>, readonly NonNullabl
   'trader-equipment': ['trader', 'blacksmith'],
   'merge-details': ['progression'],
 };
-// A paid merge consumes its reviewed inputs and returns to the map; it is
-// deliberately not a resumable detail screen.
+// Unanswered or failed resource offers can return to the originating review.
+// A completed merge bypasses this return so the newly built defense stays selected.
 const SHORTFALL_RETURN_PANELS = new Set<NonNullable<Panel>>([
   'info',
   'research',
   'heroes',
   'pets',
   'crafting',
+  'merge-confirm',
 ]);
 const n = (v: number) => Math.floor(v).toLocaleString('en-US');
 /** A guide step's words: the client's <cRRGGBB>…</c> colours as spans, everything else text. */
@@ -1969,6 +1971,14 @@ export class HUD {
           this.model.state.buildings.some((building) => building.id === previous.selected))
       ) {
         this.restorePanel(previous);
+        if (
+          previous.panel === 'merge-confirm' &&
+          (!this.modalEl.contains(document.activeElement) ||
+            !this.modalEl.querySelector('[data-action="merge-confirm"]:enabled'))
+        )
+          this.modalEl
+            .querySelector<HTMLElement>('[data-action="merge-cancel"]')
+            ?.focus({ preventScroll: true });
         return;
       }
     }
@@ -2301,7 +2311,12 @@ export class HUD {
         break;
       }
       case 'shortfall-buy': {
+        const mergeReview = this.shortfallReturn?.panel === 'merge-confirm' && this.pendingMerge;
         const bought = m.buyShortfall();
+        if (bought && mergeReview) {
+          this.finishMergeReview();
+          break;
+        }
         this.closePanel();
         // A bought building or decoration is in hand: the village needs to be clear to place it.
         if (bought && (m.placement || m.decorationPlacement)) {
@@ -2349,9 +2364,9 @@ export class HUD {
         if (m.battle || !isMergedKind(kind as BuildingKind)) break;
         const result = kind as MergedKind;
         const anchor = Number(id);
-        const { inputs } = m.mergeCandidates(result, anchor);
-        if (!inputs?.some((input) => input.id === anchor)) break;
-        this.pendingMerge = { result, anchor, inputs: inputs.map((input) => input.id) };
+        const review = createMergeReview(m, result, anchor);
+        if (!review) break;
+        this.pendingMerge = review;
         this.show('merge-confirm');
         break;
       }
@@ -2361,11 +2376,12 @@ export class HUD {
       case 'merge-confirm': {
         const pending = this.pendingMerge;
         if (this.panel !== 'merge-confirm' || !pending) break;
-        if (m.merge(pending.result, pending.anchor, pending.inputs)) {
-          this.pendingMerge = undefined;
-          this.closePanel();
-          this.audio.play('build');
+        if (mergeReviewView(m, pending).issue) {
+          this.render();
+          break;
         }
+        if (m.merge(pending.result, pending.anchor, pending.inputs)) this.finishMergeReview();
+        else if (this.panel === 'merge-confirm') this.render();
         break;
       }
       case 'guardian-next': {
@@ -4300,6 +4316,14 @@ export class HUD {
     } else if (focused && active && !active.isConnected && (this.panel || !this.scene.uiBlocked)) {
       // The focused control (or text field, with its caret) was rebuilt: focus its replacement.
       restoreFocusMark(focused);
+      if (
+        this.panel === 'merge-confirm' &&
+        focused.action === 'merge-confirm' &&
+        !this.modalEl.querySelector('[data-action="merge-confirm"]:enabled')
+      )
+        this.modalEl
+          .querySelector<HTMLElement>('[data-action="merge-cancel"]')
+          ?.focus({ preventScroll: true });
       if (this.panel === 'buildings' && document.activeElement?.matches('.building-list-item'))
         document.activeElement.scrollIntoView({ block: 'nearest' });
       if (this.panel === 'builders' && active.closest('.builder-menu')) {
@@ -4889,7 +4913,7 @@ export class HUD {
     }`;
   }
   private inspectedMerge: MergedKind = 'ricochetcannon';
-  private pendingMerge?: { result: MergedKind; anchor: number; inputs: number[] };
+  private pendingMerge?: PendingMergeReview;
   private mergeFundingText(view: ReturnType<typeof mergeFundingView>) {
     return view.state === 'ready'
       ? 'Required resources are available.'
@@ -4936,29 +4960,105 @@ export class HUD {
     const stats = statRows(preview, 1, Math.max(m.townhallLevel, quote.townhall));
     return `<div class="modal-body merge-details-body"><div class="merge-details-heading"><img src="${hudAsset(kind, 1)}" alt=""><div><h2>${html(BUILDINGS[kind].name)}</h2><p>Requires Town Hall ${quote.townhall} · Yours: ${m.townhallLevel}</p><p>${view.completed} completed · ${view.constructing} under construction · ${view.count}/${view.limit} placed</p><p>Combine two completed defenses into one. Both inputs are permanently consumed when the merge starts.</p></div></div><h3>Required defenses</h3><ul class="merge-details-inputs">${requirements}</ul><p class="merge-details-status" role="status" data-merge-readiness="${issue ? 'blocked' : view.freeBuilders ? 'ready' : 'busy'}">${html(issue ?? (view.freeBuilders ? 'Both defenses are ready to merge.' : 'Both defenses are ready. All builders are busy.'))}</p><section class="merge-details-quote"><h3>Merge requirements</h3><div class="merge-quote-grid"><div><small>Cost</small><b>${resource(quote.resource)} ${n(quote.cost)} ${funding.currency}</b></div><div><small>Construction time</small><b>${time(quote.seconds)}</b></div><div><small>Builder needed</small><b>1 · ${view.freeBuilders} of ${m.builders} free</b></div></div><div class="merge-funding" data-merge-funding="${funding.state}"><p>Available ${funding.currency}: <b data-merge-balance>${n(funding.balance)}</b> · Storage: <b data-merge-storage>${n(funding.capacity)}</b></p><small data-merge-funding-note>${html(this.mergeFundingText(funding))}</small></div></section><section class="merge-result-preview"><h3>Result · Level 1</h3><p>Preview of the completed merged defense.</p><dl class="merge-result-stats">${stats.map(([glyph, label, value]) => `<div><dt>${icon(glyph, 15)} ${html(label)}</dt><dd>${html(value)}</dd></div>`).join('')}</dl></section></div><footer class="merge-details-footer"><div class="confirm-actions merge-details-actions">${button('close', 'Back to Shop', 'game-btn stone')}${inputs?.length ? button(`select-building:${inputs[0].id}`, 'Locate defense', 'game-btn blue', 'aria-description="Locate the first eligible merge input in the village"') : button('progression', 'Town Hall progression', 'game-btn blue')}</div></footer>`;
   }
+  private focusMergeContext(action?: string) {
+    const source = action
+      ? this.contextEl.querySelector<HTMLElement>(`[data-action="${action}"]:enabled`)
+      : null;
+    (
+      source ??
+      this.contextEl.querySelector<HTMLElement>('[data-action="info"]') ??
+      document.getElementById('game')
+    )?.focus({ preventScroll: true });
+  }
   private cancelMergePreview() {
     const pending = this.pendingMerge;
     this.pendingMerge = undefined;
     this.closePanel();
     if (!pending) return;
     const anchor = this.model.state.buildings.find(({ id }) => id === pending.anchor);
-    if (!anchor) return;
-    this.model.selected = anchor.id;
+    this.model.selected = anchor?.id ?? null;
     this.render();
-    this.contextEl
-      .querySelector<HTMLElement>(`[data-action="merge:${pending.result}.${anchor.id}"]`)
-      ?.focus({ preventScroll: true });
+    this.focusMergeContext(anchor ? `merge:${pending.result}.${anchor.id}` : undefined);
+  }
+  private finishMergeReview() {
+    this.pendingMerge = undefined;
+    this.shortfallReturn = undefined;
+    this.closePanel();
+    this.focusMergeContext();
+    this.audio.play('build');
+  }
+  private mergeReviewStatus(view: ReturnType<typeof mergeReviewView>) {
+    return (
+      view.issue ??
+      (view.state === 'short'
+        ? 'Review the missing resources before starting.'
+        : 'Ready to start. Both defenses will be consumed.')
+    );
+  }
+  private mergeReviewFundingText(view: ReturnType<typeof mergeReviewView>) {
+    const { funding, gems, gemsAvailable } = view;
+    if (funding.state === 'storage')
+      return `Storage cannot hold the full cost. Upgrade ${funding.currency} storage first.`;
+    if (funding.state === 'ready')
+      return `After starting: ${n(funding.balance - view.quote.cost)} ${funding.currency} remaining.`;
+    return `Need ${n(funding.missing)} more ${funding.currency}. Estimated ${n(gems)} gems; you have ${n(gemsAvailable)}.${gemsAvailable < gems ? ' Not enough gems for this estimate.' : ''} No resources are charged until you confirm the separate offer.`;
+  }
+  private patchMergeReview() {
+    const pending = this.pendingMerge;
+    const card = this.modalEl.querySelector<HTMLElement>('[data-merge-review-funding]');
+    if (!pending || !card) return;
+    const view = mergeReviewView(this.model, pending);
+    card.dataset.mergeFunding = view.funding.state;
+    setText(card.querySelector('[data-merge-balance]'), n(view.funding.balance));
+    setText(card.querySelector('[data-merge-storage]'), n(view.funding.capacity));
+    setText(card.querySelector('[data-merge-funding-note]'), this.mergeReviewFundingText(view));
+    setText(
+      this.modalEl.querySelector('[data-merge-review-builders]'),
+      `1 · ${view.freeBuilders} of ${this.model.builders} free`,
+    );
+    const status = this.modalEl.querySelector<HTMLElement>('[data-merge-review-state]');
+    if (status) {
+      status.dataset.mergeReviewState = view.state;
+      setText(status, this.mergeReviewStatus(view));
+    }
+    const action = this.modalEl.querySelector<HTMLButtonElement>('[data-action="merge-confirm"]');
+    if (action) {
+      const focused = document.activeElement === action;
+      setText(action, view.action);
+      action.disabled = !!view.issue;
+      action.classList.toggle('green', view.state === 'ready');
+      action.classList.toggle('blue', view.state === 'short');
+      action.classList.toggle('stone', view.state === 'blocked');
+      if (action.getAttribute('aria-description') !== this.mergeReviewStatus(view))
+        action.setAttribute('aria-description', this.mergeReviewStatus(view));
+      if (focused && action.disabled)
+        this.modalEl
+          .querySelector<HTMLElement>('[data-action="merge-cancel"]')
+          ?.focus({ preventScroll: true });
+    }
   }
   private mergePreview() {
     const pending = this.pendingMerge;
     if (!pending) return '';
-    const m = this.model;
+    const m = this.model,
+      view = mergeReviewView(m, pending);
+    const { quote, funding, site, previousSite } = view;
     const name = BUILDINGS[pending.result].name;
-    const { inputs, issue } = m.mergeCandidates(pending.result, pending.anchor, pending.inputs);
-    const quote = mergeQuote(pending.result);
-    const unavailable = issue ?? (m.busy >= m.builders ? 'All builders are busy.' : '');
-    const site = inputs?.[0];
-    return `<div class="modal-body confirm-body"><h2>${name}</h2><p>Starting this merge permanently consumes both defenses.${site ? ` The new defense will be built at tile ${site.x}, ${site.y}.` : ''}</p><ul class="merge-components">${(inputs ?? []).map((b) => `<li>${b.id === pending.anchor ? 'Selected' : 'Partner'} · Level ${b.level} ${BUILDINGS[b.kind].name} · Tile ${b.x}, ${b.y}</li>`).join('')}</ul><p class="merge-quote">${resource(quote.resource)} ${n(quote.cost)} · ${time(quote.seconds)} · One builder</p>${unavailable ? `<p role="status">${html(unavailable)}</p>` : ''}<div class="confirm-actions">${button('merge-cancel', 'Cancel', 'game-btn stone')}${button('merge-confirm', 'Start merge', 'game-btn green', unavailable ? 'disabled' : '')}</div></div>`;
+    const components = view.rows
+      .map((row) => {
+        const b = row.display,
+          req = row.requirement;
+        const kind = b?.kind ?? req.kind,
+          level = b?.level ?? req.level;
+        return `<li data-merge-review-input="${row.id ?? ''}" data-input-status="${row.eligible ? 'ready' : 'blocked'}"><div class="merge-review-input-head"><img src="${hudAsset(kind, level)}" alt=""><div><small>${row.selected ? 'Selected defense' : 'Partner defense'}</small><h3>${html(BUILDINGS[kind].name)}</h3><p>Level ${level} · ${(b?.geared ?? req.geared) ? 'Geared-up' : 'Standard (not geared-up)'}</p></div></div><p>${b ? `Tile ${b.x}, ${b.y}` : 'Tile unavailable'}${row.site ? ' · Result site' : ''}</p><strong>${html(row.notes.join(' · '))}</strong></li>`;
+      })
+      .join('');
+    const location = site
+      ? `The new defense will be built at tile ${site.x}, ${site.y}.`
+      : previousSite
+        ? `Previously reviewed site: tile ${previousSite.x}, ${previousSite.y}. This review cannot start yet.`
+        : 'This review cannot start yet.';
+    return `<div class="modal-body merge-review-body"><div class="merge-review-heading"><img src="${hudAsset(pending.result, 1)}" alt=""><div><h2>${html(name)}</h2><p>Result · Level 1 · ${view.resultCount}/${view.limit} placed</p><p>Requires Town Hall ${quote.townhall} · Yours: ${m.townhallLevel}</p></div></div><div class="merge-review-warning"><strong>${icon('TriangleAlert', 17)} Permanent merge</strong><p>Both reviewed defenses will be permanently consumed when construction starts. This cannot be undone.</p><p data-merge-review-site>${html(location)}</p></div><h3>Defenses to merge</h3><ul class="merge-components">${components}</ul><section class="merge-review-quote"><h3>Construction requirements</h3><div class="merge-quote-grid"><div><small>Cost</small><b>${resource(quote.resource)} ${n(quote.cost)} ${funding.currency}</b></div><div><small>Construction time</small><b>${time(quote.seconds)}</b></div><div><small>Builder needed</small><b data-merge-review-builders>1 · ${view.freeBuilders} of ${m.builders} free</b></div></div><div class="merge-funding" data-merge-review-funding data-merge-funding="${funding.state}"><p>Available ${funding.currency}: <b data-merge-balance>${n(funding.balance)}</b> · Storage: <b data-merge-storage>${n(funding.capacity)}</b></p><small data-merge-funding-note>${html(this.mergeReviewFundingText(view))}</small></div></section></div><footer class="merge-review-footer"><p role="status" data-merge-review-state="${view.state}">${html(this.mergeReviewStatus(view))}</p><div class="confirm-actions merge-review-actions">${button('merge-cancel', 'Cancel', 'game-btn stone')}${button('merge-confirm', html(view.action), `game-btn ${view.state === 'ready' ? 'green' : view.state === 'short' ? 'blue' : 'stone'}`, `${view.issue ? 'disabled' : ''} aria-description="${html(this.mergeReviewStatus(view))}"`)}</div></footer>`;
   }
   /** Merge and gear-up actions for maxed Cannons, Archer Towers, Mortars and Wizard Towers. */
   private mergeButtons(b: Building) {
@@ -9510,6 +9610,7 @@ export class HUD {
     if (this.panel === 'research' && this.modalEl.querySelector('.research-grid'))
       this.updateResearchQuotes();
     if (this.panel === 'merge-details') this.patchMergeFunding();
+    if (this.panel === 'merge-confirm') this.patchMergeReview();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();

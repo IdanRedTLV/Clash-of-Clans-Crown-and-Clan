@@ -36,7 +36,7 @@ unverified native screen is described as an exact match.
 | 17 | Cookbook | Complete |
 | 18 | Recipe confirmation | Complete |
 | 19 | Defense merge details | Complete |
-| 20 | Defense merge review | Pending |
+| 20 | Defense merge review | Complete |
 | 21 | Hero Hall | Pending |
 | 22 | Hero Equipment / Blacksmith | Pending |
 | 23 | Pet House | Pending |
@@ -1056,3 +1056,58 @@ unverified; the production build was not rerun.
 Commit: `Refine defense merge requirements and live readiness feedback`.
 
 **Next:** 20 — Defense merge review.
+
+
+### 20 — Defense merge review
+
+The baseline confirmation only rendered currently valid inputs, so 360 of the
+560 audited presentations lost the reviewed pair completely when a requirement
+changed. It also offered the same Start merge action whether the resources were
+available, could be added with gems, or could not fit in storage. This pass is
+based on the retained [merge mechanics](../reference/official-wiki/defenses/merge.md),
+REA-derived recipes and the actual model's ordered candidate selection, currency,
+construction time, gem pricing and capacity. It does not reproduce an original
+client confirmation image or wording.
+
+- The review retains both selected input identities, variants, levels and tile
+  locations. A removed defense remains visible as a missing reviewed defense,
+  and an in-progress/under-level/wrong-variant input has its specific reason.
+  An alternate eligible defense cannot silently replace a reviewed one. The
+  result site follows the first input in recipe order, including when a selected
+  Cannon is the second input of a Multi Gear Tower merge. The permanent
+  consumption warning and result level are explicit.
+- Cost, construction time, builder availability and live funding are separate
+  facts. Funded confirmation says Start merge; an eligible resource shortage
+  says Review missing resources with the missing amount, estimated gems and
+  wallet balance. A storage blocker or invalid structural prerequisite disables
+  confirmation and explains why. A live funding change updates the decision
+  bar without remounting it, and focus moves to Cancel if confirmation becomes
+  unavailable.
+- Cancel, Close and Escape return to the originating selected defense without
+  a charge. If the defense or action has disappeared, focus falls back to Info
+  or the game view. An unanswered gem offer returns to this review. On a
+  successful direct or gem-funded merge, the new construction remains selected;
+  no consumed input or obsolete review is reopened. The merge retry revalidates
+  the locked input IDs, builder availability and storage *before* charging gems,
+  preventing payments for a stale merge. Recipe costs, durations and eligible
+  input requirements are unchanged.
+- Close and both decision actions have at least a 44-pixel target; the decision
+  status and footer stay reachable while the input and cost details scroll.
+  Narrow screens stack the two cards and landscape uses a compact header.
+
+**Verified:** 560 before/after presentations (four families, both anchor slots,
+14 funded, prerequisite and stale-candidate states, five viewport sizes).
+The 560 undersized Close observations fell to zero; all 1,680 control checks
+passed, with 1,120 displayed reviewed slots (400 previously) and zero horizontal
+body overflow. All eight family/anchor combinations exercised Cancel, Close,
+Escape and a direct paid merge; four gem-funded routes exercised cancellation,
+stale-offer rejection without payment, and successful exact-pair construction.
+Portrait and landscape cutout simulations and live funding/focus checks passed.
+Eight focused browser cases, 43 unit tests, test typechecking and Markdown link
+validation passed. Evidence is in `output/ui-page-iterations/20-merge-review/`.
+Exact original-client visual and text parity remains unverified; the production
+build was not rerun.
+
+Commit: `Refine defense merge review and preserve exact paid inputs`.
+
+**Next:** 21 — Hero Hall.

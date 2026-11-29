@@ -165,7 +165,7 @@ test('a paid defense merge returns to the new building instead of reopening cons
     hud.action('merge:ricochetcannon.10');
   });
   await expect(page.locator('#modal-title')).toHaveText('Review defense merge');
-  await page.getByRole('button', { name: 'Start merge' }).tap();
+  await page.getByRole('button', { name: 'Review missing resources' }).tap();
   await expect(page.locator('.shortfall-body')).toContainText('Buy the missing 1,000 Gold?');
   await page.locator('[data-action="shortfall-buy"]').tap();
   await expect(page.locator('.modal')).toHaveCount(0);
