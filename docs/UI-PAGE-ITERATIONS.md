@@ -26,7 +26,7 @@ unverified native screen is described as an exact match.
 | 07 | Placement and move previews, cancel/error states | Complete |
 | 08 | Edit village mode, wall rows, undo/redo | Complete |
 | 09 | Buildings list | Complete |
-| 10 | Building details | Pending |
+| 10 | Building details | Complete |
 | 11 | Builders | Pending |
 | 12 | Town Hall progression | Pending |
 | 13 | Laboratory | Pending |
@@ -544,3 +544,62 @@ native visual and text parity remains unverified.
 Commit: `Refine building directory labels and navigation`.
 
 **Next:** 10 — Building details.
+
+
+### 10 — Building details
+
+The detail sheet now compares named statistics instead of comparing unrelated
+rows by array position. A newly armed hut, new pet, or new ability can appear
+in the destination column; missing values have an em dash, and numerical
+increases/decreases and qualitative changes are distinguished rather than
+painting every change as an improvement. Construction shows its completion
+stats; weapon, gear-up, supercharge, Guardian and crafted-module jobs preview
+the state they actually produce without claiming another building level.
+
+- Reviewed all 50 building families, including the ordinary and late defenses,
+  traps, defensive modes, facilities and storage systems. Hitpoints include
+  the selected crafted defense and completed charges. Defense stats follow
+  their configured weapon, burst, range, target, damage and ammunition rules;
+  Eagle Artillery distinguishes a shell's direct hit and shockwave, the
+  Monolith its percentage bonus, Revenge Tower its destruction stages, and
+  Builder's Huts their repair capacity. Spell Tower, Tornado Trap and Giga Bomb
+  have their own actual activation, duration, radius and visibility facts.
+  Hero Hall and Pet House show level-dependent slots and limits, Blacksmith
+  separates common and epic equipment ceilings, and Town Hall, Treasury,
+  dark spell and siege facilities show actual capacities. The prior generic
+  Town Hall level cap and King-only equipment/Hero Hall descriptions are gone.
+  Revised descriptions for ten advanced building types explain their actual
+  function instead of using generic placeholders. All wording is authored for
+  Crown & Clan from the existing simulation and retained REA data.
+- Close is 44 × 44 or larger, the compact portrait treatment leaves more room
+  for stats, and tables, level markers, quote facts and targeting options
+  remain readable and vertically scrollable in portrait and short landscape.
+  Upgrades display the actual currency, destination cost, duration, builder
+  availability and blocker. Affordable resource shortfalls still open the
+  existing gem offer; storage, prerequisite or builder blockers disable the relevant
+  action with an accessible explanation. Maximum building level is separate
+  from available supercharges/modules. The timer, progress and Finish gem
+  quote update while the sheet stays open, with insufficient gems explicitly
+  disabling Finish. Wall Details offers Gold, eligible Elixir and a held Wall
+  Ring; each action quotes and changes the displayed wall only, even when a
+  row is selected. X-Bow targeting toggles update the selected weapon and stats.
+
+**Verified:** all 547 supported building levels had nonempty, finite, unique
+stat rows and the expected building hitpoints where applicable. The comparable
+five-profile/five-viewport sweep covered 1,250 sheets and 2,050 control
+observations after changes (2,035 before). All sampled controls fit and are
+reachable; physical controls below 44 pixels dropped from 1,250 to zero.
+The five new Chromium tests cover the exhaustive sweep, live upgrade/Finish
+eligibility and a single completion, three single-wall payment paths, both
+X-Bow targets, all five special-job comparisons, and two simulated screen
+cutouts. Twenty-five existing facility, defense, Wall, X-Bow and Skeleton Trap
+regression cases also passed (30 distinct browser cases in total). The
+Laboratory shortfall cancellation regression was rerun successfully after a development-server reload interrupted it.
+Eleven focused unit tests, TypeScript and documentation links passed.
+Screenshots and detailed audit JSON are in `output/ui-page-iterations/10-details/`.
+No new game asset or simulation purchase rule was introduced; the production
+build was not rerun. Exact native visual and text parity remains unverified.
+
+Commit: `Refine building details statistics and upgrade feedback`.
+
+**Next:** 11 — Builders.

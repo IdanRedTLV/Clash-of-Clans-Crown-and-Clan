@@ -342,7 +342,8 @@ const BASE_BUILDINGS: Record<LegacyBuildingKind, BuildingDef> = {
   },
   clancastle: {
     name: 'Clan Castle',
-    description: 'Houses defending reinforcements.',
+    description:
+      'Houses defending reinforcements and the village Treasury, which stores bonus loot separately from your main storages.',
     size: 3,
     width: CASTLE_ART.width,
     hp: CASTLE_LEVELS[0].hp,
@@ -391,7 +392,7 @@ const BASE_BUILDINGS: Record<LegacyBuildingKind, BuildingDef> = {
   helperhut: {
     name: 'Helper Hut',
     description:
-      'Helpers rest up on a warm bunk bed in this cozy little hut! Visit the Helper Hut and assign Helpers to jobs around the village.',
+      'Assign helpers to speed up construction and research or convert resources. Each helper has its own upgrades and cooldown.',
     size: 3,
     width: 134,
     hp: 500,
@@ -404,7 +405,8 @@ const BASE_BUILDINGS: Record<LegacyBuildingKind, BuildingDef> = {
   },
   blacksmith: {
     name: 'Blacksmith',
-    description: 'Upgrade hero equipment with ore and choose two abilities for your King.',
+    description:
+      'Spend ore to improve hero equipment. Higher Blacksmith levels unlock equipment and raise its upgrade limits.',
     size: 3,
     width: 162,
     hp: 700,
@@ -433,14 +435,13 @@ const BASE_BUILDINGS: Record<LegacyBuildingKind, BuildingDef> = {
   herohall: {
     name: 'Hero Hall',
     description:
-      'Home of the Barbarian King. Unlock your first hero here, then upgrade him from Town Hall 7.',
+      'Unlock heroes and increase the number you can take into battle. Higher Hero Hall and Town Hall levels raise hero upgrade limits.',
     size: 4,
     width: 187,
     hp: 1500,
     cost: SOURCE_BUILD.herohall.cost,
     resource: 'elixir',
     category: 'Army',
-    // Each hall tier raises the King's ceiling: 10 at hall 1, 20 at hall 2, 30 at hall 3.
     maxLevel: SOURCE_ROWS.herohall,
     build: SOURCE_BUILD.herohall.seconds,
     singleArtwork: true,

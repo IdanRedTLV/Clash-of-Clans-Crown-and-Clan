@@ -51,10 +51,10 @@ import {
   num as sourceNumber,
   seconds as sourceSeconds,
   tiles as sourceTiles,
+  text as sourceText,
 } from '../game/native-data';
 import { XBOW, xbowRange } from '../game/xbow-stats';
 import {
-  EQUIPMENT_LEVELS,
   oreCapacity,
   ORES,
   ORE_KEYS,
@@ -63,7 +63,16 @@ import {
   type OreKind,
 } from '../game/equipment';
 import { campCapacity } from '../game/camp-stats';
-import { spellFactoryCapacity } from '../game/facility-progression';
+import { FACILITY_LEVELS, spellFactoryCapacity } from '../game/facility-progression';
+import { buildingDetailDestination, compareBuildingStats } from './building-details';
+import { treasuryCapacity } from '../game/leagues';
+import { nativeTrapValues } from '../game/native-traps';
+import {
+  defendingBuilderStats,
+  hutBuilderLevel,
+  DEFENDING_BUILDER_REPAIR_RADIUS,
+} from '../game/defending-builder';
+import { weaponFor } from '../game/native-defenses';
 import { BOMB_TOWER, bombTowerDeathDamage } from '../game/bomb-tower';
 import { WIZARD_TOWER_PROJECTILES, wizardTowerProjectileTier } from '../game/wizard-tower-stats';
 import {
@@ -213,7 +222,7 @@ import {
   BUILDINGS,
   buildPrice,
   needsBuilder,
-  buildingHp,
+  townHallCapacity,
   TROOPS,
   TROOP_KEYS,
   SPELLS,
@@ -255,9 +264,8 @@ import {
   type Unit,
 } from '../game/model';
 import {
-  nativeGearedWeapon,
-  nativeWeapon,
   spellTowerModes,
+  revengeTiers,
   townHallWeaponUpgrade,
   type SpellTowerMode,
 } from '../game/native-defense-stats';
@@ -271,8 +279,13 @@ import {
   townHallMergeInputs,
   type MergedKind,
 } from '../game/native-merges';
-import { superchargeQuote } from '../game/native-supercharge';
-import { GUARDIAN_KINDS, GUARDIAN_NAMES, guardianUpgrade } from '../game/native-guardians';
+import { buildingMaxHp, superchargeBonus, superchargeQuote } from '../game/native-supercharge';
+import {
+  GUARDIAN_KINDS,
+  GUARDIAN_NAMES,
+  guardianStats,
+  guardianUpgrade,
+} from '../game/native-guardians';
 
 const SPELL_TOWER_LABEL: Record<SpellTowerMode, string> = {
   rage: 'Rage',
@@ -528,12 +541,43 @@ const html = (value: string) =>
   );
 const pct = (v: number) => `${Math.max(0, Math.min(100, Number.isNaN(v) ? 0 : v))}%`;
 /** The one place that says what a building level actually buys you. */
-function statRows(building: Building, level = building.level): [string, string, string][] {
+export function statRows(
+  building: Building,
+  level = building.level,
+  townHall = 18,
+): [string, string, string][] {
   const { kind, xbowMode = 'ground', infernoMode = 'single', supercharge = 0 } = building;
   const d = BUILDINGS[kind];
-  const rows: [string, string, string][] = [['Heart', 'Hitpoints', n(buildingHp(kind, level))]];
+  const bonus = superchargeBonus(kind, supercharge);
+  const rows: [string, string, string][] = [
+    ['Heart', 'Hitpoints', n(buildingMaxHp({ ...building, level }))],
+  ];
   const trap = trapStats(kind, level);
-  if (trap && kind !== 'skeletontrap') {
+  if (kind === 'tornadotrap' || kind === 'gigabomb') {
+    const values = nativeTrapValues(kind, level);
+    rows.length = 0;
+    rows.push(
+      ['Radar', 'Trigger radius', `${values.trigger} tiles`],
+      ['Radar', 'Targets', 'Ground & air'],
+    );
+    if (kind === 'tornadotrap') {
+      const spell = nativeRow('spells', values.spell, level);
+      rows.push(
+        ['Wind', 'Vortex radius', `${sourceTiles(spell, 'Radius')} tiles`],
+        ['Clock3', 'Duration', `${values.duration}s`],
+        ['Swords', 'Damage per pulse', n(sourceNumber(spell, 'Damage'))],
+        ['Layers', 'Pulses', n(sourceNumber(spell, 'NumberOfHits'))],
+      );
+    } else {
+      rows.push(
+        ['Swords', 'Damage', n(values.damage)],
+        ['Target', 'Blast radius', `${values.radius} tiles`],
+        ['Users', 'Trigger housing', `${values.minHousing} spaces`],
+        ['Wind', 'Throw distance', `${values.throwDistance} tiles`],
+      );
+      if (trap) rows.push(['Clock3', 'Fuse / flight', `${damageNumber(trap.delay)}s`]);
+    }
+  } else if (trap && kind !== 'skeletontrap') {
     rows.length = 0;
     rows.push(['Swords', 'Damage', n(trapDamage(kind, level))]);
     rows.push(['Radar', 'Trigger radius', `${trap.trigger} tile${trap.trigger === 1 ? '' : 's'}`]);
@@ -551,7 +595,7 @@ function statRows(building: Building, level = building.level): [string, string, 
     rows.push(['Radar', 'Targets', trap.targets === 'air' ? 'Air only' : 'Ground only']);
   }
   if (kind === 'skeletontrap') {
-    const skeleton = skeletonStats('ground', skeletonSpawnLevel(level));
+    const skeleton = skeletonStats(building.skeletonMode ?? 'ground', skeletonSpawnLevel(level));
     rows.length = 0;
     rows.push(
       ['Users', 'Skeletons', String(skeletonCount(level))],
@@ -579,7 +623,9 @@ function statRows(building: Building, level = building.level): [string, string, 
     rows.push([
       'Swords',
       infernoMode === 'multi' ? 'Damage per second per target' : 'Damage per second',
-      infernoMode === 'multi' ? n(weapon.dps[0]) : weapon.dps.map(n).join(' → '),
+      infernoMode === 'multi'
+        ? n(weapon.dps[0] + bonus.dps)
+        : weapon.dps.map((v, i) => n(v + [bonus.dps, bonus.dpsLv2, bonus.dpsLv3][i])).join(' → '),
     ]);
     if (infernoMode === 'single')
       rows.push(['Clock3', 'Heat increases after', '1.5s / 5.25s on the same target']);
@@ -593,26 +639,114 @@ function statRows(building: Building, level = building.level): [string, string, 
       ['Radar', 'Targets', 'Ground & air'],
     );
   }
-  const gearWeapon =
-    kind === 'multigeartower'
-      ? nativeWeapon(kind, level, { mode: building.gearMode, supercharge })
-      : building.geared && isGearable(kind)
-        ? nativeGearedWeapon(kind, level, supercharge)
-        : null;
-  if (gearWeapon) {
-    const { air, ground, range, minRange, damage, interval, burst, burstDelay, splash } = gearWeapon;
+  const weapon = weaponFor({ ...building, level });
+  if (weapon && kind === 'spelltower') {
     rows.push(
-      ['Swords', 'Damage per second', damageNumber((damage * burst) / interval)],
-      ['Swords', 'Damage per hit', damageNumber(damage)],
+      ['Sparkles', 'Active spell', SPELL_TOWER_LABEL[building.spellMode ?? 'rage']],
+      ['Radar', 'Activation range', `${weapon.range} tiles`],
+      ['Clock3', 'Activation delay', `${damageNumber(weapon.windup)}s`],
+      [
+        'Radar',
+        'Activation',
+        building.spellMode === 'invisibility'
+          ? 'Damage to a nearby building'
+          : 'Attacker stays in range',
+      ],
+      ['Clock3', 'Reload', `${weapon.interval}s`],
+      [
+        'Layers',
+        'Available spells',
+        spellTowerModes(level)
+          .map((mode) => SPELL_TOWER_LABEL[mode])
+          .join(', '),
+      ],
+    );
+  } else if (weapon) {
+    const { air, ground, range, minRange, damage, interval, burst, burstDelay, splash } = weapon;
+    if (kind === 'eagleartillery') {
+      const projectile = nativeRow('projectiles', weapon.projectile);
+      const hit = nativeRow(
+        'spells',
+        sourceText(projectile, 'HitSpell'),
+        sourceNumber(projectile, 'HitSpellLevel', 1),
+      );
+      const direct = sourceNumber(hit, 'Damage');
+      rows.push(
+        ['Swords', 'Damage per second', damageNumber((direct * burst) / interval)],
+        ['Swords', 'Damage per hit', n(direct)],
+        ['Target', 'Direct blast radius', `${sourceTiles(hit, 'Radius')} tiles`],
+        ['Swords', 'Shockwave damage', n(damage)],
+      );
+    } else if (damage && interval && kind !== 'revengetower')
+      rows.push(
+        [
+          'Swords',
+          weapon.targets > 1 ? 'Damage per second per target' : 'Damage per second',
+          damageNumber((damage * burst) / interval),
+        ],
+        ['Swords', 'Damage per hit', damageNumber(damage)],
+      );
+    rows.push(
       ['Target', 'Range', `${minRange ? `${minRange}–` : ''}${range} tiles`],
-      ['Gauge', 'Attack speed', burst > 1 ? `${burstDelay}s between shots` : `${interval}s`],
       ['Radar', 'Targets', air && ground ? 'Ground & air' : air ? 'Air only' : 'Ground only'],
     );
-    if (burst > 1) rows.push(['Layers', 'Shots per burst', String(burst)]);
+    if (kind === 'revengetower') {
+      const stages = revengeTiers(level, supercharge).filter((stage) => !stage.disabled);
+      rows.push(['Radar', 'Awakens after buildings destroyed', String(stages[0]?.after ?? 0)]);
+      for (const stage of stages)
+        rows.push(
+          [
+            'Swords',
+            `Damage per hit after ${stage.after} buildings fall`,
+            damageNumber(stage.damage),
+          ],
+          [
+            'Gauge',
+            `Attack interval after ${stage.after} buildings fall`,
+            `${damageNumber(stage.interval)}s`,
+          ],
+          ['Target', `Bounces after ${stage.after} buildings fall`, String(stage.bounces)],
+        );
+    } else
+      rows.push([
+        'Gauge',
+        'Attack speed',
+        burst > 1 ? `${burstDelay}s between shots` : `${interval}s`,
+      ]);
+    if (burst > 1)
+      rows.push(
+        ['Layers', 'Shots per burst', String(burst)],
+        ['Clock3', 'Burst interval', `${damageNumber(interval)}s`],
+      );
     if (splash) rows.push(['Sparkles', 'Splash radius', `${splash} tiles`]);
+    if (weapon.targets > 1) rows.push(['Users', 'Simultaneous targets', String(weapon.targets)]);
+    if (weapon.hpPermil)
+      rows.push(['Heart', 'Extra damage from target max HP', `${weapon.hpPermil / 10}%`]);
+    if (weapon.bounces && kind !== 'revengetower')
+      rows.push(['Target', 'Bounces', String(weapon.bounces)]);
+    if (weapon.cone) rows.push(['Compass', 'Attack arc', `${weapon.cone}°`]);
+    if (weapon.pierce) rows.push(['Target', 'Hits per projectile', String(weapon.pierce.hits)]);
+    if (weapon.chain) rows.push(['Target', 'Chain targets', String(weapon.chain.targets)]);
+    if (weapon.wakeSpace)
+      rows.push(['Radar', 'Awakens after deployment', `${weapon.wakeSpace} housing`]);
+    if (weapon.ammo)
+      rows.push([
+        'Layers',
+        'Ammunition',
+        `${n(weapon.ammo)} ${kind === 'eagleartillery' ? 'volleys' : 'shots'}`,
+      ]);
+    if (weapon.death?.damage)
+      rows.push(
+        ['Swords', 'Death damage', n(weapon.death.damage)],
+        ['Target', 'Death blast radius', `${weapon.death.radius} tiles`],
+      );
   } else if (d.damage && kind !== 'inferno') {
-    rows.push(['Swords', 'Damage per second', damageNumber(defenseDps(kind, level))]);
-    rows.push(['Swords', 'Damage per hit', damageNumber(defenseDamage(kind, level))]);
+    rows.push(['Swords', 'Damage per second', damageNumber(defenseDps(kind, level) + bonus.dps)]);
+    rows.push([
+      'Swords',
+      'Damage per hit',
+      damageNumber(defenseDamage(kind, level) + bonus.dps * (d.rate ?? 0)),
+    ]);
     rows.push([
       'Target',
       'Range',
@@ -666,18 +800,55 @@ function statRows(building: Building, level = building.level): [string, string, 
     rows.push(['Layers', 'Adds capacity', `+${n(storageCapacity(level))}`]);
   if (kind === 'darkstorage')
     rows.push(['Layers', 'Dark elixir capacity', n(darkStorageCapacity(level))]);
-  if (kind === 'herohall')
-    rows.push(['ShieldCheck', 'King level cap at TH7+', level === 1 ? '10' : '20']);
+  if (kind === 'herohall') {
+    rows.push(['UsersRound', 'Hero slots', String(nativeHeroSlots(level))]);
+    for (const hero of HERO_KINDS) {
+      const cap = nativeHeroLevelCap(hero, townHall, level);
+      rows.push(['ShieldCheck', `${HERO_SOURCE[hero]} level cap`, cap ? String(cap) : 'Locked']);
+    }
+  }
   if (kind === 'blacksmith') {
     // Each forge level opens its own band of equipment levels and stores more ore.
-    const reach = EQUIPMENT_LEVELS.filter((row) => row.blacksmith <= level).length;
+    const items = HERO_KINDS.flatMap(heroItems);
     const capacity = oreCapacity(level);
-    rows.push(['Anvil', 'Equipment level cap', String(reach)]);
+    const rarities = { COMMON: 'Common', EPIC: 'Epic' } as const;
+    for (const [rarity, label] of Object.entries(rarities)) {
+      const reach = Math.max(
+        0,
+        ...items
+          .filter((slug) => itemRarity(slug) === rarity)
+          .map((slug) => itemLevelCap(slug, level)),
+      );
+      rows.push(['Anvil', `${label} equipment level cap`, String(reach)]);
+    }
     for (const k of ORE_KEYS) rows.push(['Gem', `${ORES[k].name} capacity`, n(capacity[k])]);
+  }
+  if (kind === 'clancastle') {
+    const capacity = treasuryCapacity(townHall);
+    for (const k of TREASURY_RESOURCES)
+      rows.push(['Layers', `Treasury ${GEM_TEXTS[k]} capacity`, n(capacity[k])]);
   }
   if (kind === 'camp') rows.push(['UsersRound', 'Troop capacity', `${campCapacity(level)}`]);
   if (kind === 'spellfactory')
     rows.push(['Sparkles', 'Spell housing', String(spellFactoryCapacity(level))]);
+  if (kind === 'darkspellfactory')
+    rows.push([
+      'Sparkles',
+      'Spell housing',
+      String(FACILITY_LEVELS.darkspellfactory[level - 1]?.capacity ?? 0),
+    ]);
+  if (kind === 'workshop')
+    rows.push([
+      'UsersRound',
+      'Siege capacity',
+      String(sourceNumber(nativeRow('buildings', 'Siege Workshop', level), 'HousingSpaceSiege')),
+    ]);
+  if (kind === 'pethouse') {
+    const available = PET_KINDS.filter((pet) => petUnlockHouse(pet) <= level);
+    rows.push(['UsersRound', 'Pets unlocked', String(available.length)]);
+    for (const pet of available)
+      rows.push(['Heart', `${PET_DISPLAY[pet]} level cap`, String(petLevelCap(pet, level))]);
+  }
   if (kind === 'laboratory') {
     rows.push([
       'FlaskConical',
@@ -690,9 +861,43 @@ function statRows(building: Building, level = building.level): [string, string, 
       `Up to level ${Math.max(...SPELL_ORDER.map((k) => SPELL_LEVELS[k].filter((s) => s.laboratory <= level).length))} · varies by spell`,
     ]);
   }
-  if (kind === 'builder') rows.push(['Hammer', 'Builders', '+1 construction slot']);
-  if (kind === 'barracks') rows.push(['Swords', 'Preparation', 'Free and instant']);
-  if (kind === 'townhall') rows.push(['LayoutGrid', 'Caps buildings at', `Level ${level + 1}`]);
+  if (kind === 'builder') {
+    rows.push(['Hammer', 'Builders', '+1 construction slot']);
+    const worker = hutBuilderLevel(level);
+    if (worker !== undefined)
+      rows.push(
+        ['Heart', 'Repair per second', damageNumber(defendingBuilderStats(worker).repairPerSecond)],
+        ['Target', 'Repair range', `${DEFENDING_BUILDER_REPAIR_RADIUS} tiles`],
+      );
+  }
+  if (kind === 'craftingstation' && building.crafted) {
+    const levels = building.craftedModules?.[building.crafted] ?? [1, 1, 1];
+    rows.push(
+      ['ShieldCheck', 'Crafted defense', craftedName(building.crafted)],
+      ['Layers', 'Crafted defense level', String(craftedLevel(levels))],
+    );
+    for (const [i, module] of craftedModules(building.crafted).entries())
+      rows.push(['Hammer', `${module.name} level`, String(levels[i])]);
+  }
+  if (kind === 'barracks' || kind === 'darkbarracks' || kind === 'workshop')
+    rows.push(['Swords', 'Preparation', 'Free and instant']);
+  if (kind === 'townhall') {
+    rows.push(
+      ['Layers', 'Gold capacity', n(townHallCapacity(level, 'gold'))],
+      ['Layers', 'Elixir capacity', n(townHallCapacity(level, 'elixir'))],
+      ['Layers', 'Dark elixir capacity', n(townHallCapacity(level, 'dark'))],
+    );
+    if (level === 18 && building.guardian) {
+      const guardian = guardianStats(building.guardian, building.guardianLevel ?? 1);
+      rows.push(
+        ['ShieldCheck', 'Guardian', GUARDIAN_NAMES[building.guardian]],
+        ['Layers', 'Guardian level', String(guardian.level)],
+        ['Heart', 'Guardian hitpoints', n(guardian.hp)],
+        ['Swords', 'Guardian damage per hit', damageNumber(guardian.damage)],
+        ['Radar', 'Guardian alert range', `${guardian.alert} tiles`],
+      );
+    }
+  }
   return rows;
 }
 /**
@@ -1030,6 +1235,7 @@ export class HUD {
   private readonly listeners = new AbortController();
   /** Element references used by updateLive(); dropped whenever a region is rebuilt. */
   private liveRefs: LiveRefs | null = null;
+  private infoActionMarkup = '';
   private safeInsets: { top: number; right: number; bottom: number; left: number } | null = null;
   private readonly fullscreen = new Fullscreen();
   private readonly hudEl: HTMLElement;
@@ -2143,7 +2349,8 @@ export class HUD {
         m.adjustWallSelection(Number(arg));
         break;
       case 'wall-info-upgrade':
-        m.upgradeWalls([Number(arg)], 'gold');
+      case 'wall-info-elixir':
+        m.upgradeWalls([Number(arg)], verb === 'wall-info-elixir' ? 'elixir' : 'gold');
         break;
       case 'wall-upgrade':
         m.upgradeWalls(
@@ -7133,18 +7340,27 @@ export class HUD {
     if (!b) return '<div class="modal-body"><p>Select a building first.</p></div>';
     const d = BUILDINGS[b.kind];
     const capped = b.level >= d.maxLevel;
-    const gated = !capped && b.level >= m.maxLevel(b.kind);
-    const now = statRows(b);
-    const next = capped ? [] : statRows(b, b.level + 1);
+    const destination = buildingDetailDestination(b);
+    const now = statRows(b, b.level, m.townhallLevel);
+    const next = destination
+      ? statRows(destination.building, destination.building.level, m.townhallLevel)
+      : [];
+    const compared = compareBuildingStats(now, next, !destination);
+    const portrait = b.crafted
+      ? craftedArt(b.crafted, craftedArtTier(b.crafted, b.craftedModules?.[b.crafted]))
+      : hudAsset(
+          b.kind,
+          b.level,
+          b.skeletonMode,
+          b.xbowMode,
+          b.infernoMode,
+          b.spellMode ?? b.spellTowerWeapon,
+          b.gearMode,
+        );
     const townHallUpgrade = b.kind === 'townhall' && !capped && !b.upgradeEnd;
     const mergeBlocker = townHallUpgrade ? m.townHallMergeIssue(b.level) : null;
     const issue = townHallUpgrade ? m.upgradeIssue(b) : null;
     const heroHallBlocker = issue?.requiredBuilding === 'herohall' ? issue.reason : null;
-    const blockedBy = heroHallBlocker
-      ? 'townhall-hero-hall-blocker'
-      : mergeBlocker
-        ? 'townhall-merge-blocker'
-        : null;
     const merges = townHallUpgrade ? townHallMergeInputs(b.level + 1) : [];
     const nextUnlocks =
       b.kind === 'barracks' || b.kind === 'darkbarracks' || b.kind === 'workshop'
@@ -7156,27 +7372,17 @@ export class HUD {
               (k) => spellFactory(k) === b.kind && SPELL_UNLOCK[k] === b.level + 1,
             ).map((k) => SPELLS[k].name)
           : [];
-    return `<div class="modal-body info-body"><div class="info-hero"><img src="${hudAsset(b.kind, b.level, b.skeletonMode, b.xbowMode, b.infernoMode, b.spellMode ?? b.spellTowerWeapon, b.gearMode)}" alt=""><div><span class="eyebrow">${d.category.toUpperCase()} · LEVEL ${b.level} OF ${d.maxLevel}</span><h2>${d.name}</h2><p>${d.description}</p>${b.kind === 'skeletontrap' ? `<p class="trap-note"><b>${b.skeletonMode === 'air' ? 'Air mode' : 'Ground mode'}</b> · Skeletons pursue ${b.skeletonMode === 'air' ? 'flying' : 'ground'} troops.</p>` : ''}${d.trap ? '<p class="trap-note">Hidden from attackers until triggered. One use per attack; automatically armed for the next practice. Traps do not count toward destruction.</p>' : ''}<div class="info-levels">${Array.from({ length: d.maxLevel }, (_, i) => `<i class="${i < b.level ? 'on' : ''}"></i>`).join('')}</div></div></div>
+    this.infoActionMarkup = this.buildingDetailsAction(b);
+    return `<div class="modal-body info-body"><div class="info-hero"><img src="${portrait}" alt=""><div><span class="eyebrow">${d.category.toUpperCase()} · LEVEL ${b.level} OF ${d.maxLevel}</span><h2>${d.name}</h2><p>${d.description}</p><p class="info-meta">${d.size} × ${d.size} ${d.size === 1 ? 'tile' : 'tiles'}${b.supercharge ? ` · Supercharge ${b.supercharge}` : ''}${b.constructing ? ' · Under construction' : ''}</p>${b.kind === 'skeletontrap' ? `<p class="trap-note"><b>${b.skeletonMode === 'air' ? 'Air mode' : 'Ground mode'}</b> · Skeletons pursue ${b.skeletonMode === 'air' ? 'flying' : 'ground'} troops.</p>` : ''}${d.trap ? `<p class="trap-note">${b.kind === 'gigabomb' ? 'Visible to attackers.' : 'Hidden from attackers until triggered.'} One use per attack; automatically armed for the next practice. Traps do not count toward destruction.</p>` : ''}<div class="info-levels" aria-hidden="true">${Array.from({ length: d.maxLevel }, (_, i) => `<i class="${i < b.level ? 'on' : ''}"></i>`).join('')}</div></div></div>
  ${b.kind === 'xbow' && !b.constructing ? this.xbowModeOptions(b) : ''}
  ${b.kind === 'multigeartower' ? `<p><b>${b.gearMode === 'fast' ? 'Fast Attack' : 'Long Range'} mode</b></p>` : b.geared && isGearable(b.kind) ? `<p><b>${b.kind === 'archertower' ? 'Fast Attack' : 'Burst'} mode</b></p>` : ''}
- <table class="info-table"><thead><tr><th>Stat</th><th>Level ${b.level}</th><th>${capped ? 'Max' : `Level ${b.level + 1}`}</th></tr></thead><tbody>${now
-   .map(([ic, label, value], i) => {
-     const after = next[i]?.[2];
-     const changed = after !== undefined && after !== value;
-     return `<tr><td><span class="info-stat-label">${icon(ic, 15)} ${label}</span></td><td>${value}</td><td class="${changed ? 'better' : 'same'}">${capped ? '—' : changed ? `${after} ${icon('ArrowBigUp', 13)}` : after}</td></tr>`;
-   })
-   .join('')}</tbody></table>
- ${nextUnlocks.length ? `<p class="upgrade-unlocks">Unlocks at level ${b.level + 1}: <b>${nextUnlocks.join(', ')}</b></p>` : ''}
+ <table class="info-table"><thead><tr><th scope="col">Stat</th><th scope="col">${b.constructing ? 'When complete' : `Level ${b.level}`}</th><th scope="col">${destination?.heading ?? (b.constructing ? 'Next' : 'Max')}</th></tr></thead><tbody>${compared.map(({ icon: ic, label, current, next: after, change }) => `<tr><td><span class="info-stat-label">${icon(ic, 15)} <span>${html(label)}</span></span></td><td>${html(current)}</td><td class="${change}">${html(after)}${change === 'better' ? ` ${icon('ArrowBigUp', 13)}` : change === 'lower' ? ` ${icon('ArrowBigDown', 13)}` : ''}</td></tr>`).join('')}</tbody></table>
+ ${destination && !b.improving && nextUnlocks.length ? `<p class="upgrade-unlocks">Unlocks at level ${b.level + 1}: <b>${nextUnlocks.join(', ')}</b></p>` : ''}
  ${merges.length ? `<p class="upgrade-unlocks townhall-merge-consequence">Starting this upgrade permanently merges ${merges.map(({ kind, level }) => `level ${level} ${BUILDINGS[kind].name}`).join(', ')} into the Town Hall${b.level === 16 ? '. Inferno Artillery becomes available when Town Hall 17 completes' : ''}.</p>` : ''}
  ${mergeBlocker ? `<p id="townhall-merge-blocker" class="upgrade-unlocks townhall-merge-blocker" role="note">${icon('LockKeyhole', 15)} ${html(mergeBlocker)}</p>` : ''}
- <div class="info-upgrade">${heroHallBlocker ? `<p id="townhall-hero-hall-blocker" class="upgrade-unlocks" role="note">${icon('LockKeyhole', 15)} ${html(heroHallBlocker)}</p>` : ''}${this.buildingDetailsAction(b, capped, gated, blockedBy)}</div></div>`;
+ <div class="info-upgrade">${heroHallBlocker ? `<p id="townhall-hero-hall-blocker" class="upgrade-unlocks" role="note">${icon('LockKeyhole', 15)} ${html(heroHallBlocker)}</p>` : ''}<div class="info-action-content">${this.infoActionMarkup}</div></div></div>`;
   }
-  private buildingDetailsAction(
-    b: Building,
-    capped: boolean,
-    gated: boolean,
-    blockedBy: string | null,
-  ) {
+  private buildingDetailsAction(b: Building) {
     const m = this.model;
     if (b.upgradeEnd) {
       const status = b.constructing
@@ -7184,14 +7390,41 @@ export class HUD {
         : b.improving
           ? buildingJobDetail(b)
           : `Upgrading to level ${b.level + 1}`;
-      return `<div class="info-cost"><b>${html(status)}</b><span>${icon('Clock3', 15)} <b data-upgrade="${b.id}">${time((b.upgradeEnd - m.clock) / 1000)}</b></span></div>${button(`finish:${b.id}`, `Finish ${gem} <span data-finish="${b.id}">${m.finishCost(b)}</span>`, 'game-btn green')}`;
+      const cost = m.finishCost(b),
+        short = m.state.gems < cost;
+      return `<div class="info-cost info-job"><b>${html(status)}</b><span>${icon('Clock3', 15)} <b data-upgrade="${b.id}">${time((b.upgradeEnd - m.clock) / 1000)}</b></span></div>${b.upgradeStart !== undefined ? `<progress class="info-job-progress" data-info-job max="100" value="${this.contextJobProgress(b)}" aria-label="${html(status)} progress"></progress>` : ''}<p class="info-action-note" id="info-finish-note" data-info-finish-note>${short ? `Need ${n(cost - m.state.gems)} more gems` : 'Finish this job now'}</p>${button(`finish:${b.id}`, `Finish ${gem} <span data-finish="${b.id}">${cost}</span>`, `game-btn ${short ? 'stone' : 'green'}`, `data-context-finish data-quote-state="${short ? 'short' : 'ready'}" aria-label="Finish ${html(BUILDINGS[b.kind].name)} for ${cost} gems" aria-describedby="info-finish-note" ${short ? 'disabled' : ''}`)}`;
     }
-    if (capped) return '<span class="max-level">★ Fully upgraded</span>';
-    if (gated) {
+    if (b.level >= BUILDINGS[b.kind].maxLevel) {
+      const charge = superchargeQuote(b.kind, b.supercharge ?? 0);
+      return `<span class="max-level">★ Maximum building level</span>${charge ? `<p class="info-action-note">${m.townhallLevel >= charge.townhall ? 'Supercharge available from the building controls.' : `Supercharge requires Town Hall ${charge.townhall}.`}</p>` : ''}${b.kind === 'craftingstation' ? '<p class="info-action-note">Upgrade the selected defense’s modules from Crafting.</p>' : ''}`;
+    }
+    if (b.level >= m.maxLevel(b.kind)) {
       const hall = requiredTownHall(b.kind, b.level + 1);
       return `<span class="max-level locked">${icon('LockKeyhole', 15)} ${hall ? `Requires Town Hall ${hall}` : 'Maximum level for the available Town Hall tiers'}</span>`;
     }
-    return `<div class="info-cost"><span>${resource(BUILDINGS[b.kind].resource)} <b>${n(m.upgradeCost(b))}</b></span><span>${icon('Clock3', 15)} <b>${b.kind === 'wall' ? 'Instant' : time(m.upgradeSeconds(b))}</b></span><span>${icon('Hammer', 15)} <b>${m.builders - m.busy} free</b></span></div>${button(b.kind === 'wall' ? `wall-info-upgrade:${b.id}` : `upgrade:${b.id}`, `${icon('ArrowBigUp', 19)} Upgrade to level ${b.level + 1}`, 'game-btn green', m.busy >= m.builders || blockedBy ? `disabled${blockedBy ? ` aria-describedby="${blockedBy}"` : ''}` : '')}`;
+    const cost = m.upgradeCost(b),
+      free = Math.max(0, m.builders - m.busy);
+    const facts = `<span>${icon('Clock3', 15)} <b>${b.kind === 'wall' ? 'Instant' : time(m.upgradeSeconds(b))}</b></span><span>${icon('Hammer', 15)} <b>${free} ${free === 1 ? 'builder' : 'builders'} free</b></span>`;
+    if (b.kind === 'wall') {
+      const ids = [b.id];
+      const currencies = (b.level >= 4 ? ['gold', 'elixir'] : ['gold']) as ('gold' | 'elixir')[];
+      return `<div class="info-cost"><span>${resource('gold')} ${b.level >= 4 ? resource('elixir') : ''} <b>${n(cost)} ${b.level >= 4 ? 'Gold or Elixir' : 'Gold'}</b></span>${facts}</div><div class="info-wall-actions">${currencies
+        .map((currency) => {
+          const quote = m.wallUpgradeQuote(ids, currency),
+            label = currency === 'gold' ? 'Gold' : 'Elixir';
+          const note = quote.issue ?? `Upgrade this wall with ${label.toLowerCase()}.`;
+          return `<div class="info-wall-option"><p class="info-action-note" id="info-wall-${currency}-note">${html(note)}</p>${button(`${currency === 'gold' ? 'wall-info-upgrade' : 'wall-info-elixir'}:${b.id}`, `${icon('ArrowBigUp', 19)} Upgrade with ${label}`, `game-btn ${quote.issue ? 'stone' : 'green'}`, `aria-describedby="info-wall-${currency}-note" ${quote.issue && !quote.short ? 'disabled' : ''}`)}</div>`;
+        })
+        .join('')}${this.ringButton([b])}</div>`;
+    }
+    const d = BUILDINGS[b.kind],
+      issue = m.upgradeIssue(b);
+    const storage = issue?.kind === 'resources' && cost > m.resourceCap(d.resource);
+    const note = storage
+      ? 'This upgrade exceeds your storage capacity.'
+      : (issue?.reason ?? `Upgrade ${d.name} to level ${b.level + 1}.`);
+    const disabled = !!issue && (issue.kind !== 'resources' || storage);
+    return `<div class="info-cost"><span>${resource(d.resource)} <b>${n(cost)} ${GEM_TEXTS[d.resource]}</b></span>${facts}</div><p class="info-action-note" id="info-upgrade-note">${html(note)}</p>${button(`upgrade:${b.id}`, `${icon('ArrowBigUp', 19)} Upgrade to level ${b.level + 1}`, `game-btn ${issue ? 'stone' : 'green'}`, `aria-describedby="info-upgrade-note" data-quote-state="${disabled ? 'blocked' : issue ? 'short' : 'ready'}" ${disabled ? 'disabled' : ''}`)}`;
   }
   private layoutPanel() {
     const m = this.model;
@@ -7911,6 +8144,34 @@ export class HUD {
     const m = this.model;
     this.audio.musicScene(musicScene(m.battle));
     let refs = (this.liveRefs ??= this.collectLiveRefs());
+    if (this.panel === 'info') {
+      const b = m.state.buildings.find((v) => v.id === m.selected);
+      const content = this.modalEl.querySelector<HTMLElement>('.info-action-content');
+      if (b && content && !b.upgradeEnd) {
+        const markup = this.buildingDetailsAction(b);
+        if (markup !== this.infoActionMarkup) {
+          const focused = content.contains(document.activeElement);
+          const mark = focused ? focusMark(document.activeElement) : null;
+          content.innerHTML = markup;
+          this.infoActionMarkup = markup;
+          restoreFocusMark(mark);
+          if (focused && !content.contains(document.activeElement))
+            this.modalEl
+              .querySelector<HTMLElement>('[data-action="close"]')
+              ?.focus({ preventScroll: true });
+          refs = this.liveRefs = this.collectLiveRefs();
+        }
+      } else if (b?.upgradeEnd && content) {
+        const short = m.state.gems < m.finishCost(b);
+        const progress = content.querySelector<HTMLProgressElement>('[data-info-job]');
+        if (progress && progress.value !== this.contextJobProgress(b))
+          progress.value = this.contextJobProgress(b);
+        setText(
+          content.querySelector('[data-info-finish-note]'),
+          short ? `Need ${n(m.finishCost(b) - m.state.gems)} more gems` : 'Finish this job now',
+        );
+      }
+    }
     if (this.panel === 'buildings' && refs.buildingListRows.length) {
       const byId = new Map(m.state.buildings.map((b) => [b.id, b]));
       const read = buildingStatusReader(m);
