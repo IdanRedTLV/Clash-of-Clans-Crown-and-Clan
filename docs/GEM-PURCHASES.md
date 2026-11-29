@@ -40,6 +40,15 @@ The Shop's **Treasure** tab (the client's `TID_SHOP_CATEGORY_TREASURE`) sells ea
 
 These are the wiki's rules; a blocked pack shows the client's "Not enough storage space!" (`TID_RESOURCE_PACK_LOCKED`). Dark Elixir packs appear once the village has somewhere to store it. A tap asks first, in the client's words ("Buy Gold?" · "Are you sure you want to buy 700 Gold?", `TID_BUY_RESOURCE_PACK_HEADER` and `_TEXT`), then fills the storages and plays the resource's collect sound; closing the dialog returns to the Treasure. The pictures are the client's `sc/shop.sc` piles (`icon_gold_small`, `_medium`, `_big` and their Elixir and Dark Elixir versions), scaled to 160 pixels across for the tiles. At Town Hall 2 (7,000 Gold storage) the three Gold packs cost 4, 9 and 15 gems.
 
+The Treasure confirmation also shows its current storage, room, exact pack
+amount and before/after gem wallet. The fill pack uses whole units of available
+room. If the amount or price changes while the dialog is open, the player
+accepts the updated quote before confirming; the purchase rechecks both
+reviewed values and does not debit a stale quote. This renewed review is the
+local interface's handling of changes, not a documented native-client rule.
+The [Treasure confirmation page audit](UI-PAGE-ITERATIONS.md#31--treasure-purchase-confirmation)
+records all nine pack and return states.
+
 Not included: the original's two-resource offer (`TID_BUY_MISSING_RESOURCES_TEXT_TWO`), which no single price here needs, and the Treasure's real-money gem packs. The Gold, Elixir and Dark Elixir `+` shortcuts open the Treasure tab, following the retained client behavior. Collect remains available from its village button and the producers themselves.
 
 ## Tests

@@ -13305,3 +13305,257 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     padding: 4px 10px;
   }
 }
+
+/* Treasure confirmation: exact bundle terms, before/after storage and a fixed decision row. */
+.modal[data-panel='treasure'] {
+  width: 520px;
+}
+.modal[data-panel='treasure'] .modal-header > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='treasure'] .modal-header :is(.close-btn, .panel-back-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.treasure-confirm-body {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.treasure-confirm-body h2,
+.treasure-confirm-body h3 {
+  color: #51432d;
+  margin: 0;
+}
+.treasure-confirm-body h2 {
+  font-size: 17px;
+}
+.treasure-confirm-body h3 {
+  font-size: 14px;
+}
+.treasure-confirm-body p {
+  margin: 0;
+}
+.treasure-pack-heading {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.treasure-pack-heading > span {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  background: #e1d4b5;
+  border-radius: 9px;
+}
+.treasure-pack-heading > span .resource-icon {
+  width: 32px;
+  height: 32px;
+}
+.treasure-pack-heading > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.treasure-confirm-body .confirm-line {
+  display: block;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #655438;
+}
+.treasure-storage-quote,
+.treasure-gem-quote {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: #f5edd8;
+  border: 1px solid #cdbd95;
+  border-radius: 9px;
+  min-width: 0;
+}
+.treasure-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+.treasure-facts > div {
+  display: grid;
+  gap: 3px;
+  background: #e6d9ba;
+  border-radius: 7px;
+  padding: 7px;
+  min-width: 0;
+}
+.treasure-facts > div:last-child {
+  background: #e4ebce;
+  color: #3d5727;
+}
+.treasure-facts dt {
+  color: #655438;
+  font-size: 11px;
+}
+.treasure-facts dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+.treasure-meters {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.treasure-meters > div {
+  display: grid;
+  gap: 4px;
+}
+.treasure-meters label {
+  font-size: 12px;
+  color: #655438;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.treasure-meters progress {
+  width: 100%;
+  height: 11px;
+  accent-color: #8b7850;
+}
+.treasure-meters [data-treasure-after-meter] {
+  accent-color: #608d43;
+}
+.treasure-gem-quote {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+}
+.treasure-gem-quote h3 {
+  grid-column: 1/-1;
+}
+.treasure-confirm-body .gem-balance {
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 12px;
+}
+.treasure-gem-quote > p {
+  text-align: right;
+  color: #655438;
+  font-size: 12px;
+}
+.treasure-changed {
+  display: grid;
+  gap: 4px;
+  background: #f4e0c2;
+  color: #824724;
+  border: 1px solid #cda878;
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 12px;
+}
+.treasure-changed p,
+.treasure-quote-note {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.treasure-quote-note {
+  color: #655438;
+}
+.treasure-confirm-body[data-treasure-state='gems'] .treasure-quote-note,
+.treasure-confirm-body[data-treasure-state='storage'] .treasure-quote-note,
+.treasure-confirm-body[data-treasure-state='changed'] .treasure-quote-note {
+  color: #884627;
+}
+.treasure-review-action:empty {
+  display: none;
+}
+.treasure-review-action .game-btn {
+  width: 100%;
+  min-height: 44px;
+}
+.treasure-confirm-body [hidden],
+.treasure-confirm-footer [hidden] {
+  display: none !important;
+}
+.treasure-confirm-footer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  flex-shrink: 0;
+}
+.treasure-confirm-footer .game-btn {
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.treasure-confirm-footer .game-btn:only-child {
+  grid-column: 1/-1;
+}
+.treasure-confirm-footer [data-treasure-gem-icon] {
+  display: inline-flex;
+  align-items: center;
+}
+.treasure-confirm-body [data-treasure-heading]:focus-visible,
+.treasure-tile h3:focus-visible {
+  outline: 2px solid #9b7026;
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+@media (max-width: 380px) {
+  .modal[data-panel='treasure'] .modal-header h1 {
+    font-size: 24px;
+    line-height: 1.1;
+  }
+  .treasure-confirm-body {
+    padding: 12px;
+    gap: 8px;
+  }
+  .treasure-storage-quote,
+  .treasure-gem-quote {
+    padding: 8px;
+  }
+  .treasure-facts dd {
+    font-size: 14px;
+  }
+  .treasure-confirm-footer {
+    padding: 8px 10px;
+  }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .modal[data-panel='treasure'] .modal-header {
+    padding-block: 3px;
+  }
+  .modal[data-panel='treasure'] .modal-header p {
+    display: none;
+  }
+  .treasure-confirm-footer {
+    padding: 4px 10px;
+  }
+}
+.treasure-gem-quote .treasure-wallet-current,
+.treasure-gem-quote > p {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.treasure-gem-quote .treasure-wallet-current > small,
+.treasure-gem-quote > p > small {
+  color: #655438;
+  font-size: 11px;
+}
+.treasure-wallet-current > b {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}

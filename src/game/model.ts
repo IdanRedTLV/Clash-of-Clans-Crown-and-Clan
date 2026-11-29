@@ -1846,10 +1846,18 @@ export class GameModel {
     return { amount, gems, issue };
   }
   /** Buys a Treasure pack with gems. */
-  buyResourcePack(resource: GemResource, share: TreasurePack['share']) {
+  buyResourcePack(
+    resource: GemResource,
+    share: TreasurePack['share'],
+    reviewed?: { amount: number; gems: number },
+  ) {
     const pack = this.resourcePack(resource, share);
     if (pack.issue) {
       this.notify(pack.issue);
+      return false;
+    }
+    if (reviewed && (reviewed.amount !== pack.amount || reviewed.gems !== pack.gems)) {
+      this.notify('The Treasure quote changed. Review the current pack before buying.');
       return false;
     }
     this.state.gems -= pack.gems;

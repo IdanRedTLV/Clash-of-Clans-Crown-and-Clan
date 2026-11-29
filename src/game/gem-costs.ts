@@ -47,6 +47,6 @@ export const TREASURE_PACKS = catalog.packs as TreasurePack[];
  * are already full).
  */
 export function packAmount(share: TreasurePack['share'], stored: number, capacity: number) {
-  const amount = share === 100 ? capacity - stored : Math.floor((capacity * share) / 100);
+  const amount = share === 100 ? Math.floor(capacity - stored) : Math.floor((capacity * share) / 100);
   return amount > 0 && stored + amount <= capacity ? amount : 0;
 }

@@ -107,7 +107,8 @@ import { OBSTACLES, type Obstacle } from '../game/obstacles';
 import { DECORATIONS, DECORATION_KINDS, DECORATION_TEXTS } from '../game/decorations';
 import { TRADER_GEM_TOWN_HALL, TRADER_TOWN_HALL, traderWeek } from '../game/trader';
 import { traderDealView, weeklyCountdown, weeklyDealsView, weeklyResetDate } from './weekly-deals';
-import { GEM_TEXTS, TREASURE_PACKS, type GemResource, type TreasurePack } from '../game/gem-costs';
+import { GEM_TEXTS, TREASURE_PACKS, type GemResource } from '../game/gem-costs';
+import { reviewTreasure, treasureReviewView, type TreasureReview } from './treasure-review';
 import {
   BUILDER_MENU_TEXTS,
   builderMenu,
@@ -1974,6 +1975,7 @@ export class HUD {
   }
   private closePanel() {
     const closingBuildings = this.panel === 'buildings';
+    const treasureReturn = this.panel === 'treasure' ? this.treasureConfirm : null;
     if (this.panel === 'merge-confirm' && this.pendingMerge) {
       this.cancelMergePreview();
       return;
@@ -2056,6 +2058,7 @@ export class HUD {
       body.scrollTop = previous.top;
     }
     this.restoreFocus();
+    if (treasureReturn && this.drawerPanel === 'shop') this.focusTreasureReturn(treasureReturn);
     if (
       closingBuildings &&
       (!document.activeElement?.isConnected || document.activeElement === document.body)
@@ -2424,13 +2427,23 @@ export class HUD {
           (p) => p.resource === resource && p.share === Number(share),
         );
         if (!pack || m.battle) break;
-        this.treasureConfirm = { resource: pack.resource, share: pack.share };
+        this.treasureConfirm = reviewTreasure(m, pack.resource, pack.share);
         this.show('treasure');
+        break;
+      }
+      case 'treasure-review': {
+        const p = this.treasureConfirm;
+        if (this.panel !== 'treasure' || !p) break;
+        const view = treasureReviewView(m, p);
+        if (view.canReview) this.treasureConfirm = reviewTreasure(m, p.resource, p.share);
+        this.render();
+        this.focusTreasureReview();
         break;
       }
       case 'treasure-buy': {
         const p = this.treasureConfirm;
-        if (p && m.buyResourcePack(p.resource, p.share))
+        if (this.panel !== 'treasure' || !p) break;
+        if (m.buyResourcePack(p.resource, p.share, p.reviewed)) {
           this.audio.effect(
             p.resource === 'gold'
               ? 'Collect Gold'
@@ -2439,7 +2452,12 @@ export class HUD {
                 : 'Collect Elixir',
             'collect',
           );
-        this.closePanel();
+          this.closePanel();
+        } else {
+          // A blocked or changed quote stays open; a fresh review is required before purchase.
+          this.render();
+          this.focusTreasureReview();
+        }
         break;
       }
       case 'shortfall-buy': {
@@ -6874,18 +6892,126 @@ export class HUD {
     }
     return false;
   }
+  private focusTreasureReturn(review: TreasureReview) {
+    const tile = this.drawerEl.querySelector<HTMLElement>(
+      `[data-pack="${review.resource}-${review.share}"]`,
+    );
+    const target =
+      tile?.querySelector<HTMLElement>('[data-action^="treasure-pack:"]:enabled') ||
+      tile?.querySelector<HTMLElement>('h3') ||
+      this.drawerEl.querySelector<HTMLElement>(`[data-action="tab:${GEM_TEXTS.treasureTab}"]`);
+    if (target && target.matches('h3')) target.tabIndex = -1;
+    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    target?.focus({ preventScroll: true });
+  }
+  private focusTreasureReview() {
+    const target =
+      this.modalEl.querySelector<HTMLElement>('[data-action="treasure-review"]:enabled') ||
+      this.modalEl.querySelector<HTMLElement>('[data-action="treasure-buy"]:enabled') ||
+      this.modalEl.querySelector<HTMLElement>('[data-treasure-heading]');
+    target?.scrollIntoView({ block: 'nearest' });
+    target?.focus({ preventScroll: true });
+  }
   private treasureTitle() {
     const p = this.treasureConfirm;
-    return p ? GEM_TEXTS.packHeader.replace('<resource>', GEM_TEXTS[p.resource]) : '';
+    return p ? GEM_TEXTS.packHeader.replace('<resource>', GEM_TEXTS[p.resource]) : 'Treasure';
   }
-  /** Confirms a Treasure pack, as the client asks before spending the gems. */
+  private treasureLine(view: ReturnType<typeof treasureReviewView>) {
+    return view.quote.amount
+      ? GEM_TEXTS.packText.replace('<count>', n(view.quote.amount)).replace('<resource>', view.name)
+      : GEM_TEXTS.packLocked;
+  }
+  private treasureNote(view: ReturnType<typeof treasureReviewView>) {
+    if (view.state === 'battle') return 'Return home to buy resources.';
+    if (view.state === 'storage') {
+      const why = !view.capacity
+        ? `Build storage for ${view.name} first.`
+        : view.stored >= view.capacity
+          ? 'The storages are full or exceed their current capacity.'
+          : !view.room
+            ? 'Less than one whole unit of room remains.'
+            : `This pack needs ${n(view.wanted)} ${view.name} of room; only ${n(view.room)} fit.`;
+      return `${GEM_TEXTS.packLocked} ${why}`;
+    }
+    if (view.state === 'gems')
+      return `${GEM_TEXTS.notEnoughGems} · Need ${n(view.missingGems)} more gems.`;
+    return view.changed
+      ? 'The pack amount or price has changed. Accept the updated quote before buying.'
+      : 'Ready to purchase. Nothing is charged until you confirm.';
+  }
+  private treasureChangeText(view: ReturnType<typeof treasureReviewView>) {
+    return `Previously reviewed: ${n(view.reviewed.amount)} ${view.name} for ${n(view.reviewed.gems)} gems. ${view.quote.amount ? `Current quote: ${n(view.quote.amount)} ${view.name} for ${n(view.quote.gems)} gems.` : 'The pack no longer fits.'}`;
+  }
+  private patchTreasure() {
+    const p = this.treasureConfirm;
+    if (!p) return;
+    const view = treasureReviewView(this.model, p),
+      body = this.modalEl.querySelector<HTMLElement>('.treasure-confirm-body');
+    if (!body) return;
+    body.dataset.treasureState = view.state;
+    const values = {
+      line: this.treasureLine(view),
+      stored: n(view.stored),
+      capacity: n(view.capacity),
+      room: n(view.room),
+      amount: n(view.quote.amount),
+      after: view.quote.amount ? n(view.afterStored) : '—',
+      wallet: n(view.wallet),
+      'after-gems': view.quote.amount && view.afterGems >= 0 ? n(view.afterGems) : '—',
+      note: this.treasureNote(view),
+      change: this.treasureChangeText(view),
+      price: view.quote.amount ? n(view.quote.gems) : 'Unavailable',
+    };
+    for (const [key, value] of Object.entries(values))
+      setText(this.modalEl.querySelector(`[data-treasure-${key}]`), value);
+    body.querySelector('[data-treasure-changed]')?.toggleAttribute('hidden', !view.changed);
+    body.querySelector('[data-treasure-meters]')?.toggleAttribute('hidden', !view.capacity);
+    body
+      .querySelector('[data-treasure-after-meter]')
+      ?.toggleAttribute('hidden', !view.quote.amount);
+    for (const [selector, amount] of [
+      ['[data-treasure-before-meter]', view.stored],
+      ['[data-treasure-after-meter]', view.afterStored],
+    ] as const) {
+      const progress = body.querySelector<HTMLProgressElement>(selector);
+      if (progress) {
+        progress.max = Math.max(1, view.capacity);
+        progress.value = Math.max(0, Math.min(view.capacity, amount));
+        progress.setAttribute('aria-valuetext', `${n(amount)} of ${n(view.capacity)} ${view.name}`);
+      }
+    }
+    const review = body.querySelector<HTMLElement>('[data-treasure-review-action]');
+    if (review && view.canReview !== !!review.querySelector('button')) {
+      const focused = review.contains(document.activeElement);
+      review.innerHTML = view.canReview
+        ? button('treasure-review', 'Accept updated quote', 'game-btn blue')
+        : '';
+      if (focused) this.focusTreasureReview();
+    }
+    const buy = this.modalEl.querySelector<HTMLButtonElement>('[data-action="treasure-buy"]');
+    if (buy) {
+      const focused = document.activeElement === buy;
+      buy.disabled = !view.canBuy;
+      buy.classList.toggle('green', view.canBuy);
+      buy.classList.toggle('stone', !view.canBuy);
+      buy.setAttribute(
+        'aria-label',
+        view.quote.amount
+          ? `Buy ${n(view.quote.amount)} ${view.name} for ${n(view.quote.gems)} gems`
+          : 'Purchase unavailable',
+      );
+      buy.setAttribute('aria-description', this.treasureNote(view));
+      buy.querySelector('[data-treasure-gem-icon]')?.toggleAttribute('hidden', !view.quote.amount);
+      if (focused && buy.disabled) this.focusTreasureReview();
+    }
+  }
+  /** Confirm the current resource pack and explicitly accept any changed terms. */
   private treasureBody() {
-    const m = this.model,
-      p = this.treasureConfirm;
-    if (!p) return '';
-    const pack = m.resourcePack(p.resource, p.share),
-      name = GEM_TEXTS[p.resource];
-    return `<div class="modal-body confirm-body shortfall-body"><p class="confirm-line">${resource(p.resource)} ${pack.amount ? html(GEM_TEXTS.packText.replace('<count>', n(pack.amount)).replace('<resource>', name)) : html(GEM_TEXTS.packLocked)}</p><p class="gem-balance">You have ${gem} <b>${n(m.state.gems)}</b> gems</p>${pack.issue ? `<p class="ore-insufficient">${html(pack.issue)}</p>` : ''}<div class="confirm-actions">${button('close', html(GEM_TEXTS.cancel), 'game-btn stone')}${button('treasure-buy', `${gem} ${n(pack.gems)}`, 'game-btn green', `${pack.issue ? 'disabled' : ''} aria-label="Buy ${n(pack.amount)} ${name} for ${n(pack.gems)} gems"`)}</div></div>`;
+    const p = this.treasureConfirm;
+    if (!p)
+      return `<div class="modal-body confirm-body shortfall-body treasure-confirm-body"><h2 tabindex="-1" data-treasure-heading>No Treasure pack selected</h2><p>Return to the Treasure tab to choose a pack.</p></div><footer class="modal-footer treasure-confirm-footer">${button('close', html(GEM_TEXTS.cancel), 'game-btn stone')}</footer>`;
+    const view = treasureReviewView(this.model, p);
+    return `<div class="modal-body confirm-body shortfall-body treasure-confirm-body" data-treasure-state="${view.state}"><section class="treasure-pack-heading"><span>${resource(p.resource)}</span><div><h2 tabindex="-1" data-treasure-heading>${html(view.pack.name)}</h2><p class="confirm-line" data-treasure-line>${html(this.treasureLine(view))}</p></div></section><section class="treasure-storage-quote"><h3>Village storage</h3><dl class="treasure-facts"><div><dt>Current ${view.name}</dt><dd data-treasure-stored>${n(view.stored)}</dd></div><div><dt>Capacity</dt><dd data-treasure-capacity>${n(view.capacity)}</dd></div><div><dt>Available room</dt><dd data-treasure-room>${n(view.room)}</dd></div><div><dt>Pack adds</dt><dd data-treasure-amount>${n(view.quote.amount)}</dd></div></dl><div class="treasure-meters" data-treasure-meters ${view.capacity ? '' : 'hidden'}><div><label>Before purchase</label><progress data-treasure-before-meter max="${Math.max(1, view.capacity)}" value="${Math.min(view.stored, view.capacity)}" aria-label="Storage before purchase"></progress></div><div><label>After purchase <b data-treasure-after>${view.quote.amount ? n(view.afterStored) : '—'}</b></label><progress data-treasure-after-meter ${view.quote.amount ? '' : 'hidden'} max="${Math.max(1, view.capacity)}" value="${Math.min(view.afterStored, view.capacity)}" aria-label="Storage after purchase"></progress></div></div></section><section class="treasure-gem-quote"><h3>Gem wallet</h3><div class="gem-balance treasure-wallet-current"><small>You have</small><b>${gem} <span data-treasure-wallet>${n(view.wallet)}</span> gems</b></div><p><small>After purchase</small><b><span data-treasure-after-gems>${view.quote.amount && view.afterGems >= 0 ? n(view.afterGems) : '—'}</span> gems</b></p></section><div class="treasure-changed" data-treasure-changed ${view.changed ? '' : 'hidden'}><b>Quote updated</b><p data-treasure-change>${html(this.treasureChangeText(view))}</p></div><p class="treasure-quote-note" data-treasure-note>${html(this.treasureNote(view))}</p><div class="treasure-review-action" data-treasure-review-action>${view.canReview ? button('treasure-review', 'Accept updated quote', 'game-btn blue') : ''}</div></div><footer class="modal-footer treasure-confirm-footer">${button('close', html(GEM_TEXTS.cancel), 'game-btn stone')}${button('treasure-buy', `<span data-treasure-gem-icon ${view.quote.amount ? '' : 'hidden'}>${gem}</span> <span data-treasure-price>${view.quote.amount ? n(view.quote.gems) : 'Unavailable'}</span>`, `game-btn ${view.canBuy ? 'green' : 'stone'}`, `${view.canBuy ? '' : 'disabled'} aria-label="${view.quote.amount ? `Buy ${n(view.quote.amount)} ${view.name} for ${n(view.quote.gems)} gems` : 'Purchase unavailable'}" aria-description="${html(this.treasureNote(view))}"`)}</footer>`;
   }
   private shortfallTitle() {
     const offer = this.model.shortfallOffer;
@@ -8344,7 +8470,7 @@ export class HUD {
   /** Last selected building in each Builder menu group, keyed by kind and level. */
   private builderLastSelection = new Map<string, number>();
   /** The Treasure pack waiting for its confirmation. */
-  private treasureConfirm: { resource: GemResource; share: TreasurePack['share'] } | null = null;
+  private treasureConfirm: TreasureReview | null = null;
   private armyFilter = { query: '', show: 'all' as ArmyShow, family: 'all' as ArmyFamily };
   private armyFilters() {
     const f = this.armyFilter;
@@ -11030,6 +11156,7 @@ export class HUD {
     if (this.panel === 'trader') this.patchTrader();
     if (this.panel === 'trader-equipment') this.patchEpicShop();
     if (this.panel === 'treasury') this.patchTreasury();
+    if (this.panel === 'treasure') this.patchTreasure();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();

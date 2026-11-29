@@ -47,7 +47,7 @@ unverified native screen is described as an exact match.
 | 28 | Weekly Deals | Complete |
 | 29 | Epic Equipment | Complete |
 | 30 | Treasury | Complete |
-| 31 | Treasure purchase confirmation | Pending |
+| 31 | Treasure purchase confirmation | Complete |
 | 32 | Resource shortfall confirmation | Pending |
 | 33 | Achievements / Star Bonus | Pending |
 | 34 | Starter Pass | Pending |
@@ -1673,3 +1673,54 @@ the authored Crown & Clan UI. The production build was not rerun.
 Commit: `Refine Treasury transfer previews, receipts and bonus navigation`.
 
 **Next:** 31 — Treasure purchase confirmation.
+
+
+### 31 — Treasure purchase confirmation
+
+The retained [Gem purchases](GEM-PURCHASES.md) and gem-cost catalog determine
+all nine packs, the fixed 10%/50% shares, remaining-room fill pack, storage
+limits and piecewise gem prices. The review keeps the selected pack identity
+and the amount/price the player actually reviewed.
+
+- The confirmation identifies its exact resource and pack, current storage,
+  capacity, free room, amount added, projected storage after purchase and
+  current/remaining gem balances. Full, over-capacity, missing storage,
+  insufficient gems and unavailable selection have distinct explanations.
+  The existing title and resource price wording remain; the rest of the
+  presentation is authored and uses the actual model quote.
+- A live wallet or storage change patches the mounted facts and controls.
+  If a fixed pack still fits and its amount/price are unchanged, it remains
+  ready. If the amount or price changes (upwards or downwards), the previous
+  and current terms are both shown and the new quote must be accepted before
+  Buy becomes enabled. The purchase command also checks the reviewed amount
+  and gem price at dispatch; a stale click cannot debit either currency or
+  silently buy another amount. A failed purchase remains in the dialog.
+  Explicit renewed review is a local UX decision, not a claim about the
+  native client's unspecified stale-quote handling.
+- A fill pack transfers whole resource units: less than one unit of room
+  no longer offers a fractional pack that the integer display would show as
+  zero. Normal integer resource quantities and source-derived prices are
+  unchanged. Cancel, Close and Escape leave balances unchanged; success
+  uses the actual model debit and collect sound. Returning restores the
+  Treasure tab, originating tile and focus, including the tile heading if
+  the pack has become blocked. The fixed footer preserves both decisions in
+  short landscape and narrow portrait windows.
+
+**Verified:** 277 states × five viewport sizes (1,385 before/after presentations),
+4,145 baseline and 4,225 final control observations. All 1,385 undersized Close
+controls were corrected, and final controls had no sizing/reachability or
+horizontal overflow failures. The 43 focused unit tests cover nine packs at
+every Town Hall, all thresholds, exact gem prices, fractional room and stale
+amount/price rejection. Focused browser cases exercise every pack, Cancel and
+purchase, return focus, dynamic storage/wallet changes, changed quote acceptance,
+stale DOM dispatch, missing selection, compact layouts and existing Treasure,
+resource-shortcut and shortfall regressions. All eleven focused Chromium browser
+cases, strict/test typechecking and Markdown link validation passed. The old
+broad audit fixture now
+uses the actual integer 10% share rather than `0.1`. Evidence is in
+`output/ui-page-iterations/31-treasure-confirmation/`. Exact original-client
+visual and full-text parity remain unverified; the production build was not rerun.
+
+Commit: `Refine Treasure confirmation quotes, stale review and Shop return`.
+
+**Next:** 32 — Resource shortfall confirmation.

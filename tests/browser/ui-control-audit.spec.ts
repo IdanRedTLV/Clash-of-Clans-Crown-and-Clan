@@ -172,7 +172,10 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
       const { model: m, hud } = window.__game;
       if (panel === 'info') m.selected = m.townhall!.id;
       if (panel === 'import-confirm') hud.pendingImport = structuredClone(m.state);
-      if (panel === 'treasure') hud.treasureConfirm = { resource: 'gold', share: 0.1 };
+      if (panel === 'treasure') {
+        const q = m.resourcePack('gold', 10);
+        hud.treasureConfirm = { resource: 'gold', share: 10, reviewed: { amount: q.amount, gems: q.gems } };
+      }
       if (panel === 'shortfall')
         m.shortfall = {
           resource: 'gold',

@@ -73,7 +73,7 @@ test('full storages lock their packs and too few gems stop the purchase', async 
   await expect(page.locator('#modal-title')).toHaveText('Buy Elixir?');
   await expect(page.locator('[data-action="treasure-buy"]')).toBeDisabled();
   await expect(page.locator('.shortfall-body')).toContainText('Not enough Gems');
-  await page.locator('.shortfall-body [data-action="close"]').tap();
+  await page.locator('.treasure-confirm-footer [data-action="close"]').tap();
   await expect(page.locator('.treasure-tile')).toHaveCount(6);
 });
 
