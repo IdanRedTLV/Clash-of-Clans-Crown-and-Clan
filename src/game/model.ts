@@ -4937,7 +4937,7 @@ export class GameModel {
         const kind = journeyMagicItem(reward.item);
         if (!kind) return false;
         const sold = this.addMagicItem(kind, reward.count);
-        note = `+${reward.count} ${reward.item}${sold ? ` · ${sold} did not fit and sold for ${sold * MAGIC_ITEMS[kind].gemValue} gems` : ''}`;
+        note = `+${reward.count - sold} ${reward.item}${sold ? ` · ${sold} did not fit and sold for ${sold * MAGIC_ITEMS[kind].gemValue} gems` : ''}`;
         break;
       }
       case 'equipment': {
@@ -4949,12 +4949,13 @@ export class GameModel {
           note = `${itemName(slug)} level ${gear.levels[slug]} unlocked`;
         } else {
           const ores = { ...this.ores };
-          ores.starry += Math.min(
+          const taken = Math.min(
             JOURNEY_ALL_OWNED_STARRY,
             Math.max(0, this.oreCapacity.starry - ores.starry),
           );
+          ores.starry += taken;
           this.state.ores = ores;
-          note = `Every Epic item is owned: +${JOURNEY_ALL_OWNED_STARRY} Starry Ore`;
+          note = `Every Epic item is owned: +${taken} Starry Ore${taken < JOURNEY_ALL_OWNED_STARRY ? ` · ${JOURNEY_ALL_OWNED_STARRY - taken} did not fit` : ''}`;
         }
         break;
       }
@@ -4992,13 +4993,17 @@ export class GameModel {
     );
     const ores = { ...this.ores },
       capacity = this.oreCapacity;
-    for (const k of ORE_KEYS) ores[k] += Math.min(chests[k], Math.max(0, capacity[k] - ores[k]));
+    const accepted = { shiny: 0, glowy: 0, starry: 0 };
+    for (const k of ORE_KEYS) {
+      accepted[k] = Math.min(chests[k], Math.max(0, capacity[k] - ores[k]));
+      ores[k] += accepted[k];
+    }
     this.state.ores = ores;
     const j = this.state.journey!;
     (j.completed ??= []).push(quest.tier);
     delete j.quest;
     this.notify(
-      `Hero Quest complete! Ore Chests: ${chests.shiny} Shiny, ${chests.glowy} Glowy, ${chests.starry} Starry`,
+      `Hero Quest complete! Ore received: ${accepted.shiny} Shiny, ${accepted.glowy} Glowy, ${accepted.starry} Starry${ORE_KEYS.some((k) => accepted[k] < chests[k]) ? ' · Excess ore did not fit' : ''}`,
     );
   }
   // ------------------------------------------------------------ magic items

@@ -142,6 +142,7 @@ import { Fullscreen, safariTab } from './fullscreen';
 import { typingTarget } from './keyboard';
 import { compatibleReplayVersion } from '../game/replay';
 import { heroHallState, heroHallUpgradeView } from './hero-hall';
+import { journeyView, journeyRewardPreview, journeySnapshot } from './journey-view';
 import { petHouseState, petHouseView, petAssignmentView, petAttributes, PET_DESCRIPTIONS } from './pet-house';
 import { blacksmithView, type OreReview } from './blacksmith-view';
 import { equipmentAttributes, EQUIPMENT_DESCRIPTIONS } from './equipment-attributes';
@@ -175,7 +176,6 @@ import {
   JOURNEY_QUEST_STARS,
   JOURNEY_TIERS,
   JOURNEY_TOWN_HALL,
-  questTarget,
   type JourneyReward,
 } from '../game/heroes-journey';
 import { MAGIC_ITEMS, MAGIC_ITEM_KINDS } from '../game/magic-items';
@@ -422,6 +422,7 @@ const PANEL_DETAIL_LINKS: Partial<Record<NonNullable<Panel>, readonly NonNullabl
   research: ['progression'],
   builders: ['heroes', 'buildings'],
   heroes: ['blacksmith', 'pets'],
+  journey: ['heroes', 'blacksmith', 'magic-items', 'progression'],
   achievements: ['starter'],
   'magic-items': ['trader'],
   trader: ['trader-equipment', 'magic-items'],
@@ -1158,6 +1159,7 @@ export class HUD {
   private heroCancelConfirm: HeroKind | null = null;
   private heroHallJump: HeroKind = 'king';
   private petHouseJump: PetKind = 'lassi';
+  private journeyJump = -1;
   private superCancelConfirm: { kind: TroopKind; end: number } | null = null;
   private inspectedTroop: TroopKind = 'swordsman';
   private inspectedSpell: SpellKind = 'lightning';
@@ -1447,6 +1449,7 @@ export class HUD {
         )
           this.heroHallJump = t.value as HeroKind;
         if (this.panel === 'pets' && t.id === 'pet-house-jump' && validPet(t.value)) this.petHouseJump = t.value;
+        if (this.panel === 'journey' && t.id === 'journey-jump') this.journeyJump = Number(t.value);
         if (this.panel === 'progression' && t.id === 'progression-jump')
           this.jumpToProgressionTier(Number(t.value));
         if (t.id === 'import-file' && t.files?.[0]) void this.import(t.files[0]);
@@ -2714,11 +2717,50 @@ export class HUD {
             this.audio.play('build');
         break;
       }
-      case 'journey-claim':
-        m.claimJourney(Number(arg));
+      case 'journey-prepare':
+        if (this.panel === 'journey' && HERO_KINDS.includes(arg as HeroKind)) {
+          this.show('heroes');
+          this.jumpToHero(arg as HeroKind);
+        }
         break;
+      case 'journey-jump':
+        if (this.panel === 'journey') this.jumpToJourneyTier(this.journeyJump);
+        break;
+      case 'journey-ready':
+        if (this.panel === 'journey' && m.journeyClaimable.length)
+          this.jumpToJourneyTier(m.journeyClaimable[0]);
+        break;
+      case 'journey-next': {
+        const next = JOURNEY_TIERS.findIndex((t) => t.level > m.journeyPoints);
+        if (this.panel === 'journey' && next >= 0) this.jumpToJourneyTier(next);
+        break;
+      }
+      case 'journey-claim': {
+        const index = Number(arg);
+        if (m.claimJourney(index) && this.panel === 'journey') {
+          this.render();
+          if (m.journey.quest?.tier === index) {
+            this.journeyJump = -1;
+            const select = this.modalEl.querySelector<HTMLSelectElement>('#journey-jump');
+            if (select) select.value = '-1';
+            const target = this.modalEl.querySelector<HTMLElement>('#journey-quest-heading');
+            target?.scrollIntoView({ block: 'start' });
+            target?.focus({ preventScroll: true });
+          } else this.jumpToJourneyTier(index);
+        }
+        break;
+      }
       case 'book-of-heroes':
-        if ((HERO_KINDS as string[]).includes(arg)) m.useBookOfHeroes(arg as HeroKind);
+        if (
+          HERO_KINDS.includes(arg as HeroKind) &&
+          m.useBookOfHeroes(arg as HeroKind) &&
+          this.panel === 'journey'
+        ) {
+          this.render();
+          const target = this.modalEl.querySelector<HTMLElement>('#journey-items-heading');
+          target?.scrollIntoView({ block: 'start' });
+          target?.focus({ preventScroll: true });
+        }
         break;
       case 'progression':
         this.show('progression');
@@ -5797,79 +5839,117 @@ export class HUD {
       <p class="wall-note">${m.editing ? (m.wallAxis ? 'Move or rotate this connected row together.' : rowAvailable ? 'Select a connected row or move this wall.' : 'No connected row here. Move this wall individually.') : note}</p><button class="context-close" data-action="cancel" aria-label="Close wall selection">${icon('X', 18)}</button></div>`;
   }
 
-  /** Hero's Journey: progress, the running quest, magic items and the reward track. */
-  private journey() {
-    const m = this.model,
-      j = m.journey,
-      points = m.journeyPoints;
-    if (!m.journeyOpen)
-      return `<div class="modal-body journey-body"><p class="journey-locked">${icon('LockKeyhole', 22)} Hero’s Journey opens at Town Hall ${JOURNEY_TOWN_HALL} with a Hero Hall.</p></div>`;
-    const next = JOURNEY_TIERS.find((t) => t.level > points);
-    const claimable = new Set(m.journeyClaimable);
-    const quest = j.quest;
-    const questCard = quest
-      ? `<article class="journey-quest"><span class="eyebrow">HERO QUEST</span><h3>${quest.item ? `${nativeItemImage(quest.item, 'journey-icon')} ${nativeItemName(quest.item)}` : `<img class="journey-icon" src="${heroPortrait(quest.hero)}" alt=""> ${HERO_SOURCE[quest.hero]}`}</h3><p>Win <b>${quest.stars} / ${JOURNEY_QUEST_STARS}</b> stars in ladder matches with ${quest.item ? `${HERO_SOURCE[quest.hero]} carrying it` : 'this hero deployed'} · <span data-journey-quest>${time((quest.ends - m.clock) / 1000)}</span> left</p><div class="journey-bar"><i style="transform:${fillScale((quest.stars / JOURNEY_QUEST_STARS) * 100)}"></i></div></article>`
-      : '';
-    const items = MAGIC_ITEM_KINDS.filter((k) => (m.state.magicItems?.[k] ?? 0) > 0);
-    const upgrading = HERO_KINDS.filter((k) => m.heroProgress(k)?.upgradeEnd);
-    const inventory = items.length
-      ? `<section class="journey-items"><h3>Magic items</h3>${items
-          .map(
-            (k) =>
-              `<div class="journey-item"><b>${n(m.state.magicItems![k]!)}×</b><span><strong>${MAGIC_ITEMS[k].name}</strong><small>${MAGIC_ITEMS[k].description}</small></span>${
-                k === 'book-of-heroes'
-                  ? upgrading.length
-                    ? upgrading
-                        .map((h) =>
-                          button(
-                            `book-of-heroes:${h}`,
-                            `Finish ${HERO_SOURCE[h]}`,
-                            'game-btn green',
-                          ),
-                        )
-                        .join('')
-                    : '<small class="journey-hint">Use it while a hero upgrades.</small>'
-                  : ''
-              }</div>`,
-          )
-          .join('')}</section>`
-      : '';
-    const rows = JOURNEY_TIERS.map((tier, i) => {
-      const taken = j.claimed.includes(i),
-        reached = tier.level <= points;
-      const done = j.completed?.includes(i);
-      const state = taken
-        ? `<span class="journey-state">${icon('Check', 16)} ${tier.reward.type === 'quest' ? (done ? 'Quest done' : quest?.tier === i ? 'In progress' : 'Quest ended') : 'Claimed'}</span>`
-        : claimable.has(i)
-          ? button(
-              `journey-claim:${i}`,
-              tier.reward.type === 'quest' ? 'Start' : 'Claim',
-              'game-btn green',
-            )
-          : reached
-            ? '<span class="journey-state">Finish your quest first</span>'
-            : `<span class="journey-state locked">${n(tier.level - points)} more</span>`;
-      return `<li class="journey-tier ${taken ? 'taken' : reached ? 'reached' : ''}" id="journey-tier-${i}"><b class="journey-level">${tier.level}</b><span class="journey-reward">${this.journeyReward(tier.reward)}</span>${state}</li>`;
-    }).join('');
-    return `<div class="modal-body journey-body"><header class="journey-progress"><div><b>${n(points)}</b><small>Hero levels</small></div><div class="journey-bar"><i style="transform:${fillScale(next ? (points / next.level) * 100 : 100)}"></i></div><small>${next ? `Next reward at ${n(next.level)}` : 'Track complete'}</small></header>${questCard}${inventory}<ol class="journey-track">${rows}</ol><p class="journey-note">From the Hero’s Journey wiki track. Ladder matches stand in for multiplayer stars.</p></div>`;
+  private jumpToJourneyTier(index: number) {
+    if (index !== -1 && (!Number.isInteger(index) || !JOURNEY_TIERS[index])) return;
+    this.journeyJump = index;
+    const select = this.modalEl.querySelector<HTMLSelectElement>('#journey-jump');
+    if (select) select.value = String(index);
+    const body = this.modalScrollBody();
+    const target = this.modalEl.querySelector<HTMLElement>(
+      index === -1 ? '#journey-overview-heading' : `#journey-tier-${index}`,
+    );
+    if (index === -1) body?.scrollTo(0, 0);
+    else target?.scrollIntoView({ block: 'start' });
+    target?.focus({ preventScroll: true });
   }
-  private journeyReward(r: JourneyReward) {
-    switch (r.type) {
+  private journeyTimeLeft(milliseconds: number) {
+    const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
+    return seconds >= 86400
+      ? `${Math.floor(seconds / 86400)}d ${Math.floor(seconds / 3600) % 24}h`
+      : time(seconds);
+  }
+  private journeyQuestCard(view: NonNullable<ReturnType<typeof journeyView>['active']>) {
+    const target = view.item
+      ? `${nativeItemImage(view.item, 'journey-icon')} ${html(nativeItemName(view.item))}`
+      : `<img class="journey-icon" src="${heroPortrait(view.hero)}" alt=""> ${html(HERO_SOURCE[view.hero])}`;
+    const requirement = view.effectiveItem
+      ? `Deploy ${html(HERO_SOURCE[view.hero])} carrying ${html(nativeItemName(view.effectiveItem))}. ${view.fallback ? `${html(nativeItemName(view.item!))} is not owned yet, so this starting item qualifies instead.` : ''}`
+      : `Deploy ${html(HERO_SOURCE[view.hero])} in ladder matches.`;
+    return `<section class="journey-quest" data-journey-quest-tier="${view.tier}"><span class="eyebrow">ACTIVE HERO QUEST</span><h3 id="journey-quest-heading" tabindex="-1">${target}</h3><p>Earn <b>${n(view.stars)} / ${JOURNEY_QUEST_STARS}</b> stars in ladder matches. <b data-journey-quest>${this.journeyTimeLeft(view.remaining)}</b> left.</p><div class="journey-bar" role="progressbar" aria-label="Hero Quest stars" aria-valuemin="0" aria-valuemax="${JOURNEY_QUEST_STARS}" aria-valuenow="${Math.min(JOURNEY_QUEST_STARS, view.stars)}"><i style="transform:${fillScale((view.stars / JOURNEY_QUEST_STARS) * 100)}"></i></div><p>${requirement}</p><p data-quest-readiness="${view.issue}">${html(view.label)}</p><p>Complete the quest to open Shiny, Glowy and Starry Ore Chests. Ore is stored up to your Blacksmith capacity.</p><div class="journey-quest-actions">${view.issue === 'equipment' && view.effectiveItem ? button(`native-item:${view.effectiveItem}`, 'Manage quest equipment', 'game-btn stone') : !view.ready ? button(`journey-prepare:${view.hero}`, 'Prepare quest hero', 'game-btn stone') : ''}${button('ladder', 'Play ladder match', `game-btn ${view.canPlay ? 'blue' : 'stone'}`, `${view.canPlay ? '' : 'disabled'} aria-description="${html(view.canPlay ? 'Deploy the required hero to earn quest stars' : view.label)}"`)}</div></section>`;
+  }
+  private journeyInventory() {
+    const m = this.model,
+      items = MAGIC_ITEM_KINDS.filter((k) => m.magicItemCount(k) > 0),
+      upgrading = HERO_KINDS.filter((h) => m.heroProgress(h)?.upgradeEnd);
+    return `<section class="journey-items"><div class="journey-section-heading"><h3 id="journey-items-heading" tabindex="-1">Magic items · ${items.length} types held</h3>${button('magic-items', 'Manage magic items', 'game-btn stone')}</div>${
+      items.length
+        ? items
+            .map((k) => {
+              const def = MAGIC_ITEMS[k],
+                book = k === 'book-of-heroes' || k === 'book-of-everything',
+                targets = book ? upgrading.filter((h) => m.booksFor({ hero: h })[0] === k) : [];
+              return `<article class="journey-item" data-journey-item="${k}">${def.icon ? `<img class="journey-icon" src="/${def.icon.path}" alt="">` : ''}<div class="journey-item-text"><strong>${html(def.name)}</strong><b>${n(m.magicItemCount(k))} / ${n(def.max)} held</b><small>${html(def.description)}</small></div>${targets.length ? `<div class="journey-item-actions">${targets.map((h) => button(`book-of-heroes:${h}`, `Finish ${html(HERO_SOURCE[h])}`, 'game-btn green', `aria-description="Use one ${html(def.name)} to finish this hero upgrade"`)).join('')}</div>` : book ? '<small class="journey-hint">Use it while an eligible hero upgrades.</small>' : ''}</article>`;
+            })
+            .join('')
+        : '<p>No magic items currently held. Claim rewards along the track or open the inventory.</p>'
+    }</section>`;
+  }
+  private journeyRewardIcon(reward: JourneyReward) {
+    switch (reward.type) {
       case 'elixir':
       case 'dark':
-        return `${resource(r.type)} ${n(r.amount)} ${r.type === 'dark' ? 'Dark Elixir' : 'Elixir'}`;
+        return resource(reward.type);
       case 'ore':
-        return `${gearImage(r.ore)} ${n(r.amount)} ${ORES[r.ore].name}`;
+        return gearImage(reward.ore);
       case 'item':
-        return `${icon('Sparkles', 18)} ${r.count}× ${r.item}`;
-      case 'quest': {
-        const target = questTarget(JOURNEY_TIERS.findIndex((t) => t.reward === r));
-        return `${icon('Swords', 18)} Quest · ${target?.item ? nativeItemName(target.item) : target ? HERO_SOURCE[target.hero] : r.equipment}`;
-      }
+        return icon('Sparkles', 18);
       case 'equipment':
-        return `${icon('Anvil', 18)} ${HERO_SOURCE[r.hero]} Epic item · level ${r.level}`;
+        return icon('Anvil', 18);
+      case 'quest':
+        return icon('Swords', 18);
       case 'skin':
-        return `${icon('Crown', 18)} Majestic ${HERO_SOURCE[r.hero]} skin`;
+        return icon('Crown', 18);
+    }
+  }
+  /** Hero's Journey: reachable milestones, exact claim previews and an active quest. */
+  private journey() {
+    const m = this.model,
+      view = journeyView(m);
+    if (!view.open)
+      return `<div class="modal-body journey-body journey-gate" data-journey-gate="${view.gate}"><section class="journey-locked"><h2>${icon('LockKeyhole', 23)} Hero’s Journey locked</h2><p>Hero’s Journey opens at Town Hall ${JOURNEY_TOWN_HALL} with a completed Hero Hall. Your Town Hall: ${m.townhallLevel}.</p>${view.gate === 'townhall' ? button('progression', 'Town Hall progression', 'game-btn blue') : view.gate === 'building' && view.building ? `<p>Hero Hall under construction · <b data-upgrade="${view.building.id}">${time(((view.building.upgradeEnd ?? m.clock) - m.clock) / 1000)}</b> left.</p>${button(`select-building:${view.building.id}`, 'Locate Hero Hall', 'game-btn blue')}` : `<p>Build and finish the Hero Hall first.</p>${button('shop', 'Open the shop', 'game-btn green')}`}</section></div>`;
+    const options = `<option value="-1" ${this.journeyJump === -1 ? 'selected' : ''}>Overview</option>${view.rows.map((r) => `<option value="${r.index}" ${this.journeyJump === r.index ? 'selected' : ''}>Level ${r.tier.level} · ${html(r.title)}</option>`).join('')}`;
+    const pending = view.claimable.length,
+      remaining = view.rows.length - view.claimed,
+      next = view.next >= 0 ? JOURNEY_TIERS[view.next] : null;
+    const rows = view.rows
+      .map((row) => {
+        const { index, tier, state, title } = row;
+        const label =
+          state === 'claimed'
+            ? 'Claimed'
+            : state === 'quest-completed'
+              ? 'Quest complete'
+              : state === 'quest-active'
+                ? 'In progress'
+                : state === 'quest-ended'
+                  ? 'Quest ended'
+                  : state === 'quest-blocked'
+                    ? 'Finish the active quest first'
+                    : state === 'locked'
+                      ? `${n(tier.level - view.points)} more hero levels`
+                      : '';
+        const preview = row.preview
+          ? `<small data-journey-preview="${index}">${html(row.preview.note)}</small>`
+          : '';
+        return `<li class="journey-tier ${row.taken ? 'taken' : row.reached ? 'reached' : ''}" id="journey-tier-${index}" data-journey-tier-state="${state}" tabindex="-1"><b class="journey-level">${n(tier.level)}</b><div class="journey-reward-body"><span class="journey-reward">${this.journeyRewardIcon(tier.reward)}<span>${html(title)}</span></span>${preview}</div><div class="journey-tier-action">${state === 'claimable' ? button(`journey-claim:${index}`, tier.reward.type === 'quest' ? 'Start' : 'Claim', 'game-btn green', `aria-label="${tier.reward.type === 'quest' ? 'Start' : 'Claim'} level ${tier.level}: ${html(title)}"`) : `<span class="journey-state ${state === 'locked' ? 'locked' : ''}">${row.taken ? icon(state === 'quest-active' ? 'Clock3' : 'Check', 15) : ''}${html(label)}</span>`}</div></li>`;
+      })
+      .join('');
+    return `<div class="journey-toolbar"><header class="journey-progress"><div><b>${n(view.points)}</b><small>Hero levels / ${n(view.last)}</small></div><div class="journey-progress-detail"><div class="journey-bar" role="progressbar" aria-label="Total Hero Journey levels" aria-valuemin="0" aria-valuemax="${view.last}" aria-valuenow="${Math.min(view.last, view.points)}"><i style="transform:${fillScale((view.points / view.last) * 100)}"></i></div><small>${next ? `Next milestone: ${n(next.level)} · ${n(next.level - view.points)} more levels` : remaining ? 'All milestones reached' : 'All milestones claimed or started'} · ${n(pending)} ready</small></div></header><div class="journey-toolbar-actions">${button('journey-ready', `Ready (${n(pending)})`, 'game-btn green', pending ? '' : 'disabled')}${button('journey-next', 'Next milestone', 'game-btn stone', next ? '' : 'disabled')}<div class="journey-jump"><select id="journey-jump" aria-label="Jump to reward tier">${options}</select>${button('journey-jump', 'View', 'game-btn stone', 'aria-label="View selected reward tier"')}</div></div></div><div class="modal-body journey-body"><section class="journey-overview"><div class="journey-section-heading"><h2 id="journey-overview-heading" tabindex="-1">Journey overview</h2>${button('heroes', 'Open Hero Hall', 'game-btn stone')}</div><p>${n(view.reached)} / ${view.rows.length} milestones reached · ${n(view.claimed)} claimed or started · ${n(pending)} available now.</p><p>Progress is the sum of your permanent hero levels; temporary boosts do not add levels here.</p><div class="journey-heroes">${view.heroes.map((h) => `<div><img src="${heroPortrait(h.kind)}" alt=""><span>${html(HERO_SOURCE[h.kind])}<b>${h.level ? `Level ${h.level}` : 'Not recruited'}</b></span></div>`).join('')}</div></section>${view.active ? this.journeyQuestCard(view.active) : '<section class="journey-quest journey-quest-idle"><h3>No active Hero Quest</h3><p>Start a reached Quest milestone to earn stars with its required hero or equipment. Only one quest can run at a time.</p></section>'}${this.journeyInventory()}<h2 class="journey-track-heading">Reward track</h2><ol class="journey-track" aria-label="Hero’s Journey milestones">${rows}</ol><p class="journey-note">Ladder matches stand in for multiplayer stars. Unclaimed rewards remain available; an expired quest is not resumable in this village.</p></div>`;
+  }
+  private patchJourney() {
+    const m = this.model,
+      quest = m.journey.quest;
+    if (quest)
+      setText(
+        this.modalEl.querySelector('[data-journey-quest]'),
+        this.journeyTimeLeft(quest.ends - m.clock),
+      );
+    const notes = Array.from(this.modalEl.querySelectorAll<HTMLElement>('[data-journey-preview]'));
+    if (!notes.length) return;
+    const snapshot = journeySnapshot(m);
+    for (const note of notes) {
+      const index = Number(note.dataset.journeyPreview);
+      if (JOURNEY_TIERS[index]) setText(note, journeyRewardPreview(m, index, snapshot).note);
     }
   }
   // ----------------------------------------------------------------- battle
@@ -10051,6 +10131,7 @@ export class HUD {
     if (this.panel === 'heroes') this.patchHeroHall();
     if (this.panel === 'blacksmith') this.patchBlacksmith();
     if (this.panel === 'pets') this.patchPetHouse();
+    if (this.panel === 'journey') this.patchJourney();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();

@@ -11061,3 +11061,458 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     height: 90px;
   }
 }
+
+/* Hero's Journey: fixed milestone navigation, live quest card and explicit reward outcomes. */
+.modal[data-panel='journey'] .modal-header > div {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='journey'] .modal-header :is(.close-btn, .panel-back-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.journey-toolbar {
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 9px 24px;
+  background: #e8dec9;
+  border-bottom: 1px solid #cabc9f;
+}
+.journey-toolbar .journey-progress {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  margin: 0 0 8px;
+}
+.journey-toolbar .journey-progress > div:first-child b {
+  font-size: 25px;
+  line-height: 1.1;
+}
+.journey-toolbar .journey-progress > div:first-child small {
+  font-size: 10px;
+  line-height: 1.3;
+}
+.journey-progress-detail {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.journey-progress-detail small {
+  font-size: 11px;
+  line-height: 1.3;
+  color: #65563d;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.journey-toolbar-actions {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 7px;
+  align-items: center;
+  min-width: 0;
+}
+.journey-toolbar-actions .game-btn,
+.journey-jump select {
+  min-width: 44px;
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  padding: 7px 10px;
+  line-height: 1.3;
+}
+.journey-jump {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+}
+.journey-jump select {
+  width: 100%;
+  max-width: 100%;
+  border: 1px solid #bba98b;
+  border-radius: 7px;
+  background: #fff9ed;
+  color: #453828;
+  font: inherit;
+  font-size: 12px;
+}
+.modal[data-panel='journey'] .journey-body {
+  min-height: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  text-align: left;
+}
+.journey-overview,
+.journey-body .journey-quest,
+.journey-body .journey-items,
+.journey-body .journey-locked {
+  padding: 12px;
+  border: 1px solid #cabc9f;
+  border-radius: 9px;
+  background: #fbf3e1;
+  color: #594a36;
+  min-width: 0;
+}
+.journey-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  min-width: 0;
+}
+.journey-section-heading h2,
+.journey-section-heading h3 {
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.3;
+}
+.journey-section-heading .game-btn,
+.journey-locked .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 7px 9px;
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+.journey-overview p,
+.journey-body .journey-quest p,
+.journey-locked p,
+.journey-items > p {
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 6px 0;
+  color: #66563d;
+}
+.journey-heroes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 9px;
+}
+.journey-heroes > div {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 7px;
+  min-width: 0;
+  border: 1px solid #cabc9f;
+  border-radius: 7px;
+  background: #ede3cf;
+}
+.journey-heroes img {
+  width: 34px;
+  height: 40px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.journey-heroes span {
+  min-width: 0;
+  font-size: 11px;
+  color: #5d4e39;
+  display: grid;
+  gap: 3px;
+}
+.journey-heroes b {
+  font-size: 12px;
+  color: #493c2b;
+}
+.journey-body .journey-quest .eyebrow {
+  color: #75634a;
+  font-size: 10px;
+  white-space: normal;
+}
+.journey-body .journey-quest h3 {
+  font-size: 18px;
+  line-height: 1.35;
+  margin: 5px 0 8px;
+  overflow-wrap: anywhere;
+}
+.journey-body .journey-quest .journey-icon {
+  flex-shrink: 0;
+}
+.journey-body .journey-quest .journey-bar {
+  margin: 8px 0;
+}
+.journey-body [data-quest-readiness] {
+  font-weight: 800;
+  color: #925434;
+}
+.journey-body [data-quest-readiness='ready'] {
+  color: #416c45;
+}
+.journey-quest-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 8px;
+}
+.journey-quest-actions > :only-child {
+  grid-column: 1/-1;
+}
+.journey-quest-actions .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.3;
+  padding: 7px 9px;
+}
+.journey-body .journey-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  align-items: center;
+  padding: 9px 0;
+}
+.journey-body .journey-item .journey-icon {
+  flex-shrink: 0;
+}
+.journey-body .journey-item-text {
+  grid-column: 2;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.journey-body .journey-item-text strong {
+  font-size: 13px;
+  color: #4c3e2c;
+}
+.journey-body .journey-item-text b,
+.journey-body .journey-item-text small {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #6d5b40;
+}
+.journey-body .journey-item-actions {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.journey-body .journey-item-actions .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 7px;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.journey-body .journey-hint {
+  grid-column: 1/-1;
+  line-height: 1.4;
+  font-size: 11px;
+}
+.journey-body .journey-track-heading {
+  font-size: 18px;
+  line-height: 1.3;
+  margin: 0;
+}
+.journey-body .journey-tier {
+  grid-template-columns: 46px minmax(0, 1fr) minmax(90px, auto);
+  min-width: 0;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid #cabc9f;
+  background: #f2e8d3;
+}
+.journey-body .journey-tier.reached {
+  background: #fff6df;
+  border-color: #d6b577;
+  box-shadow: none;
+}
+.journey-body .journey-tier.taken {
+  opacity: 1;
+  background: #e8dec9;
+  color: #6e5b40;
+}
+.journey-body .journey-tier[data-journey-tier-state='quest-active'] {
+  background: #e3ebd8;
+  border-color: #a4b594;
+}
+.journey-body .journey-tier[data-journey-tier-state='quest-ended'] {
+  background: #efe1d1;
+  border-color: #ccad8d;
+}
+.journey-body .journey-level {
+  font-size: 18px;
+  line-height: 1.2;
+  color: #69563a;
+}
+.journey-reward-body {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.journey-body .journey-reward {
+  font-size: 13px;
+  line-height: 1.35;
+  min-width: 0;
+}
+.journey-body .journey-reward > :is(svg, img) {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+.journey-body .journey-reward > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.journey-reward-body [data-journey-preview] {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #725b3d;
+  overflow-wrap: anywhere;
+}
+.journey-tier-action {
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+.journey-body .journey-tier .game-btn {
+  min-width: 65px;
+  min-height: 44px;
+  white-space: normal;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.journey-body .journey-state {
+  white-space: normal;
+  line-height: 1.35;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  text-align: right;
+  max-width: 120px;
+}
+.journey-body .journey-state svg {
+  flex-shrink: 0;
+}
+.journey-body .journey-tier:focus,
+.journey-body :is(#journey-overview-heading, #journey-quest-heading, #journey-items-heading):focus {
+  outline: 2px solid #45788c;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.journey-locked h2 {
+  font-size: 20px;
+  margin: 0 0 7px;
+  line-height: 1.3;
+}
+@media (max-width: 700px) {
+  .journey-toolbar {
+    padding: 7px 12px;
+  }
+  .journey-toolbar-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .journey-jump {
+    grid-column: 1/-1;
+  }
+  .journey-heroes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .journey-body .journey-tier {
+    grid-template-columns: 32px minmax(0, 1fr) 72px;
+    gap: 6px;
+    padding: 7px;
+  }
+  .journey-body .journey-level {
+    font-size: 15px;
+  }
+  .journey-body .journey-reward {
+    font-size: 12px;
+  }
+  .journey-body .journey-reward > :is(svg, img) {
+    width: 18px;
+    height: 18px;
+  }
+  .journey-body .journey-item-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 360px) {
+  .modal[data-panel='journey'] .modal-header {
+    padding: 11px 12px;
+  }
+  .modal[data-panel='journey'] .modal-header h1 {
+    font-size: 22px;
+  }
+  .journey-body .journey-tier {
+    grid-template-columns: 30px minmax(0, 1fr);
+  }
+  .journey-tier-action {
+    grid-column: 2;
+    justify-content: stretch;
+  }
+  .journey-tier-action .game-btn {
+    width: 100%;
+  }
+  .journey-body .journey-state {
+    max-width: none;
+    text-align: left;
+  }
+  .journey-section-heading {
+    align-items: flex-start;
+  }
+  .journey-section-heading h2,
+  .journey-section-heading h3 {
+    font-size: 16px;
+  }
+  .journey-section-heading .game-btn {
+    max-width: 55%;
+  }
+  .journey-heroes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .modal[data-panel='journey'] .modal-header {
+    padding: 7px 16px;
+    align-items: center;
+  }
+  .modal[data-panel='journey'] .modal-header h1 {
+    font-size: 23px;
+    margin: 0;
+  }
+  .modal[data-panel='journey'] .modal-header small,
+  .modal[data-panel='journey'] .modal-header p {
+    display: none;
+  }
+  .journey-toolbar {
+    padding: 5px 12px;
+  }
+  .journey-toolbar .journey-progress {
+    margin-bottom: 4px;
+  }
+  .journey-toolbar .journey-progress > div:first-child b {
+    font-size: 20px;
+  }
+  .journey-toolbar-actions {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    gap: 5px;
+  }
+  .journey-jump {
+    grid-column: auto;
+  }
+  .journey-toolbar-actions .game-btn,
+  .journey-jump select {
+    font-size: 11px;
+    padding: 5px 7px;
+  }
+}

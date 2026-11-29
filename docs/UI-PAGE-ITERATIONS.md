@@ -40,7 +40,7 @@ unverified native screen is described as an exact match.
 | 21 | Hero Hall | Complete |
 | 22 | Hero Equipment / Blacksmith | Complete |
 | 23 | Pet House | Complete |
-| 24 | Hero's Journey | Pending |
+| 24 | Hero's Journey | Complete |
 | 25 | Helper Hut | Pending |
 | 26 | Crafting Station | Pending |
 | 27 | Magic items | Pending |
@@ -1291,3 +1291,62 @@ build was not rerun.
 Commit: `Refine Pet House roster, assignment and research readiness`.
 
 **Next:** 24 — Hero's Journey.
+
+
+### 24 — Hero's Journey
+
+The baseline covered all 113 milestone rows, but a fully reached track said
+"Track complete" even when all rewards were still waiting. Claim actions did
+not preview storage or inventory overflow, equipment rewards only named the
+hero, and an equipment quest omitted the model's fallback starting item.
+The track is server-configured and has no client table; the retained
+[Journey catalog](HEROES-JOURNEY.md), actual quest and claim model, hero
+progression and item/ore records are the source of the UI facts in this pass.
+
+- The fixed toolbar shows the total permanent hero levels against the final
+  milestone, not a misleading next-threshold fraction. It distinguishes
+  reached, claimed/started and currently available rewards. Ready and Next
+  jump to their exact milestone; the selector reaches the overview and all
+  113 tiers. Claim and Start actions name their exact milestone for assistive
+  technology and focus the claimed row or active quest after the transaction.
+- Claimable resource and ore rows preview the amount that fits and the amount
+  that will be lost; magic-item rows preview kept items and the exact gems
+  from selling overflow. Equipment rows name the next unowned Epic if claimed
+  now, or the Starry Ore fallback and its capacity limit. Claimed rows do not
+  pretend to know a previously granted Epic because the model records only
+  the tier, not that item's identity. Skin rows explain that they are recorded
+  but not drawn here. Resource preview changes patch the existing row in place.
+  Reward/quest toasts report actual accepted amounts, rather than overstating
+  what entered a full storage. Claim rules and payout amounts are unchanged.
+- The active quest card displays the exact hero, qualifying item (including
+  the starting-item fallback for an unowned target), stars, live countdown,
+  and the existing three-chest reward condition. It explains if the required
+  hero is absent, upgrading, benched or missing the equipment. Preparation
+  links open the exact Hero Hall or equipment destination and return to the
+  originating Journey control. When ready, Play ladder match uses the current
+  model lineup. The row distinguishes active, completed, ended and blocked
+  quests; the current local no-resume behavior is explicit.
+- The overview exposes all six actual hero levels and links to Hero Hall; the
+  held magic-item inventory shows real counts, limits and eligible hero Book
+  actions and links to Magic items. The locked Town Hall gate, missing Hall
+  and building Hall have their respective progression, Shop and Locate routes.
+  Narrow layouts wrap outcome text and keep every control at least 44 pixels.
+
+**Verified:** 160 before/after presentations, 16,385 milestone rows and
+10,040 final control observations (9,100 before) over five viewport sizes.
+The baseline's 160 undersized Close observations fell to zero, with no body
+overflow. All 113 threshold boundaries and their actual reward transactions
+were checked in normal, full and partial-storage/inventory states. All 37
+quest targets were checked against the model's equipment and lineup rules.
+The browser action sweep jumped to every tier and exercised all 113 Claim/Start
+actions, with all 37 quests ended through the actual expiry rule to test the
+next quest. Live reward/countdown updates, every hero Book target, the Hero
+Hall/equipment/inventory return links, the actual ladder launch, locked
+facility routes and portrait/landscape cutouts passed. Six focused browser
+cases, 147 unit tests, test typechecking and Markdown link validation passed.
+Evidence is in `output/ui-page-iterations/24-hero-journey/`. Exact original-client
+visual and text parity remains unverified; the production build was not rerun.
+
+Commit: `Refine Hero’s Journey milestones, reward previews and quest readiness`.
+
+**Next:** 25 — Helper Hut.

@@ -19,3 +19,13 @@ The Hero Hall's reward track. The client has no table for it (its rewards are se
 - Resuming a failed quest for gems: the wiki gives no price, so an expired quest simply ends.
 - The accelerated Ore Chest ranges: the wiki doesn't say who qualifies. The table is imported but not used.
 - The Mighty Morsel is held but has no effect: the client's tables do not describe it.
+
+
+## Journey presentation audit
+
+See [iteration 24](UI-PAGE-ITERATIONS.md#24--heros-journey) for the all-tier audit.
+The overview distinguishes reached milestones from taken rewards, previews the
+actual payout after storage and inventory caps, and shows the next Epic or
+Starry Ore fallback. The active quest uses the model's qualifying equipment
+(including the starting-item fallback), current hero lineup, countdown and
+preparation routes. The underlying catalog, quest and payment rules are unchanged.
