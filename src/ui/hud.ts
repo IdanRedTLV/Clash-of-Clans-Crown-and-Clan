@@ -53,6 +53,7 @@ import {
   nativeBuildings,
   nativeCampaignPending as campaignPending,
 } from '../game/native-campaign';
+import { CAMPAIGN_RANGES, CAMPAIGN_FILTERS, campaignGate, campaignView, type CampaignFilter, type CampaignStageView } from './campaign-view';
 import { sweeperStats } from '../game/air-control-stats';
 import {
   nativeRow,
@@ -1570,15 +1571,17 @@ export class HUD {
             .querySelectorAll<HTMLButtonElement>('[data-action^="layout-import:"]')
             .forEach((b) => (b.disabled = !shared));
         }
-        if (t.id === 'campaign-filter') {
-          this.campaignFilter = t.value as typeof this.campaignFilter;
+        if (t.id === 'campaign-filter' && CAMPAIGN_FILTERS.includes(t.value as CampaignFilter)) {
+          this.campaignFilter = t.value as CampaignFilter;
           this.render();
           this.modalEl.querySelector('.campaign-list')?.scrollTo(0, 0);
         }
         if (t.id === 'campaign-section' && t.value) {
-          this.campaignFilter = 'all';
-          this.render();
-          this.scrollToStage(Number(t.value), true);
+          const index = Number(t.value);
+          if (Number.isInteger(index) && index >= 0 && index < NATIVE_CAMPAIGN.length)
+            this.revealCampaignStage(index);
+          const picker = this.modalEl.querySelector<HTMLSelectElement>('#campaign-section');
+          if (picker) picker.value = '';
         }
         if (t.id === 'army-search' || t.id === 'army-show' || t.id === 'army-family') {
           if (t.id === 'army-search') this.armyFilter.query = t.value.slice(0, 40);
@@ -1849,11 +1852,15 @@ export class HUD {
     if (!card || !list) return;
     list.scrollTop += card.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
     if (!focus) return;
-    const attack = card.querySelector<HTMLButtonElement>('[data-action^="attack:"]');
-    if (!attack || attack.disabled) return;
-    // Compact screens can show the start of a row while its action is still clipped.
-    const overflow = attack.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom;
-    if (overflow > 0) list.scrollTop += overflow;
+    const attack =
+      card.querySelector<HTMLButtonElement>('[data-action^="attack:"]:enabled') ??
+      card.querySelector<HTMLButtonElement>('[data-action^="campaign-scout:"]');
+    if (!attack) return;
+    // Even a locked destination can be inspected; reveal the exact enabled control.
+    const viewport = list.getBoundingClientRect(),
+      bounds = attack.getBoundingClientRect();
+    if (bounds.bottom > viewport.bottom) list.scrollTop += bounds.bottom - viewport.bottom;
+    else if (bounds.top < viewport.top) list.scrollTop += bounds.top - viewport.top;
     attack.focus({ preventScroll: true });
   }
   private modalScrollBody() {
@@ -3749,7 +3756,7 @@ export class HUD {
           this.showDrawer('army');
           break;
         }
-        m.startLadder();
+        m.startLadder(this.panel === 'campaign' ? this.campaignLadderReview : undefined);
         if (m.battle) {
           this.panel = null;
           this.drawerPanel = null;
@@ -4914,6 +4921,24 @@ export class HUD {
         !this.modalEl.contains(document.activeElement)
       )
         this.focusShortfallAction();
+      if (
+        this.panel === 'campaign' &&
+        focused.action &&
+        !this.modalEl.contains(document.activeElement)
+      ) {
+        const index = focused.action.startsWith('attack:')
+          ? Number(focused.action.slice(7))
+          : focused.action.startsWith('campaign-scout:')
+            ? Number(focused.action.slice(15))
+            : -1;
+        const target =
+          index >= 0
+            ? this.modalEl.querySelector<HTMLElement>(`[data-action="campaign-scout:${index}"]`)
+            : null;
+        (target ?? this.modalEl.querySelector<HTMLElement>('#campaign-filter'))?.focus({
+          preventScroll: true,
+        });
+      }
       if (this.panel === 'buildings' && document.activeElement?.matches('.building-list-item'))
         document.activeElement.scrollIntoView({ block: 'nearest' });
       if (this.panel === 'builders' && active.closest('.builder-menu')) {
@@ -4950,31 +4975,68 @@ export class HUD {
   private patchCampaign(markup: string) {
     const template = document.createElement('template');
     template.innerHTML = markup;
-    const nav = this.modalEl.querySelector('.campaign-nav');
-    const nextNav = template.content.querySelector('.campaign-nav');
-    const filter = nav?.querySelector<HTMLSelectElement>('#campaign-filter');
-    const nextFilter = nextNav?.querySelector<HTMLSelectElement>('#campaign-filter');
-    const parts = ['.modal-header', '.campaign-summary', '.campaign-rules', '.campaign-list'].map(
-      (selector) => [
-        this.modalEl.querySelector(selector),
-        template.content.querySelector(selector),
-      ],
-    );
-    if (!nav || !nextNav || !filter || !nextFilter || parts.some(([old, next]) => !old || !next))
+    const nav = this.modalEl.querySelector('.campaign-nav'),
+      nextNav = template.content.querySelector('.campaign-nav');
+    const filter = nav?.querySelector<HTMLSelectElement>('#campaign-filter'),
+      nextFilter = nextNav?.querySelector<HTMLSelectElement>('#campaign-filter');
+    const list = this.modalEl.querySelector<HTMLElement>('.campaign-list'),
+      nextList = template.content.querySelector<HTMLElement>('.campaign-list');
+    const parts = ['.modal-header', '.campaign-summary', '.campaign-rules'].map((selector) => [
+      this.modalEl.querySelector(selector),
+      template.content.querySelector(selector),
+    ]);
+    if (
+      !nav ||
+      !nextNav ||
+      !filter ||
+      !nextFilter ||
+      !list ||
+      !nextList ||
+      parts.some(([old, next]) => !old || !next)
+    )
       return false;
     for (const [old, next] of parts)
       if (old && next && old.outerHTML !== next.outerHTML) old.replaceWith(next);
-    const currentContinue = nav.querySelector('[data-action="campaign-continue"]');
-    const nextContinue = nextNav.querySelector('[data-action="campaign-continue"]');
-    if (!currentContinue && nextContinue) nav.prepend(nextContinue);
-    else if (currentContinue && !nextContinue) currentContinue.remove();
-    else if (
-      currentContinue &&
-      nextContinue &&
-      currentContinue.outerHTML !== nextContinue.outerHTML
-    )
+    const currentContinue = nav.querySelector('[data-campaign-next]'),
+      nextContinue = nextNav.querySelector('[data-campaign-next]');
+    if (currentContinue && nextContinue && currentContinue.outerHTML !== nextContinue.outerHTML)
       currentContinue.replaceWith(nextContinue);
+    else if (!currentContinue && nextContinue) nav.prepend(nextContinue);
+    else if (currentContinue && !nextContinue) currentContinue.remove();
+    // Both native select elements stay mounted through filtering and section changes.
+    for (const option of Array.from(filter.options)) {
+      const next = Array.from(nextFilter.options).find((o) => o.value === option.value);
+      if (next) setText(option, next.textContent ?? '');
+    }
     if (filter.value !== nextFilter.value) filter.value = nextFilter.value;
+    // A mounted map image gains its src lazily. Comparing the whole list's HTML would
+    // rebuild every card each time, so compare the stage's semantic key instead.
+    const existing = new Map(Array.from(list.children).map((el) => [el.id, el as HTMLElement]));
+    let cursor: ChildNode | null = list.firstChild;
+    for (const next of Array.from(nextList.children) as HTMLElement[]) {
+      const old = existing.get(next.id);
+      existing.delete(next.id);
+      let node = next;
+      if (old) {
+        if (old.dataset.campaignKey === next.dataset.campaignKey) node = old;
+        else {
+          const before = old.querySelector<HTMLImageElement>('img[data-campaign-map][src]'),
+            after = next.querySelector<HTMLImageElement>('img[data-campaign-map]');
+          if (before && after && before.dataset.campaignMap === after.dataset.campaignMap)
+            after.src = before.src;
+          if (old === cursor) cursor = old.nextSibling;
+          old.replaceWith(next);
+          // The replacement already occupies the old row's position.
+          if (cursor === next.nextSibling) {
+            cursor = next.nextSibling;
+            continue;
+          }
+        }
+      }
+      if (node !== cursor) list.insertBefore(node, cursor);
+      cursor = node.nextSibling;
+    }
+    for (const old of existing.values()) old.remove();
     return true;
   }
   /**
@@ -10468,14 +10530,7 @@ export class HUD {
     return `<h3>Army provided</h3><p class="campaign-scout-note">${PRACTICE_TEXTS.title} brings its own army at these levels; yours stays home.${drill.steps.length ? (firstAttempt ? ' Your first attack is guided step by step.' : '') : ''}</p>${this.composition(drill.army, drill.spells, drill)}${cargo ? `<p><b>Battle Blimp cargo</b> · ${cargo}</p>` : ''}${heroes ? `<p class="preset-heroes">${icon('ShieldCheck', 14)} ${heroes}</p>` : ''}`;
   }
   private campaignLockReason(index: number) {
-    if (campaignPending(index)) return 'This village is coming soon.';
-    if (this.model.campaignOpen(index)) return '';
-    const drill = practiceLevelAt(index);
-    if (drill) return `Opens at Town Hall ${drill.townHall}.`;
-    const names = NATIVE_CAMPAIGN[index].dependencies.map(
-      (stage) => NATIVE_CAMPAIGN[stage - 1].name,
-    );
-    return `Earn a star in ${names.join(' or ')} to unlock.`;
+    return campaignGate(this.model, index).reason;
   }
   private campaignScout() {
     const m = this.model,
@@ -10526,62 +10581,114 @@ export class HUD {
     return `<div class="modal-body practice-cargo-body"><p>Deploy a siege to carry these troops. End the siege to release them, or wait for it to fall.</p><p role="status" class="practice-cargo-capacity">${housing} / ${capacity} troop housing</p><ul class="practice-cargo-rows">${rows.join('')}</ul></div><footer class="modal-footer practice-cargo-footer">${button('practice-cargo-back', 'Back', 'game-btn stone')}${button('practice-cargo-start', 'Start practice', 'game-btn green', housing && housing <= capacity && this.model.siegeCount ? '' : 'disabled')}</footer>`;
   }
   /** Campaign list filter and position; kept between visits. */
-  private campaignFilter: 'all' | 'open' | 'stars' | 'done' = 'all';
+  private campaignFilter: CampaignFilter = 'all';
   private campaignScroll: number | null = null;
-  /** Card markup by stage; rebuilt only when that stage's stars, lock or loot change. */
+  private campaignLadderReview?: ReturnType<typeof campaignView>['ladder'];
+  /** Card markup by stage; rebuilt only when that stage's state changes. */
   private campaignCards = new Map<number, { key: string; markup: string }>();
+  private campaignCardStatus(row: CampaignStageView) {
+    if (row.state === 'pending') return 'Unavailable';
+    if (row.state === 'locked') return 'Locked';
+    if (row.state === 'complete') return 'Three stars earned';
+    if (row.state === 'partial') return `${row.score} of 3 stars earned`;
+    return row.needsArmy ? 'Open · army needed' : 'Open · not yet won';
+  }
+  private campaignRow(row: CampaignStageView) {
+    const { stage: v, index: i, gate, score, drill, loot, needsArmy, state } = row;
+    const key = `${state}|${needsArmy}|${score}|${loot.gold}|${loot.elixir}|${loot.dark}`;
+    const cached = this.campaignCards.get(i);
+    if (cached?.key === key) return cached.markup;
+    const label = gate.pending
+      ? 'Coming soon'
+      : !gate.open
+        ? 'Locked'
+        : needsArmy
+          ? 'Scout'
+          : `Attack ${icon('ArrowRight', 17)}`;
+    const description =
+      gate.reason ||
+      (drill
+        ? 'The level provides its army.'
+        : needsArmy
+          ? 'Scout the village and prepare an army.'
+          : 'Start this raid with your prepared army.');
+    const info =
+      gate.reason ||
+      (drill
+        ? `Army provided: ${practiceArmyLine(drill)}. Your own army stays home.`
+        : score === 3
+          ? 'All stars earned. You may return for remaining loot.'
+          : score
+            ? 'Replay to earn the remaining stars.'
+            : v.dependencies.length
+              ? 'Win a star to open the next path.'
+              : 'Your campaign begins here.');
+    const lootPart = (k: 'gold' | 'elixir' | 'dark', amount: number) =>
+      `<span data-campaign-loot="${k}" aria-label="${n(amount)} ${html(GEM_TEXTS[k])}">${resource(k)} ${n(amount)}</span>`;
+    const lootNote = !row.hasLoot
+      ? row.originallyHadLoot
+        ? `Loot depleted · ${score < 3 ? 'Replay for stars' : 'All stars earned'}`
+        : 'No loot reward'
+      : score === 3
+        ? 'Loot remains after the three-star clear.'
+        : '';
+    const markup = `<article class="campaign-card ${gate.open ? '' : 'locked'}" id="campaign-stage-${i}" data-stage="${v.stage}" data-campaign-state="${state}" data-campaign-family="${row.family}" data-campaign-key="${key}"><div class="campaign-number" aria-label="Stage ${v.stage}">${v.stage}</div>${this.campaignMap(i)}<div class="campaign-info"><span class="campaign-kind">${drill ? 'Provided-army Practice' : row.family === 'forged' ? 'Fan-made raid' : 'Single-player raid'}</span><h3>${html(v.name)}</h3><small class="campaign-stage-status">${html(this.campaignCardStatus(row))}</small><p>${html(info)}</p>${row.family === 'forged' ? '<small class="campaign-fan-made">Fan-made · not a client village</small>' : ''}${v.recommendedTownHall ? `<small class="campaign-recommendation">Suggested Town Hall: ${v.recommendedTownHall}</small>` : ''}<span class="campaign-loot-caption">Remaining loot</span><div class="campaign-loot" aria-label="Remaining loot">${lootPart('gold', loot.gold)}${lootPart('elixir', loot.elixir)}${loot.dark !== undefined ? lootPart('dark', loot.dark) : ''}</div>${lootNote ? `<small class="campaign-depleted">${html(lootNote)}</small>` : ''}</div><div class="campaign-action"><div class="campaign-stars" role="img" aria-label="${starCountLabel(score)}">${'★'.repeat(score)}<span>${'★'.repeat(3 - score)}</span></div>${button(`attack:${i}`, label, `game-btn ${gate.open ? 'orange' : 'stone'}`, `${gate.open ? '' : 'disabled'} aria-description="${html(description)}"`)}</div></article>`;
+    this.campaignCards.set(i, { key, markup });
+    return markup;
+  }
   private campaign() {
-    const stars = this.model.state.nativeCampaign?.stars ?? [];
-    const next = this.nextCampaignStage();
-    const filter = this.campaignFilter;
-    const option = (value: string, label: string) =>
-      `<option value="${value}"${value === filter ? ' selected' : ''}>${label}</option>`;
-    // Where each part of the map begins, for the section jump.
-    const sections = (['goblin', 'challenge', 'forged'] as const)
-      .map(
-        (family) =>
-          [family, NATIVE_CAMPAIGN.findIndex((v) => (v.family ?? 'goblin') === family)] as const,
-      )
-      .filter(([, i]) => i >= 0);
+    const view = campaignView(this.model, this.campaignFilter),
+      filter = this.campaignFilter;
+    this.campaignLadderReview = view.ladder;
+    const filterNames: Record<CampaignFilter, string> = {
+      all: 'All villages',
+      open: 'Not yet won',
+      stars: 'Missing stars (open)',
+      done: 'Three stars',
+    };
+    const filterOptions = CAMPAIGN_FILTERS.map(
+      (value) =>
+        `<option value="${value}" ${value === filter ? 'selected' : ''}>${filterNames[value]} · ${view.counts[value]}</option>`,
+    ).join('');
     const sectionName = {
       goblin: 'Goblin map',
       challenge: PRACTICE_TEXTS.title,
       forged: 'Fan-made villages',
     };
-    // The client ships 103 stages; the rest are the project's own, and say so.
-    const forged = NATIVE_CAMPAIGN.filter((v) => v.family === 'forged').length;
-    const shown = (i: number) => {
-      const score = stars[i] ?? 0;
-      const open = this.model.campaignOpen(i) && !campaignPending(i);
-      if (filter === 'open') return open && !score;
-      if (filter === 'stars') return open && score < 3;
-      if (filter === 'done') return score === 3;
-      return true;
-    };
-    const ladder = this.model.ladderPreview.match;
-    const armyReady = this.model.armyReady;
-    const prepare = armyReady
-      ? ''
-      : button('campaign-army', `${icon('Tent', 17)} Prepare army`, 'game-btn green');
-    return `<div class="campaign-summary">${prepare}${button('practice', `${icon('ShieldCheck', 17)} Practice your defense`, 'game-btn blue', armyReady ? '' : 'disabled')}${this.model.siegeCount && this.model.clanCastle ? button('practice-cargo', 'Practice siege cargo', 'game-btn blue') : ''}${button('ladder', `${icon('Trophy', 17)} Ladder match <small>+${ladder.win} / −${ladder.loss}</small>`, 'game-btn orange', `${armyReady ? '' : 'disabled'} aria-label="Ladder match: win up to ${ladder.win} trophies, lose ${ladder.loss}"`)}${icon('Map', 23)} <span>${NATIVE_CAMPAIGN.length} villages · ${forged} fan-made</span><b>${stars.reduce((a, b) => a + b, 0)} / ${NATIVE_CAMPAIGN.length * 3} ${icon('Star', 17)}</b></div><div class="campaign-nav">${next === null ? '' : button('campaign-continue', `${icon('ArrowRight', 17)} Continue · ${html(NATIVE_CAMPAIGN[next].name)}`, 'game-btn orange')}<select id="campaign-filter" aria-label="Show villages">${option('all', 'All villages')}${option('open', 'Not yet won')}${option('stars', 'Missing stars')}${option('done', 'Three stars')}</select><select id="campaign-section" aria-label="Jump to">${'<option value="">Jump to…</option>'}${sections.map(([family, i]) => `<option value="${i}">${sectionName[family]} · ${NATIVE_CAMPAIGN[i].stage}+</option>`).join('')}</select></div><p class="campaign-rules">Campaign villages: no time limit · no trophy changes · loot does not replenish</p><div class="modal-body campaign-list">${NATIVE_CAMPAIGN.map(
-      (v, i) => {
-        if (!shown(i)) return '';
-        const loot = this.model.campaignLoot(i, 'goblin-v1');
-        const pending = campaignPending(i);
-        const locked = !this.model.campaignOpen(i),
-          score = stars[i] ?? 0;
-        // A Practice level brings its own army and opens at its Town Hall.
-        const drill = practiceLevelAt(i);
-        const needsArmy = !locked && !pending && !drill && !armyReady;
-        const lockReason = this.campaignLockReason(i);
-        const key = `${locked}|${needsArmy}|${score}|${loot.gold}|${loot.elixir}|${loot.dark}`;
-        const cached = this.campaignCards.get(i);
-        if (cached?.key === key) return cached.markup;
-        const markup = `<article class="campaign-card ${locked || pending ? 'locked' : ''}" id="campaign-stage-${i}" data-stage="${v.stage}"><div class="campaign-number">${locked ? icon('LockKeyhole', 22) : v.stage}</div>${this.campaignMap(i)}<div class="campaign-info"><span>${drill ? PRACTICE_TEXTS.title.toUpperCase() : 'SINGLE PLAYER'}</span><h3>${v.name}</h3><p>${lockReason ? html(lockReason) : drill ? `Fought with its own army: ${practiceArmyLine(drill)}. Yours stays home.` : v.dependencies.length ? 'Win a star to open the next path.' : 'Your campaign begins here.'}</p>${v.family === 'forged' ? '<small class="campaign-fan-made">Fan-made · not a client village</small>' : ''}${v.recommendedTownHall ? `<small class="campaign-recommendation">Suggested Town Hall: ${v.recommendedTownHall}</small>` : ''}<div class="campaign-loot" aria-label="Remaining loot">${coin} ${n(loot.gold)} ${elixir} ${n(loot.elixir)}${loot.dark !== undefined ? ` ${resource('dark')} ${n(loot.dark)}` : ''}</div>${loot.gold || loot.elixir || loot.dark ? '' : `<small class="campaign-depleted">Loot depleted${score < 3 ? ' · Replay for stars' : ' · Village cleared'}</small>`}</div><div class="campaign-action"><div class="campaign-stars" role="img" aria-label="${starCountLabel(score)}">${'★'.repeat(score)}<span>${'★'.repeat(3 - score)}</span></div>${button(`attack:${i}`, pending ? 'Coming soon' : locked ? 'Locked' : needsArmy ? 'Scout' : `Attack ${icon('ArrowRight', 17)}`, 'game-btn ' + (locked || pending ? 'stone' : 'orange'), locked || pending ? 'disabled' : '')}</div></article>`;
-        this.campaignCards.set(i, { key, markup });
-        return markup;
-      },
-    ).join('')}</div>`;
+    const sections = CAMPAIGN_RANGES.map(
+      (group) =>
+        `<optgroup label="${html(sectionName[group.family])} · ${NATIVE_CAMPAIGN[group.first].stage}–${NATIVE_CAMPAIGN[group.last].stage}">${NATIVE_CAMPAIGN.slice(
+          group.first,
+          group.last + 1,
+        )
+          .map(
+            (stage, offset) =>
+              `<option value="${group.first + offset}">${stage.stage} · ${html(stage.name)}</option>`,
+          )
+          .join('')}</optgroup>`,
+    ).join('');
+    const ladder = view.ladder.match,
+      opponent = NATIVE_CAMPAIGN[view.ladder.index],
+      armyLabel = view.armyReady ? 'Manage army' : 'Prepare army';
+    const modeSummary = `<div class="campaign-mode-actions">${button('campaign-army', `${icon('Tent', 17)} <span>${armyLabel}</span>`, 'game-btn green', `aria-label="${armyLabel}"`)}${button('practice', `${icon('ShieldCheck', 17)} <span>Practice your defense<small>Timed · keep army</small></span>`, `game-btn ${view.armyReady ? 'blue' : 'stone'}`, `${view.armyReady ? '' : 'disabled'} aria-label="Practice your defense" aria-description="${view.armyReady ? 'Practice against your village without spending your army.' : 'Prepare a deployable army first.'}"`)}${view.cargoReady ? button('practice-cargo', 'Practice siege cargo', 'game-btn blue', 'aria-description="Configure the troops carried by a siege machine in practice."') : ''}${button('ladder', `${icon('Trophy', 17)} <span>Ladder match<small>Local · +${ladder.win} / −${ladder.loss}</small><small class="campaign-ladder-opponent">Opponent: ${n(ladder.opponent)} trophies</small></span>`, `game-btn ${view.armyReady ? 'orange' : 'stone'}`, `${view.armyReady ? '' : 'disabled'} aria-label="Ladder match: win up to ${ladder.win} trophies, lose ${ladder.loss}" aria-description="${view.armyReady ? html(`Local opponent ${opponent.name}, ${n(ladder.opponent)} trophies. Timed, trophies only, no loot.`) : 'Prepare a deployable army first.'}"`)}</div>`;
+    const next =
+      view.next === null
+        ? `<p class="campaign-complete-note" data-campaign-next>${view.complete === view.total ? 'All villages have three stars.' : 'All open villages have three stars; other paths remain locked.'}</p>`
+        : button(
+            'campaign-continue',
+            `<span>Continue · <span class="campaign-continue-name">${html(NATIVE_CAMPAIGN[view.next].name)}</span></span>`,
+            'game-btn orange',
+            `data-campaign-next aria-label="Continue · ${html(NATIVE_CAMPAIGN[view.next].name)}" title="${html(NATIVE_CAMPAIGN[view.next].name)}"`,
+          );
+    const empty =
+      filter === 'done'
+        ? 'No three-star villages yet.'
+        : filter === 'open'
+          ? 'No open villages without a star.'
+          : filter === 'stars'
+            ? 'No open villages missing stars.'
+            : 'No villages to show.';
+    return `<div class="campaign-summary">${modeSummary}<div class="campaign-counts"><span>${view.total} villages · ${view.familyCounts.forged} fan-made</span><b>${n(view.stars)} / ${n(view.maxStars)} ${icon('Star', 15)}</b><small>Showing ${view.visible.length} / ${view.total}</small></div></div><div class="campaign-nav">${next}<select id="campaign-filter" aria-label="Show villages">${filterOptions}</select><select id="campaign-section" aria-label="Jump to">${'<option value="">Jump to village…</option>'}${sections}</select></div><p class="campaign-rules">Campaign villages: no time limit · no trophy changes · loot does not replenish</p><div class="modal-body campaign-list">${view.visible.length ? view.visible.map((row) => this.campaignRow(row)).join('') : `<div class="campaign-empty" id="campaign-empty" data-campaign-key="${filter}"><h2>${empty}</h2><p>Choose another filter or jump to a village above.</p></div>`}</div>`;
   }
 
   private settings() {

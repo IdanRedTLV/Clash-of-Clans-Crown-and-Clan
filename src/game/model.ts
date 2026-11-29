@@ -6812,9 +6812,19 @@ export class GameModel {
     return ladderOpponent(this.state.ladderSeed ?? 0, this.townhallLevel, this.state.trophies);
   }
   /** Attack the next ladder opponent. Each match started moves on to a new opponent. */
-  startLadder() {
+  startLadder(reviewed?: { index: number; match: LadderMatch }) {
     if (this.battle) return;
     const { index, match } = this.ladderPreview;
+    if (
+      reviewed &&
+      (index !== reviewed.index ||
+        match.opponent !== reviewed.match.opponent ||
+        match.win !== reviewed.match.win ||
+        match.loss !== reviewed.match.loss)
+    ) {
+      this.notify('The local Ladder offer changed. Review the current opponent before attacking.');
+      return;
+    }
     this.startBattle(index, false, 'goblin-v1', match);
     // startBattle may refuse (no army); the same opponent then waits for the next try.
     if ((this.battle as Battle | null)?.ladder)

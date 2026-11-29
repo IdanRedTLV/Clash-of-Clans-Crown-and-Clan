@@ -14534,3 +14534,387 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     padding: 12px;
   }
 }
+
+/* Campaign selection: compact fixed navigation, distinct modes and independently scrollable rows. */
+.modal[data-panel='campaign'] {
+  width: 820px;
+}
+.modal[data-panel='campaign'] .modal-header > div:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='campaign'] .close-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.campaign-modal .campaign-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 8px 16px 5px;
+  flex-shrink: 0;
+  color: #685639;
+}
+.campaign-mode-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+.campaign-modal .campaign-mode-actions .game-btn {
+  min-height: 44px;
+  min-width: 44px;
+  width: 100%;
+  padding: 6px 7px;
+  font-size: 12px;
+  white-space: normal;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.campaign-mode-actions .game-btn > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.campaign-modal .campaign-mode-actions .game-btn small {
+  display: block;
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.2;
+}
+.campaign-mode-actions .game-btn svg {
+  flex-shrink: 0;
+}
+.campaign-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+  font-size: 11px;
+  line-height: 1.2;
+  min-width: 0;
+}
+.campaign-counts > b {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #91601e;
+}
+.campaign-counts > small {
+  margin-left: auto;
+  font-size: 11px;
+}
+.campaign-modal .campaign-nav {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  padding: 0 16px 6px;
+  flex-shrink: 0;
+}
+.campaign-modal .campaign-nav select {
+  height: 44px;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: none;
+  width: 100%;
+  text-overflow: ellipsis;
+  font-family: inherit;
+  font-size: 12px;
+  overflow: hidden;
+}
+.campaign-modal .campaign-nav .game-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 8px;
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+.campaign-modal .campaign-nav .game-btn > span {
+  min-width: 0;
+  display: block;
+}
+.campaign-complete-note {
+  min-width: 0;
+  align-self: center;
+  font-size: 12px;
+  line-height: 1.3;
+  color: #506139;
+  font-weight: 700;
+  margin: 0;
+}
+.campaign-modal .campaign-rules {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1.2;
+  padding: 5px 12px;
+}
+.campaign-modal .campaign-list {
+  flex: 1 1 auto;
+  min-height: 100px;
+  align-content: start;
+  grid-auto-rows: max-content;
+  padding: 10px 16px 16px;
+  gap: 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.campaign-modal .campaign-card {
+  display: grid;
+  grid-template-columns: 34px 94px minmax(0, 1fr) minmax(92px, auto);
+  align-items: center;
+  min-width: 0;
+  padding: 10px;
+  gap: 10px;
+}
+.campaign-modal .campaign-card[data-campaign-state='complete'] {
+  border-color: #a5b77c;
+  background: #edf0d5;
+}
+.campaign-modal .campaign-number {
+  width: 34px;
+  min-width: 0;
+  height: 32px;
+  font-size: 15px;
+}
+.campaign-modal .campaign-map-button {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  position: relative;
+  background: #d9ccb0;
+}
+.campaign-modal .campaign-map-button:has(img:not([src]))::after {
+  content: 'Map';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  color: #655438;
+}
+.campaign-modal .campaign-info h3 {
+  color: #51432d;
+  font-size: 18px;
+  line-height: 1.18;
+  margin: 3px 0;
+}
+.campaign-modal .campaign-info > .campaign-kind {
+  font-size: 10px;
+  color: #796548;
+  letter-spacing: 0.3px;
+}
+.campaign-stage-status {
+  display: inline-block;
+  color: #4e6137;
+  font-size: 11px;
+  font-weight: 700;
+  background: #e3e9cc;
+  border-radius: 5px;
+  padding: 2px 5px;
+  margin-bottom: 3px;
+}
+.campaign-card.locked .campaign-stage-status {
+  color: #685639;
+  background: #e5dac3;
+}
+.campaign-modal .campaign-info p {
+  display: block;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #685639;
+  margin: 2px 0 5px;
+}
+.campaign-modal .campaign-info .campaign-recommendation,
+.campaign-modal .campaign-info .campaign-fan-made {
+  font-size: 11px;
+  margin: 4px 0;
+}
+.campaign-modal .campaign-info > .campaign-loot-caption {
+  display: block;
+  font-size: 10px;
+  color: #685639;
+  letter-spacing: 0;
+  margin: 4px 0;
+}
+.campaign-modal .campaign-info .campaign-loot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+}
+.campaign-modal .campaign-loot > span {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #655438;
+}
+.campaign-modal .campaign-loot .resource-icon {
+  margin-left: 0;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.campaign-modal .campaign-depleted {
+  font-size: 11px;
+  color: #586044;
+}
+.campaign-modal .campaign-action {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+}
+.campaign-modal .campaign-stars {
+  margin: 0;
+  font-size: 19px;
+  white-space: nowrap;
+}
+.campaign-modal .campaign-action .game-btn {
+  min-height: 44px;
+  min-width: 44px;
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 6px 9px;
+}
+.campaign-empty {
+  display: grid;
+  min-height: 100px;
+  place-content: center;
+  text-align: center;
+  padding: 9px;
+  gap: 5px;
+  color: #685639;
+}
+.campaign-empty h2 {
+  font-size: 17px;
+  color: #51432d;
+}
+.campaign-empty p {
+  font-size: 12px;
+  line-height: 1.4;
+}
+@media (max-width: 700px) {
+  .campaign-modal .campaign-card {
+    grid-template-columns: 34px 64px minmax(0, 1fr) minmax(84px, auto);
+    padding: 8px;
+    gap: 8px;
+  }
+  .campaign-modal .campaign-info h3 {
+    font-size: 16px;
+  }
+}
+@media (max-width: 500px) {
+  .campaign-modal .campaign-summary {
+    padding: 6px 10px 4px;
+  }
+  .campaign-mode-actions {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .campaign-modal .campaign-mode-actions .game-btn {
+    padding: 6px;
+    font-size: 11px;
+  }
+  .campaign-modal .campaign-mode-actions .game-btn .campaign-ladder-opponent {
+    display: none;
+  }
+  .campaign-modal .campaign-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0 10px 6px;
+  }
+  .campaign-modal .campaign-nav [data-campaign-next] {
+    grid-column: 1/-1;
+  }
+  .campaign-modal .campaign-list {
+    padding: 8px 10px 12px;
+  }
+  .campaign-modal .campaign-card {
+    grid-template-columns: 32px 64px minmax(0, 1fr);
+    align-items: start;
+  }
+  .campaign-modal .campaign-action {
+    grid-column: 2/-1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 7px;
+  }
+  .campaign-modal .campaign-action .game-btn {
+    width: auto;
+    min-width: 85px;
+  }
+  .campaign-modal .campaign-number {
+    width: 32px;
+  }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .campaign-modal .modal-header {
+    padding: 3px 12px;
+    align-items: center;
+  }
+  .campaign-modal .modal-header > div:first-child {
+    display: block;
+  }
+  .campaign-modal .modal-header h1 {
+    font-size: 25px;
+    margin: 0;
+  }
+  .campaign-modal .modal-header small,
+  .campaign-modal .modal-header p {
+    display: none;
+  }
+  .campaign-modal .campaign-summary {
+    padding: 3px 10px;
+    gap: 3px;
+  }
+  .campaign-mode-actions {
+    gap: 4px;
+  }
+  .campaign-modal .campaign-mode-actions .game-btn {
+    padding: 3px 5px;
+    font-size: 11px;
+  }
+  .campaign-modal .campaign-mode-actions .game-btn .campaign-ladder-opponent {
+    display: none;
+  }
+  .campaign-mode-actions .game-btn svg {
+    width: 14px;
+  }
+  .campaign-counts {
+    font-size: 10px;
+    gap: 3px 7px;
+  }
+  .campaign-counts > small {
+    font-size: 10px;
+  }
+  .campaign-modal .campaign-nav {
+    padding: 0 10px 3px;
+    gap: 4px;
+  }
+  .campaign-modal .campaign-nav .game-btn {
+    font-size: 11px;
+  }
+  .campaign-modal .campaign-nav .game-btn > span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .campaign-modal .campaign-rules {
+    padding: 3px 10px;
+    font-size: 10px;
+  }
+  .campaign-modal .campaign-list {
+    padding: 5px 10px 8px;
+  }
+}

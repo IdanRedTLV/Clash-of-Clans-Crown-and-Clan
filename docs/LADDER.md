@@ -12,3 +12,10 @@ The live game moves trophies through multiplayer attacks against other players' 
 ## Limits
 
 This is not matchmaking. There are no real opponents, defenses against your village, shields, Legend League or ranked seasons.
+
+The Campaign page's local Ladder button shows its displayed trophy offer and
+identifies the preview as local rather than matchmaking. The dispatch checks
+the reviewed stage, opponent and stake against the deterministic current
+preview before starting or advancing the seed. A changed offer is refreshed
+without starting a battle. This is authored UI safety behavior for this
+project's local mode.

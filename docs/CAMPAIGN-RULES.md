@@ -136,3 +136,21 @@ point intermediate fell just below 58. Campaign replay version 293 scales the
 integer count before division and displays 58%. Earlier recordings retain
 their original score calculation. This preserves the established Web CoC
 floor policy and the existing Town Hall, 50% and 100% star thresholds.
+
+
+### Campaign selection and navigation
+
+The [Campaign selection page audit](UI-PAGE-ITERATIONS.md#35--campaign)
+checks all 154 available stage cards: 90 Goblin villages, 17 provided-army
+Practice lessons (including the four appended after the forged tail), and
+47 authored fan-made raids. The list retains each stage's actual stars,
+remaining finite loot, alternative path prerequisites and Practice Town Hall
+gate. The direct village selector spans all stage indices; the filter counts
+and empty/finished states agree with the model. Continue and a jump reveal
+an Attack/Scout action when available, or the inspectable thumbnail of a
+locked stage. The mode controls distinguish the local timed Ladder and
+own-village practice from untimed campaign/Practice raids, and the Army
+launcher stays available to change a ready army. The card reconciliation
+retains unchanged rows and their lazily loaded maps; changed rows retain an
+already loaded thumbnail. These navigational/layout decisions are local,
+not native-client visual or action-sequence claims.

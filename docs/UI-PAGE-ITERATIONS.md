@@ -51,7 +51,7 @@ unverified native screen is described as an exact match.
 | 32 | Resource shortfall confirmation | Complete |
 | 33 | Achievements / Star Bonus | Complete |
 | 34 | Starter Pass | Complete |
-| 35 | Campaign | Pending |
+| 35 | Campaign | Complete |
 | 36 | Scout village preview | Pending |
 | 37 | Practice siege cargo | Pending |
 | 38 | Battle scouting HUD | Pending |
@@ -1906,3 +1906,64 @@ the production build was not rerun. Evidence is in
 Commit: `Refine Starter Pass reward track, challenge navigation and final grant`.
 
 **Next:** 35 — Campaign.
+
+
+### 35 — Campaign
+
+The retained [Campaign rules](CAMPAIGN-RULES.md), [Practice data](PRACTICE-MODE.md)
+and local [Ladder rules](LADDER.md) supply all 154 shipped stages: 90 Goblin
+villages, 17 provided-army Practice lessons (including four appended after
+the forged tail), and 47 authored fan-made raids. The existing order, path
+prerequisites, stars, finite loot and battle rules are unchanged.
+
+- Each card identifies its stage number and mode, exact open/locked,
+  unearned/partial/three-star state, path or Town Hall gate, suggested Town
+  Hall (not a gate), and named remaining resources including Dark Elixir.
+  Depleted loot and a three-star clear with remaining loot are separate;
+  provided-army lessons identify the supplied roster instead of requiring
+  a home army. Fan-made entries remain explicitly labeled. The locked map
+  preview is still available for inspection, while a locked attack cannot
+  start. The retained source prerequisite names and ordinary attack labels
+  remain, with the rest of the presentation authored.
+- Both native navigation pickers remain mounted. Filter counts, showing
+  count, empty results and all-stars-complete feedback derive from the
+  model. The jump selector covers every stage, grouped by the four actual
+  consecutive catalog ranges, rather than assuming that all Practice levels
+  precede the fan-made tail. Continue and direct jumps restore the existing
+  filter if it already contains the destination, otherwise reveal it in All.
+  The enabled Attack/Scout or locked thumbnail receives focus and scrolls
+  into view. Returning from a preview or Army preparation preserves the
+  row identity and position. Unchanged cards and lazy-loaded map images
+  remain mounted on model refresh; changed rows preserve loaded images
+  instead of rebuilding the entire list.
+- The fixed controls now distinguish the persistent Prepare/Manage army
+  route, own-village timed practice, siege cargo when eligible, and the
+  project's local trophy-only Ladder. The deterministic Ladder preview and
+  dispatch agree on stage, opponent and stake; a stale displayed offer does
+  not start or advance the match seed. Short viewports reserve at least
+  100 CSS pixels for the scrolling list. The mode labels and re-review
+  behavior are local choices, not documented native controls.
+
+**Verified:** 37 states × five viewport sizes (185 before/after
+presentations), 44,675 baseline and 44,840 final control observations. The
+185 undersized Close controls were corrected. All 36 populated presentations
+with less than 100 pixels of list space now meet that minimum, as do empty
+filters. Final controls had no sizing, reachability or horizontal overflow
+failures. The 208 focused unit tests compare every stage at all 18 Town Halls,
+all filters and gate states, all 154 actual attack entries and remaining-loot
+quotes, and stale Ladder preview dispatch, alongside the existing campaign,
+native and ladder regressions. Focused browser cases exercise the actual
+stage jump/scout/return actions, live card and map identity, mode launchers,
+filters, Continue, narrow landscapes and the existing navigation regressions.
+All 19 distinct focused Chromium browser cases passed, including all 154
+jump/scout/return dispatches after a test fixture event-type correction.
+Strict/test typechecking and Markdown link validation passed. All shipped
+stages are playable; no currently pending source stage was available for
+an independent live pending-preview test. Evidence is in
+`output/ui-page-iterations/35-campaign/`. Exact original-client
+visual and full-text parity remain unverified; the production build was not
+rerun.
+
+Commit: `Refine Campaign stage navigation, mode clarity and stable rows`.
+
+**Next:** 36 — Scout village preview.
