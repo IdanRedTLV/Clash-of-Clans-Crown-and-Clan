@@ -63,9 +63,11 @@ test('full storages lock their packs and too few gems stop the purchase', async 
   await page.locator('.shop-btn').tap();
   await page.locator(`[data-action="tab:Treasure"]`).tap();
   for (const share of [10, 50, 100])
-    await expect(page.locator(`[data-pack="gold-${share}"] button`)).toHaveText(
-      'Not enough storage space!',
-    );
+    await expect(page.locator(`[data-pack="gold-${share}"] button`)).toHaveText('No space');
+  await expect(page.locator('[data-pack="gold-10"] button')).toHaveAttribute(
+    'aria-description',
+    'Not enough storage space!',
+  );
   await expect(page.locator('[data-pack="gold-10"] button')).toBeDisabled();
   await page.locator('[data-pack="elixir-50"] button').tap();
   await expect(page.locator('#modal-title')).toHaveText('Buy Elixir?');
@@ -100,7 +102,7 @@ test('resource shortcuts open Treasure without collecting income or spending gem
       'aria-selected',
       'true',
     );
-    await expect(page.locator(`[data-pack="${kind}-100"]`)).toBeVisible();
+    await expect(page.locator(`[data-pack="${kind}-10"]`)).toBeInViewport({ ratio: 0.8 });
     expect(await balances()).toEqual(before);
     await page.locator('[data-action="close-drawer"]').tap();
   }

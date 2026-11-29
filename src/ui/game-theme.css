@@ -1120,3 +1120,85 @@
     font-size: 16px;
   }
 }
+
+/* Shop catalog: one consistent price baseline and explicit eligibility states. */
+.shop-strip .shop-tile {
+  cursor: default;
+}
+.shop-strip .shop-tile[data-drag] {
+  cursor: grab;
+}
+.shop-strip .shop-tile[data-drag]:active {
+  cursor: grabbing;
+}
+.shop-strip .shop-count {
+  max-width: 100%;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 1px 4px;
+  line-height: 1.12;
+}
+.shop-strip .shop-tile > h3 {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.shop-strip .shop-buy {
+  margin-top: auto;
+}
+.shop-price-note {
+  font-size: 9px;
+  white-space: nowrap;
+}
+@media (min-height: 551px) {
+  .shop-strip .shop-tile > h3 {
+    min-height: 2.3em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .shop-strip .shop-tile > .shop-count {
+    min-height: 2.25em;
+  }
+  .shop-strip .treasure-tile .shop-buy {
+    flex-wrap: wrap;
+    gap: 2px 4px;
+  }
+}
+@media (max-height: 550px) {
+  .shop-strip .shop-tile {
+    grid-template-rows: minmax(min-content, 1fr) auto auto;
+    align-content: stretch;
+    gap: 1px 5px;
+    padding: 3px 5px;
+  }
+  .shop-strip .shop-tile > .shop-tile-art {
+    grid-row: 1 / span 3;
+    align-self: center;
+  }
+  .shop-strip .shop-tile > h3 {
+    grid-row: 1;
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.05;
+    align-self: end;
+  }
+  .shop-strip .shop-count {
+    grid-row: 2;
+    min-height: 10px;
+    font-size: 9px;
+  }
+  .shop-strip .shop-buy {
+    grid-row: 3;
+    margin: 0;
+    padding: 3px 4px;
+  }
+  .shop-strip .treasure-tile .shop-buy {
+    flex-wrap: wrap;
+    gap: 1px 3px;
+    font-size: 11px;
+  }
+  .shop-strip .shop-price-note {
+    font-size: 8px;
+  }
+}

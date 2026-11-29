@@ -1,4 +1,10 @@
-import { capacityPresentation, collectionPresentation, deploymentCardState, shopOrder } from './hud-state';
+import {
+  capacityPresentation,
+  collectionPresentation,
+  deploymentCardState,
+  shopOrder,
+  shopPurchasePresentation,
+} from './hud-state';
 import { buildingPortrait } from './building-portrait-art';
 import { heroRosterIcon, rosterIcon } from './roster-art';
 import { eternalTomeRemaining } from './eternal-tome-feedback';
@@ -904,6 +910,8 @@ export class HUD {
   private repeatAttack?: RepeatAttack;
   private replayLogReturn?: BattleLogReturn;
   private tab = 'All';
+  private shopTabScroll = new Map<string, number>();
+  private renderedShopTab: string | null = null;
   /** The decoration whose Stash the context card is asking to confirm. */
   private stashConfirm: number | null = null;
   private heroCancelConfirm: HeroKind | null = null;
@@ -1620,6 +1628,7 @@ export class HUD {
       this.closeDrawer();
       return;
     }
+    if (drawer === 'shop') this.shopTabScroll.clear();
     if (fromCampaign) {
       this.rememberCampaign();
       if (drawer === 'army' && !this.model.armyReady) {
@@ -2341,6 +2350,8 @@ export class HUD {
         this.tab = GEM_TEXTS.treasureTab;
         if (this.drawerPanel === 'shop') this.render();
         else this.showDrawer('shop');
+        if (arg === 'gold' || arg === 'elixir' || arg === 'dark')
+          this.revealShopTile(`[data-pack="${arg}-10"]`);
         break;
       case 'army':
         this.showDrawer('army');
@@ -2364,6 +2375,7 @@ export class HUD {
           this.panel = null;
           this.tab = BUILDINGS[option.kind].category;
           this.showDrawer('shop');
+          this.revealShopTile(`[data-action="build:${option.kind}"]`);
           break;
         }
         // The last building can leave the group when its upgrade starts. Keep
@@ -2381,6 +2393,7 @@ export class HUD {
         this.panel = null;
         this.tab = 'All';
         this.showDrawer('shop');
+        this.revealShopTile('[data-action="build:builder"]');
         break;
       case 'select-building': {
         const id = Number(arg);
@@ -3431,6 +3444,15 @@ export class HUD {
     const armyDrawer = this.drawerPanel === 'army';
     let drawerScroll = armyDrawer ? 0 : (drawerBody?.scrollLeft ?? 0);
     let drawerScrollY = armyDrawer ? 0 : (drawerBody?.scrollTop ?? 0);
+    const nextShopTab = this.drawerPanel === 'shop' ? this.tab : null;
+    if (nextShopTab !== this.renderedShopTab) {
+      if (this.renderedShopTab && drawerBody)
+        this.shopTabScroll.set(this.renderedShopTab, drawerBody.scrollLeft);
+      if (nextShopTab) {
+        drawerScroll = this.shopTabScroll.get(nextShopTab) ?? 0;
+        drawerScrollY = 0;
+      }
+    }
     let drawerRebuilt = false;
     const categoryScroll = this.drawerEl.querySelector('.shop-tabs')?.scrollLeft ?? 0;
     // Preserve the position across HUD rebuilds within a raid. A rematch can
@@ -3483,6 +3505,7 @@ export class HUD {
       this.renderedDrawer = drawerMarkup ? this.drawerPanel : null;
       rebuilt = true;
     }
+    this.renderedShopTab = drawerMarkup ? nextShopTab : null;
     if (drawerMarkup && this.drawerParts?.fills) this.updateArmyFill(this.drawerParts.fills);
     this.drawerEl.classList.toggle('dragging', this.dragging);
     // An open sheet owns the bottom of the screen, so the bars beneath it step aside.
@@ -5400,7 +5423,19 @@ export class HUD {
     };
     return `${open}${head}${body.body}${body.items.join('')}</div>${body.foot}</section>`;
   }
-  /** The Decorations tab: the client's Shop rows, with stashed ones placed again for free. */
+  /** Resource and builder shortcuts reveal the matching card, not the previous category offset. */
+  private revealShopTile(selector: string) {
+    const strip = this.drawerEl.querySelector<HTMLElement>('.shop-strip');
+    const tile = strip?.querySelector(selector)?.closest('.shop-tile');
+    if (!strip || !tile) return;
+    const padding = parseFloat(getComputedStyle(strip).paddingLeft);
+    strip.scrollLeft +=
+      tile.getBoundingClientRect().left - strip.getBoundingClientRect().left - padding;
+  }
+  private shopResourceName(kind: 'gold' | 'elixir' | 'dark' | 'gems') {
+    return kind === 'gems' ? 'gems' : GEM_TEXTS[kind];
+  }
+  /** Decorations use the same wallet restrictions, but do not need a builder. */
   private decorationShop() {
     const m = this.model;
     const cards = DECORATION_KINDS.map((k) => {
@@ -5409,7 +5444,27 @@ export class HUD {
         stashed = m.stashedDecorations[k] ?? 0;
       const locked = !stashed && m.chiefLevel < d.chiefLevel;
       const full = !stashed && owned >= d.max;
-      const afford = stashed > 0 || m.state[d.resource] >= d.cost;
+      const { state, canPurchase } = shopPurchasePresentation({
+        locked,
+        full,
+        resource: d.resource,
+        balance: m.state[d.resource],
+        cost: stashed ? 0 : d.cost,
+        capacity: d.resource === 'gems' ? Infinity : m.resourceCap(d.resource),
+      });
+      const shortage =
+        state === 'storage'
+          ? 'Upgrade storage'
+          : state === 'short'
+            ? `Need ${this.shopResourceName(d.resource)}`
+            : '';
+      const reason = locked
+        ? `Requires Chief level ${d.chiefLevel}`
+        : full
+          ? 'Decoration limit reached'
+          : state === 'storage'
+            ? 'Upgrade storage to afford this decoration'
+            : shortage || 'Available to place';
       const label = stashed
         ? `${icon('Move', 13)} Place · free`
         : locked
@@ -5417,9 +5472,14 @@ export class HUD {
           : full
             ? 'At limit'
             : `${resource(d.resource)} ${n(d.cost)}`;
-      const state = locked ? 'locked' : full ? 'limit' : !afford ? 'short' : 'ready';
-      const actionName = stashed ? `Place stored ${d.name} for free` : locked ? `${d.name}: requires Chief level ${d.chiefLevel}` : full ? `${d.name}: at limit` : `Place ${d.name} for ${n(d.cost)} ${d.resource === 'gems' ? 'Gems' : GEM_TEXTS[d.resource]}`;
-      return `<article class="shop-tile decoration-tile ${locked || full ? 'unavailable' : ''}" data-shop-state="${state}" data-decoration="${k}"><div class="shop-tile-art"><img src="/${d.art.path}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${owned}/${d.max}${stashed ? ` · ${stashed} in Shop` : state === 'short' ? ' · Short' : ''}</small>${button(`decoration:${k}`, label, `game-btn ${locked || full || !afford ? 'stone' : 'green'} shop-buy`, `${locked || full ? 'disabled' : ''} aria-label="${html(actionName)}"`)}</article>`;
+      const actionName = stashed
+        ? `Place stored ${d.name} for free`
+        : locked
+          ? `${d.name}: requires Chief level ${d.chiefLevel}`
+          : full
+            ? `${d.name}: at limit`
+            : `Place ${d.name} for ${n(d.cost)} ${d.resource === 'gems' ? 'Gems' : GEM_TEXTS[d.resource]}`;
+      return `<article class="shop-tile decoration-tile ${locked || full ? 'unavailable' : ''}" data-shop-state="${state}" data-decoration="${k}"><div class="shop-tile-art"><img src="/${d.art.path}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count"><span>${owned}/${d.max}</span>${stashed ? `<span>${stashed} in Shop</span>` : shortage ? `<span>${shortage}</span>` : ''}</small>${button(`decoration:${k}`, label, `game-btn ${state === 'ready' ? 'green' : 'stone'} shop-buy`, `${canPurchase ? '' : 'disabled'} aria-label="${html(actionName)}" aria-description="${html(reason)}" title="${html(reason)}"`)}</article>`;
     });
     return {
       body: '<div class="drawer-body shop-strip">',
@@ -5433,7 +5493,13 @@ export class HUD {
     const cards = TREASURE_PACKS.filter((p) => m.resourceCap(p.resource) > 0).map((p) => {
       const pack = m.resourcePack(p.resource, p.share),
         blocked = !!pack.issue && pack.issue !== GEM_TEXTS.notEnoughGems;
-      return `<article class="shop-tile treasure-tile ${blocked ? 'unavailable' : ''}" data-shop-state="${blocked ? 'limit' : pack.issue ? 'short' : 'ready'}" data-pack="${p.resource}-${p.share}"><div class="shop-tile-art"><img src="/${p.art.path}" alt="" draggable="false" width="${p.art.width}" height="${p.art.height}"></div><h3>${html(p.name)}</h3><small class="shop-count">${resource(p.resource)} ${pack.amount ? `+${n(pack.amount)}` : '—'}</small>${button(`treasure-pack:${p.resource},${p.share}`, blocked ? html(GEM_TEXTS.packLocked) : `${gem} ${n(pack.gems)}`, `game-btn ${pack.issue ? 'stone' : 'green'} shop-buy`, `${blocked ? 'disabled' : ''} aria-label="${html(p.name)}: ${pack.amount ? `${n(pack.amount)} ${GEM_TEXTS[p.resource]} for ${n(pack.gems)} gems` : html(GEM_TEXTS.packLocked)}"`)}</article>`;
+      const name = this.shopResourceName(p.resource);
+      const reason = blocked
+        ? GEM_TEXTS.packLocked
+        : pack.issue
+          ? 'Not enough gems'
+          : 'Available to purchase';
+      return `<article class="shop-tile treasure-tile ${blocked ? 'unavailable' : ''}" data-shop-state="${blocked ? 'storage' : pack.issue ? 'short' : 'ready'}" data-pack="${p.resource}-${p.share}"><div class="shop-tile-art"><img src="/${p.art.path}" alt="" draggable="false" width="${p.art.width}" height="${p.art.height}"></div><h3>${html(p.name)}</h3><small class="shop-count"><span>${name}</span><span>${pack.amount ? `+${n(pack.amount)}` : '—'}</span></small>${button(`treasure-pack:${p.resource},${p.share}`, blocked ? 'No space' : `${gem} ${n(pack.gems)}${pack.issue ? '<span class="shop-price-note">Need gems</span>' : ''}`, `game-btn ${pack.issue ? 'stone' : 'green'} shop-buy`, `${blocked ? 'disabled' : ''} aria-label="${html(p.name)}: ${pack.amount ? `${n(pack.amount)} ${name} for ${n(pack.gems)} gems` : `${name}: ${html(GEM_TEXTS.packLocked)}`}" aria-description="${html(reason)}" title="${html(reason)}"`)}</article>`;
     });
     return {
       body: '<div class="drawer-body shop-strip">',
@@ -5461,48 +5527,58 @@ export class HUD {
           (a.limit === 0 && b.limit === 0 ? unlockTownHall(a.k) - unlockTownHall(b.k) : 0),
       )
       .map(({ k, d, count, limit }) => {
-        const locked = limit === 0;
+        // Older saves may still hold an input that a later Town Hall retires.
+        // Never present its already-met unlock requirement as a new prerequisite.
+        const retired = limit === 0 && m.townhallLevel >= unlockTownHall(k);
+        const locked = limit === 0 && !retired;
         const full = !locked && count >= limit;
+        const countLabel = retired ? `${count} placed` : `${count}/${limit}`;
         // A Builder's Hut is priced per hut in gems, so the tile quotes the next one.
         const price = buildPrice(k, count);
-        const afford = m.state[price.resource] >= price.cost;
         const busy = needsBuilder(k) && m.busy >= m.builders;
-        const storage =
-          !afford && price.resource !== 'gems' && price.cost > m.resourceCap(price.resource);
-        const state = locked
-          ? 'locked'
-          : full
-            ? 'limit'
-            : busy
-              ? 'busy'
-              : storage
-                ? 'storage'
-                : !afford
-                  ? 'short'
-                  : 'ready';
+        const { state, canPurchase, canDrag } = shopPurchasePresentation({
+          locked,
+          full,
+          busy,
+          resource: price.resource,
+          balance: m.state[price.resource],
+          cost: price.cost,
+          capacity: price.resource === 'gems' ? Infinity : m.resourceCap(price.resource),
+        });
         if (isMergedKind(k))
-          return `<article class="shop-tile merge-tile" data-shop-state="${locked ? 'locked' : full ? 'limit' : 'merge'}"><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `${count}/${limit}${full ? ' · At limit' : ''}`}</small>${button(
+          return `<article class="shop-tile merge-tile" data-shop-state="${locked ? 'locked' : full ? 'limit' : 'merge'}"><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `${countLabel}${full ? ' · At limit' : ''}`}</small>${button(
             `merge-details:${k}`,
             `${icon('Layers', 13)} Merge details`,
             'game-btn blue shop-buy',
             `aria-label="Merge details for ${html(d.name)}"`,
           )}</article>`;
-        const unavailable = full || locked || busy;
-        const status = busy ? ' · Busy' : storage ? ' · Storage' : !afford ? ' · Short' : '';
+        const status =
+          state === 'busy'
+            ? 'Busy builders'
+            : state === 'storage'
+              ? 'Upgrade storage'
+              : state === 'short'
+                ? `Need ${this.shopResourceName(price.resource)}`
+                : '';
         const reason = locked
           ? `Requires Town Hall ${unlockTownHall(k)}`
           : full
-            ? 'Building limit reached'
-            : busy
+            ? retired
+              ? 'No additional builds available at this Town Hall'
+              : 'Building limit reached'
+            : state === 'busy'
               ? 'All builders are busy'
-              : storage
+              : state === 'storage'
                 ? 'Upgrade storage to afford this building'
-                : !afford
-                  ? 'Not enough resources'
+                : state === 'short'
+                  ? `Not enough ${this.shopResourceName(price.resource)}${canPurchase ? ' — review a gem offer' : ''}`
                   : 'Available to build';
-        const priceName = price.cost ? `${n(price.cost)} ${price.resource === 'gems' ? 'Gems' : GEM_TEXTS[price.resource]}` : 'free';
-        const actionName = locked || full ? `${d.name}: ${reason}` : `Build ${d.name} for ${priceName}`;
-        return `<article class="shop-tile ${full || locked ? 'unavailable' : ''}" data-shop-state="${state}" ${unavailable ? '' : `data-drag="${k}"`}><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `${count}/${limit}${full ? '' : status}`}</small>${button(`build:${k}`, locked ? `${icon('LockKeyhole', 13)} Locked` : full ? 'At limit' : price.cost === 0 ? 'Free' : `${resource(price.resource)} ${n(price.cost)}`, `game-btn ${unavailable || !afford ? 'stone' : 'green'} shop-buy`, `${unavailable ? 'disabled' : ''} title="${reason}" aria-description="${reason}" aria-label="${html(actionName)}"`)}</article>`;
+        const priceName = price.cost
+          ? `${n(price.cost)} ${price.resource === 'gems' ? 'Gems' : GEM_TEXTS[price.resource]}`
+          : 'free';
+        const actionName =
+          locked || full ? `${d.name}: ${reason}` : `Build ${d.name} for ${priceName}`;
+        return `<article class="shop-tile ${full || locked ? 'unavailable' : ''}" data-shop-state="${state}" ${canDrag ? `data-drag="${k}"` : ''}><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `<span>${countLabel}</span>${status ? `<span>${status}</span>` : ''}`}</small>${button(`build:${k}`, locked ? `${icon('LockKeyhole', 13)} Locked` : full ? 'At limit' : price.cost === 0 ? 'Free' : `${resource(price.resource)} ${n(price.cost)}`, `game-btn ${state === 'ready' ? 'green' : 'stone'} shop-buy`, `${canPurchase ? '' : 'disabled'} title="${reason}" aria-description="${reason}" aria-label="${html(actionName)}"`)}</article>`;
       });
     return {
       body: '<div class="drawer-body shop-strip">',

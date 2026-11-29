@@ -116,7 +116,8 @@ test('Shop puts placeable buildings first and explains builder and wallet restri
   });
   await expect(mine).toHaveAttribute('data-shop-state', 'short');
   await expect(purchase).toBeEnabled(); // the gem-shortfall confirmation is still available
-  await expect(mine.locator('.shop-count')).toContainText('Short');
+  await expect(mine).not.toHaveAttribute('data-drag');
+  await expect(mine.locator('.shop-count')).toContainText('Need Elixir');
   expect(await order()).toEqual(before);
   await page.evaluate(() => {
     const m = window.__game.model;

@@ -4,6 +4,7 @@ import {
   collectionPresentation,
   deploymentCardState,
   shopOrder,
+  shopPurchasePresentation,
 } from '../src/ui/hud-state';
 
 it('uses the actual capacity and preserves over-capacity imported balances', () => {
@@ -66,4 +67,40 @@ it('previews only resources that fit, including partial and missing storage', ()
       { gold: 1000, elixir: 500, dark: 0 },
     ),
   ).toMatchObject({ state: 'waiting', blocked: false });
+});
+
+it('offers only possible resource shortfalls and enables pickup only for ready buildings', () => {
+  const quote = { resource: 'elixir' as const, balance: 0, cost: 250, capacity: 1000 };
+  expect(shopPurchasePresentation(quote)).toEqual({
+    state: 'short',
+    canPurchase: true,
+    canDrag: false,
+  });
+  expect(shopPurchasePresentation({ ...quote, resource: 'gems' })).toEqual({
+    state: 'short',
+    canPurchase: false,
+    canDrag: false,
+  });
+  expect(shopPurchasePresentation({ ...quote, capacity: 100 })).toEqual({
+    state: 'storage',
+    canPurchase: false,
+    canDrag: false,
+  });
+  expect(shopPurchasePresentation({ ...quote, capacity: 100, balance: 250 })).toEqual({
+    state: 'ready',
+    canPurchase: true,
+    canDrag: true,
+  });
+  expect(shopPurchasePresentation({ ...quote, busy: true, balance: 500 })).toMatchObject({
+    state: 'busy',
+    canPurchase: false,
+  });
+  expect(shopPurchasePresentation({ ...quote, full: true, busy: true })).toMatchObject({
+    state: 'limit',
+    canPurchase: false,
+  });
+  expect(shopPurchasePresentation({ ...quote, locked: true, full: true })).toMatchObject({
+    state: 'locked',
+    canPurchase: false,
+  });
 });

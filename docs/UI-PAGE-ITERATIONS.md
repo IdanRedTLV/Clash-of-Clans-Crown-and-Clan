@@ -19,7 +19,7 @@ unverified native screen is described as an exact match.
 | --- | --- | --- |
 | 01 | Home village HUD (profile, Town Hall, builders, currency, navigation, camera, Collect, Shop, Army, Attack) | Complete |
 | 02 | First-session coach and tutorial overlay | Complete |
-| 03 | Shop drawer — all seven category tabs and purchase/merge tile states | Pending |
+| 03 | Shop drawer — all seven category tabs and purchase/merge tile states | Complete |
 | 04 | Army drawer — every troop/spell family, filters, shortcuts and preparation states | Pending |
 | 05 | Selected building controls — all building kinds, upgrade and mode states | Pending |
 | 06 | Obstacle and decoration context controls | Pending |
@@ -136,3 +136,51 @@ TypeScript and documentation links passed. Final screenshots are in
 for this individual iteration. Commit: `Refine onboarding coach and target feedback`.
 
 **Next:** 03 — Shop drawer, all seven category tabs.
+
+
+### 03 — Shop drawer
+
+All seven categories (All, Resources, Army, Defenses, Traps, Decorations and
+Treasure) were examined in a starter village and at Town Hall 18 with empty
+wallets. The catalog was checked against the local model and the retained
+[facility progression](FACILITY-PROGRESSION.md), [decoration](DECORATIONS.md),
+[merge](REA-FIDELITY-AUDIT.md) and [gem purchase](GEM-PURCHASES.md) evidence.
+The review covers the drawer header, Close, every card and its purchase or
+review control, category navigation, and the footer. Changes:
+
+- All price buttons now share one bottom baseline within each category, with
+  stable name/count rows and a compact side-by-side layout on short screens.
+  The original baseline had up to six distinct price-button bottoms.
+- The displayed count and quoted currency remain visible. Locked, at-limit,
+  busy-builder, insufficient-storage and insufficient-wallet states are
+  differentiated; short-resource amounts that can be covered with a gem offer
+  remain reviewable. Impossible purchases are disabled. Only truly available
+  buildings advertise drag-to-place. Merged defenses keep their review button,
+  and retained defenses from older saves show their actual placed count rather
+  than an obsolete Town Hall unlock requirement.
+- Decorations retain free replacement of stashed items and do not require a
+  builder; their wallet and storage states are distinguished. Treasure cards
+  identify the resource explicitly, show the quoted gain and gem price, and
+  clarify insufficient space or Gems without silently spending either.
+- Category switches start at their own scroll position and remember that
+  position while the Shop remains open. Each currency shortcut reveals its
+  relevant Treasure group, and builder suggestions reveal the requested
+  building rather than leaving the player at an unrelated catalog position.
+
+**Verified:** five focused state unit tests. Seventy category/viewport samples
+across 320×568, 390×844, 568×320, 844×390 and 1440×960, covering 1,165 tile
+layout checks and 70 unique actions (45 construction, four merge reviews,
+12 decorations, nine resource packs); all sampled price bottoms align exactly,
+with no clipped price or vertical scroll. Each unique action's displayed quote,
+name, count/requirement and availability were also compared against the live
+model in the starter and late-game fixtures. 29 distinct focused Chromium browser checks cover
+resource purchase and cancellation, category scroll, merge requirements and
+return, keyboard selection, builder shortcuts, coach, decorations and
+pointer/touch pickup and placement. TypeScript and documentation links passed.
+The before/after screenshots and tile inventories are in
+`output/ui-page-iterations/03-shop/`. No native asset extraction or simulation
+change was performed; the presentation and short labels are authored for the
+web interface. The production build was not rerun for this individual iteration.
+Commit: `Refine Shop catalog states and category navigation`.
+
+**Next:** 04 — Army drawer, all troop/spell catalog categories and controls.

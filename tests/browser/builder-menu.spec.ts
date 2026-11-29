@@ -98,6 +98,7 @@ test('the builder counter opens the builder menu, whose suggestions show each bu
   await page.locator('.status-chips [data-action="builders"]').tap();
   await page.locator('[data-action="builder-hut"]').tap();
   await expect(page.locator('.drawer-sheet')).toBeVisible();
+  await expect(page.locator('[data-action="build:builder"]')).toBeInViewport({ ratio: 0.8 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

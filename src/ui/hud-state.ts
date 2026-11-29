@@ -60,3 +60,33 @@ export function deploymentCardState(
 export function shopOrder(limit: number, count: number, mergeOnly: boolean) {
   return limit <= 0 ? 3 : count >= limit ? 1 : mergeOnly ? 2 : 0;
 }
+
+/** Distinguish an actionable resource quote from a building that can be picked
+ * up immediately. Gem and storage restrictions have no shortfall purchase. */
+export function shopPurchasePresentation(input: {
+  locked?: boolean;
+  full?: boolean;
+  busy?: boolean;
+  resource: 'gold' | 'elixir' | 'dark' | 'gems';
+  balance: number;
+  cost: number;
+  capacity: number;
+}) {
+  const { locked, full, busy, resource, balance, cost, capacity } = input;
+  const state = locked
+    ? 'locked'
+    : full
+      ? 'limit'
+      : busy
+        ? 'busy'
+        : balance >= cost
+          ? 'ready'
+          : resource !== 'gems' && cost > capacity
+            ? 'storage'
+            : 'short';
+  return {
+    state,
+    canPurchase: state === 'ready' || (state === 'short' && resource !== 'gems'),
+    canDrag: state === 'ready',
+  } as const;
+}
