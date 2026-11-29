@@ -1,6 +1,6 @@
 # Achievements
 
-The profile's achievement list now holds the client's own Home Village achievements in place of this build's eight invented quests. The [native catalog](../reference/achievements/README.md) gives each its tiers, targets, gems and XP. Claiming a finished tier pays both and fills one of its stars; tiers are claimed in order, once each. The Awards button beside the campaign map shows how many tiers are waiting, and claimable tiers sort to the top of the list.
+The profile's achievement list now holds the client's own Home Village achievements in place of this build's eight invented quests. The [native catalog](../reference/achievements/README.md) gives each its tiers, targets, gems and XP. Claiming a finished tier pays both and fills one of its stars; tiers are claimed in order, once each. The Awards button beside the campaign map counts the currently claimable next tiers (plus eligible Starter Pass rewards), and claimable tiers sort to the top of the list. The profile shows the total claimed tiers and completed achievements, each next tier's exact target, progress, gem and XP rewards, and its completed state. Each claim is tied to the displayed tier, and its receipt and focus follow that card if it changes position in the list. The separate Campaign stars and Goblin map stars statistics distinguish all stages from the achievement-specific Goblin map.
 
 ## What counts
 
@@ -27,3 +27,9 @@ The other 15 need systems this village does not have: donations, Clan Wars and W
 `achievements` holds per-achievement event counts and claimed tiers, keyed by achievement id. Validation rejects unknown ids, negative or non-integer counts and claims beyond an achievement's tiers. Older saves keep their `claimedQuests` list, which still validates but no longer pays or shows anything.
 
 Verified October 5, 2026: `tests/achievements.test.ts` covers the catalog, in-order claiming and its save round trip, Sweet Victory, obstacle, loot and ladder counting, weaponized and merged matches, and save validation. `tests/browser/achievements.spec.ts` claims a tier from the Awards button at desktop and phone widths.
+
+The [Achievements and Star Bonus page audit](UI-PAGE-ITERATIONS.md#33--achievements--star-bonus)
+exercises all 36 supported achievements and 104 reward tiers, the 15 unavailable
+entries' explanation, the profile and its navigation. The authored interface
+adds section jumps and explicit claim feedback without changing the retained
+catalog's costs or rewards.

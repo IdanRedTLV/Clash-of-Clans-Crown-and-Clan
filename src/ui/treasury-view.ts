@@ -31,10 +31,12 @@ export function treasuryView(m: GameModel) {
     dark: m.resourceCap('dark'),
   };
   const quote = treasuryTransfer(held, m.state, storage);
-  const reward = m.starBonusPayout;
+  const deposit = m.starBonusDeposit;
+  const reward = deposit.reward;
   const rows = TREASURY_RESOURCES.map((k) => {
     const bankRoom = Math.max(0, capacity[k] - held[k]);
-    const bonusFit = Math.min(reward[k], bankRoom);
+    const bonusFit =
+      gate === 'ready' ? deposit.taken[k] : Math.min(reward[k], Math.floor(bankRoom));
     return {
       kind: k,
       name: TREASURY_NAMES[k],

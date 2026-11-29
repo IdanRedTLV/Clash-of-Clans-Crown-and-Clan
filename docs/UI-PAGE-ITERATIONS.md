@@ -49,7 +49,7 @@ unverified native screen is described as an exact match.
 | 30 | Treasury | Complete |
 | 31 | Treasure purchase confirmation | Complete |
 | 32 | Resource shortfall confirmation | Complete |
-| 33 | Achievements / Star Bonus | Pending |
+| 33 | Achievements / Star Bonus | Complete |
 | 34 | Starter Pass | Pending |
 | 35 | Campaign | Pending |
 | 36 | Scout village preview | Pending |
@@ -1784,3 +1784,65 @@ and full-text parity remain unverified; the production build was not rerun.
 Commit: `Refine resource shortfall review and transactional eligibility`.
 
 **Next:** 33 — Achievements / Star Bonus.
+
+
+### 33 — Achievements / Star Bonus
+
+The retained [Achievements catalog](ACHIEVEMENTS.md) and
+[Treasury/Star Bonus rules](TREASURY.md) supply the 36 supported Home Village
+achievements (104 reward tiers), 15 unavailable online-system achievements,
+23 league reward tables, five-star requirement, cooldown, stacking, and
+Town Hall boost timing. The existing profile and reward-screen representation
+is an authored interface.
+
+- The profile shows the chief XP progress, gem wallet, all existing village
+  statistics and separate Goblin map stars (the scope counted by achievements).
+  Both section jumps focus their heading; the conditional Starter Pass entry
+  is retained. The achievement summary counts already claimed tiers and
+  completed cards independently from the currently claimable next tiers.
+  Each card shows its actual tier, clamped progress, exact reward and state;
+  larger values wrap without truncation. Earned tiers sort first, while the
+  fifteen unsupported online entries retain their explicit explanation.
+- Each claim command includes the displayed tier, so a stale click cannot
+  take a later earned tier. The actual model pays gems and XP once. The
+  inline receipt records what was claimed and focus follows the same card
+  even if it changes position in the list. A completed card no longer has a
+  claim button. The Awards badge still includes available Starter Pass tiers.
+- The Star Bonus progress distinguishes insufficient stars and cooldown
+  (including both simultaneously), carried stars, stacked bonus, active
+  Town Hall boost and expiry. The live reward table shows gross, accepted
+  and discarded amounts for each currency, using the actual destination.
+  Gold, Elixir and Dark Elixir go to the Treasury when the Castle is ready
+  or otherwise village storages; ore goes to the ore balance. The model and
+  both preview surfaces share a whole-unit deposit, so less than one unit of
+  remaining room cannot consume a fractional reward. Automatic ladder payout
+  and normal integer rewards/cooldown rules are unchanged. Collect uses
+  five stars even when room is exhausted; the preview explains that loss.
+- A manual collection rechecks the displayed cycle, destination and reward
+  amounts, rejects stale terms without consuming stars, and displays a
+  receipt of the actual accepted and lost amounts. The Treasury link and
+  Back restore the originating profile control; the Treasury's existing
+  View Star Bonus route still works. These previews, explicit stale-result
+  checks, section jumps and receipts are local UX choices, not claims about
+  the exact native client's controls. All header and reward controls have
+  phone-sized targets and large numbers wrap in narrow portrait layouts.
+
+**Verified:** 66 states × five viewport sizes (330 before/after presentations),
+12,365 baseline and 13,345 final control observations. The 330 undersized Close
+controls and two narrow-profile overflow presentations were corrected.
+The 190 focused unit tests exercise all 104 claimable tiers, all 23 leagues
+with both destinations and boost states, independent gates, full/partial and
+fractional room, stale claim and collection, stacking and the existing
+achievement, Star Bonus and Treasury regressions. The browser suite executes
+all 104 tier buttons and stale dispatches, receipt/focus/award badge, live
+boost expiry, partial and full payouts, stacked collection and both Treasury
+routes, along with the existing chief XP, Starter Pass, profile stats and
+ladder settlement cases. All seventeen distinct focused Chromium browser
+cases passed after correcting two test fixture issues. Strict/test typechecking
+and Markdown link validation passed. Evidence is in
+`output/ui-page-iterations/33-achievements/`. Exact original-client visual
+and full-text parity remain unverified; the production build was not rerun.
+
+Commit: `Refine achievement claims and live Star Bonus reward review`.
+
+**Next:** 34 — Starter Pass.

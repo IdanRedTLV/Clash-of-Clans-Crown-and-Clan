@@ -187,6 +187,8 @@ import {
   treasuryTransfer,
   type StarBonus,
   type StarBonusReward,
+  type StarBonusDeposit,
+  type StarBonusReview,
   type Treasury,
 } from './leagues';
 import { SOURCE_NAME, STARTING_GRANT } from './townhall-catalog';
@@ -2798,9 +2800,15 @@ export class GameModel {
       0,
     );
   }
-  claimAchievement(id: string) {
+  claimAchievement(id: string, expectedClaimed?: number) {
+    if (this.battle) return false;
     const entry = this.achievements.find((a) => a.def.id === id);
-    if (!entry?.ready || !entry.next) return false;
+    if (
+      !entry?.ready ||
+      !entry.next ||
+      (expectedClaimed !== undefined && entry.claimed !== expectedClaimed)
+    )
+      return false;
     const state = (this.state.achievements ??= emptyAchievements());
     state.claimed[id] = entry.claimed + 1;
     this.state.gems += entry.next.gems;
@@ -4927,45 +4935,76 @@ export class GameModel {
       Object.entries(reward).map(([k, v]) => [k, v * multiplier]),
     ) as StarBonusReward;
   }
+  /** The same whole-unit deposit calculation used for both previews and settlement. */
+  get starBonusDeposit(): StarBonusDeposit {
+    const reward = this.starBonusPayout;
+    const castle = !!this.clanCastle;
+    const held = castle ? this.treasury : this.state;
+    const treasuryCap = this.treasuryCapacity;
+    const taken = {} as StarBonusReward;
+    const lost = {} as StarBonusReward;
+    for (const k of TREASURY_RESOURCES) {
+      const cap = castle ? treasuryCap[k] : this.resourceCap(k);
+      taken[k] = Math.min(reward[k], Math.max(0, Math.floor(cap - held[k])));
+      lost[k] = reward[k] - taken[k];
+    }
+    const ores = this.ores,
+      capacity = this.oreCapacity;
+    for (const k of ORE_KEYS) {
+      taken[k] = Math.min(reward[k], Math.max(0, Math.floor(capacity[k] - ores[k])));
+      lost[k] = reward[k] - taken[k];
+    }
+    return { destination: castle ? 'treasury' : 'village', reward, taken, lost };
+  }
+  /** The displayed cycle and effective reward terms; not saved, and not needed by automatic settlement. */
+  get starBonusReview(): StarBonusReview {
+    return {
+      stars: this.starBonus.stars,
+      readyAt: this.starBonus.readyAt,
+      deposit: this.starBonusDeposit,
+    };
+  }
   /**
-   * The league's own reward. Gold, elixir and Dark Elixir are banked in the Clan Castle's
-   * Treasury, up to its room (the rest is lost, as in the original); a village without a Clan
-   * Castle takes them straight into its storages instead. Ore goes to the forge either way.
+   * The league's own reward. Village resources go to the Treasury when available; ore
+   * goes to the ore balance. The manual action must still match the displayed cycle and deposit.
    */
-  collectStarBonus() {
+  collectStarBonus(reviewed?: StarBonusReview) {
     if (this.battle || !this.starBonusReady) return false;
+    if (reviewed) {
+      const current = this.starBonusReview;
+      if (
+        current.stars !== reviewed.stars ||
+        current.readyAt !== reviewed.readyAt ||
+        current.deposit.destination !== reviewed.deposit.destination ||
+        [...TREASURY_RESOURCES, ...ORE_KEYS].some(
+          (k) =>
+            current.deposit.reward[k] !== reviewed.deposit.reward[k] ||
+            current.deposit.taken[k] !== reviewed.deposit.taken[k],
+        )
+      ) {
+        this.notify(
+          'The Star Bonus preview has changed. Review the current reward before collecting.',
+        );
+        return false;
+      }
+    }
     const taken = this.bankStarBonus();
     this.changed();
     return taken;
   }
   private bankStarBonus() {
-    const reward = this.starBonusPayout;
+    const { taken, destination } = this.starBonusDeposit;
     const bonus = (this.state.starBonus ??= emptyStarBonus());
-    const taken: Partial<Record<string, number>> = {};
-    const castle = !!this.clanCastle;
+    const castle = destination === 'treasury';
     if (castle) {
-      const treasury = { ...this.treasury },
-        capacity = this.treasuryCapacity;
-      for (const k of TREASURY_RESOURCES) {
-        const amount = Math.min(reward[k], Math.max(0, capacity[k] - treasury[k]));
-        treasury[k] += amount;
-        taken[k] = amount;
-      }
+      const treasury = { ...this.treasury };
+      for (const k of TREASURY_RESOURCES) treasury[k] += taken[k];
       this.state.treasury = treasury;
-    } else
-      for (const k of TREASURY_RESOURCES) {
-        const room = Math.max(0, this.resourceCap(k) - this.state[k]);
-        const amount = Math.min(reward[k], room);
-        if (amount > 0) this.state[k] += amount;
-        taken[k] = amount;
-      }
-    const ores = { ...this.ores },
-      capacity = this.oreCapacity;
-    for (const k of ORE_KEYS) {
-      const amount = Math.min(reward[k], Math.max(0, capacity[k] - ores[k]));
-      ores[k] += amount;
-      taken[k] = amount;
+    } else {
+      for (const k of TREASURY_RESOURCES) this.state[k] += taken[k];
     }
+    const ores = { ...this.ores };
+    for (const k of ORE_KEYS) ores[k] += taken[k];
     this.state.ores = ores;
     bonus.stars -= STAR_BONUS_STARS;
     // The first timer starts on payout. Later timers start when a bonus becomes available.

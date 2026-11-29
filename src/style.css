@@ -13750,3 +13750,438 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     padding: 4px 10px;
   }
 }
+
+/* Achievements/profile: a readable reward ledger, tier progress and direct section navigation. */
+.modal[data-panel='achievements'] .modal-header > div:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='achievements'] .modal-header :is(.close-btn, .panel-back-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.achievements-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.achievements-body .league-banner {
+  align-items: start;
+  min-width: 0;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+.achievements-body .league-banner > div {
+  min-width: 0;
+  flex: 1;
+}
+.achievements-body .league-banner > svg {
+  flex: 0 0 auto;
+}
+.profile-gem-wallet {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #5f5237 !important;
+  font-weight: 700;
+}
+.profile-gem-wallet .resource-icon {
+  width: 18px;
+  height: 18px;
+}
+.achievement-jumps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.achievement-jumps .game-btn,
+.achievements-body .starter-card .game-btn,
+.star-bonus-actions .game-btn {
+  min-height: 44px;
+  min-width: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.achievements-body .star-bonus {
+  gap: 9px;
+  min-width: 0;
+  padding: 14px;
+}
+.star-bonus-head h2 {
+  font-size: 18px;
+  margin: 0;
+  color: #51432d;
+}
+.star-bonus-progress {
+  display: grid;
+  gap: 5px;
+}
+.star-bonus-stars {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 26px;
+  color: #c8b99a;
+  line-height: 1;
+}
+.star-bonus-stars .filled {
+  color: #efb330;
+  text-shadow: 0 1px #91601d;
+}
+.star-bonus-progress > b {
+  font-size: 13px;
+  color: #5c4c30;
+}
+.achievements-body .star-bonus-note {
+  color: #685639;
+  line-height: 1.4;
+}
+.achievements-body .star-bonus-note.boosted {
+  color: #956200;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.achievements-body .star-bonus-reward {
+  display: table;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0 3px;
+  width: 100%;
+  font-size: 12px;
+  color: #51432d;
+}
+.star-bonus-reward caption {
+  text-align: left;
+  font-weight: 750;
+  font-size: 13px;
+  padding-bottom: 4px;
+}
+.star-bonus-reward thead th {
+  font-size: 11px;
+  color: #685639;
+  text-align: right;
+  font-weight: 650;
+}
+.star-bonus-reward thead th:first-child {
+  width: 36%;
+  text-align: left;
+}
+.star-bonus-reward tbody th,
+.star-bonus-reward td {
+  background: #e8dcc0;
+  padding: 5px;
+  overflow-wrap: anywhere;
+}
+.star-bonus-reward tbody th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 650;
+  border-radius: 5px 0 0 5px;
+}
+.achievements-body .star-bonus-reward tbody th .resource-icon,
+.achievements-body .star-bonus-reward tbody th img {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+  object-fit: contain;
+}
+.achievements-body .star-bonus-reward th span:not(.resource-icon) {
+  display: inline;
+}
+.star-bonus-reward td {
+  text-align: right;
+  font-weight: 750;
+}
+.star-bonus-reward td:last-child {
+  border-radius: 0 5px 5px 0;
+  color: #8b4b29;
+}
+.star-bonus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.star-bonus-actions .game-btn {
+  flex: 1 1 120px;
+}
+.achievements-body [hidden] {
+  display: none !important;
+}
+.star-bonus-receipt {
+  border: 1px solid #bdc69d;
+  background: #e9edd4;
+  border-radius: 8px;
+  padding: 9px;
+  color: #425633;
+}
+.star-bonus-receipt h3 {
+  color: #425633;
+  font-size: 15px;
+  margin: 0 0 5px;
+}
+.star-bonus-receipt p,
+.star-bonus-receipt dd {
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+}
+.star-bonus-receipt dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin: 6px 0 0;
+}
+.star-bonus-receipt dl > div {
+  background: #f7f6e7;
+  padding: 5px;
+  border-radius: 5px;
+}
+.star-bonus-receipt dt {
+  font-size: 11px;
+  font-weight: 650;
+}
+.star-bonus-receipt [data-bonus-discarded] {
+  color: #8b4b29;
+  font-weight: 650;
+}
+.profile-stats-heading {
+  margin: 4px 0 9px;
+  color: #51432d;
+  font-size: 17px;
+}
+.achievements-body .profile-stats {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.achievements-body .profile-stat {
+  min-width: 0;
+}
+.achievements-body .profile-stat b {
+  font-size: clamp(14px, 2.3vw, 20px);
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+.achievement-heading {
+  margin-bottom: 5px;
+  color: #51432d;
+}
+.achievement-summary {
+  font-size: 12px;
+  color: #685639;
+  margin: 0 0 12px;
+}
+.achievements-body .quest-list {
+  gap: 8px;
+}
+.achievements-body .achievement {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 116px;
+  align-items: start;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid #d4c6a5;
+  border-radius: 9px;
+  background: #f7f1de;
+  min-width: 0;
+}
+.achievement[data-achievement-state='ready'] {
+  border-color: #9bae6c;
+  background: #eff0d8;
+}
+.achievement[data-achievement-state='complete'] {
+  background: #efe9d5;
+}
+.achievements-body .quest-icon {
+  width: 44px;
+  height: 44px;
+  min-width: 0;
+}
+.achievement-copy {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.achievements-body .achievement h3 {
+  font-size: 17px;
+  line-height: 1.15;
+  color: #51432d;
+  margin: 0;
+}
+.achievement-tier {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: #685639;
+  font-size: 12px;
+}
+.achievement-tier .achievement-stars {
+  margin: 0;
+}
+.achievements-body .achievement p {
+  font-size: 12px;
+  line-height: 1.35;
+  margin: 0;
+  color: #685639;
+}
+.achievements-body .quest-progress {
+  height: 9px;
+}
+.achievements-body .quest-count {
+  margin: 0;
+  font-size: 11px;
+  color: #685639;
+}
+.achievement-prize {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #51432d;
+}
+.achievement-prize .resource-icon {
+  width: 14px;
+  height: 14px;
+}
+.achievements-body .quest .quest-claim {
+  align-self: center;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 46px;
+  min-width: 44px;
+  padding: 7px 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.achievements-body .quest-claim > span:last-child {
+  grid-column: 1/-1;
+  font-size: 11px;
+}
+.achievements-body .claimed-check {
+  justify-self: end;
+  align-self: center;
+  min-width: 0;
+  text-align: center;
+}
+.achievement-receipt {
+  padding: 5px;
+  background: #e2ebc8;
+  border-radius: 5px;
+  color: #465a2c !important;
+  font-weight: 700;
+}
+.achievements-body .achievement-note {
+  color: #685639;
+  line-height: 1.45;
+}
+.achievements-body
+  :is(.star-bonus-head, .achievement-heading, .achievement h3, #star-bonus-receipt):focus-visible {
+  outline: 2px solid #9b7026;
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+@media (max-width: 700px) {
+  .achievements-body .profile-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .achievements-body .achievement {
+    grid-template-columns: 38px minmax(0, 1fr) 90px;
+  }
+  .achievements-body .quest-icon {
+    width: 38px;
+    height: 38px;
+  }
+}
+@media (max-width: 430px) {
+  .achievements-body {
+    padding: 12px;
+  }
+  .achievements-body .star-bonus {
+    padding: 10px;
+  }
+  .achievements-body .star-bonus-reward,
+  .star-bonus-reward tbody {
+    display: block;
+  }
+  .star-bonus-reward caption {
+    display: block;
+    width: 100%;
+  }
+  .star-bonus-reward thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .star-bonus-reward tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
+    margin-top: 5px;
+  }
+  .star-bonus-reward tbody th {
+    grid-column: 1/-1;
+    border-radius: 5px;
+  }
+  .star-bonus-reward td {
+    display: grid;
+    gap: 2px;
+    text-align: left;
+    border-radius: 5px;
+  }
+  .star-bonus-reward td::before {
+    font-size: 10px;
+    color: #685639;
+    font-weight: 600;
+  }
+  .star-bonus-reward td[data-star-bonus-reward]::before {
+    content: 'Reward';
+  }
+  .star-bonus-reward td[data-star-bonus-fits]::before {
+    content: 'Fits';
+  }
+  .star-bonus-reward td[data-star-bonus-lost]::before {
+    content: 'Lost';
+  }
+}
+@media (max-width: 380px) {
+  .achievements-body .achievement {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+  .achievements-body .quest-icon {
+    width: 36px;
+    height: 36px;
+  }
+  .achievements-body .quest-claim {
+    grid-column: 2;
+  }
+  .achievements-body .claimed-check {
+    grid-column: 2;
+  }
+  .achievements-body .league-banner > svg {
+    width: 34px;
+    height: 34px;
+  }
+  .achievements-body .league-banner h2 {
+    font-size: 22px;
+  }
+  .achievement-jumps .game-btn {
+    font-size: 12px;
+  }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .modal[data-panel='achievements'] .modal-header {
+    padding-block: 3px;
+  }
+  .modal[data-panel='achievements'] .modal-header p {
+    display: none;
+  }
+}

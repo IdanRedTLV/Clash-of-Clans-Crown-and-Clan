@@ -341,7 +341,8 @@ import { TREASURY_DARK_TOWN_HALL, TREASURY_NAMES, treasuryView } from './treasur
 import { icon, resource, coin, elixir, gem } from './icons';
 import { applyMotionPreference } from './motion';
 import { offlineStatus, retryOfflineWarm, watchOfflineStatus } from '../offline';
-import { ACHIEVEMENTS, UNAVAILABLE_ACHIEVEMENTS } from '../game/achievements';
+import { achievementView, starBonusView } from './achievements-view';
+import type { StarBonusReview } from '../game/leagues';
 import { musicScene, MUSIC_VOLUME } from '../game/music';
 import { decodeLayout, layoutFromLink, layoutLink } from '../game/layout-share';
 import {
@@ -439,7 +440,7 @@ const PANEL_DETAIL_LINKS: Partial<Record<NonNullable<Panel>, readonly NonNullabl
   heroes: ['blacksmith', 'pets'],
   journey: ['heroes', 'blacksmith', 'magic-items', 'progression'],
   treasury: ['achievements', 'buildings', 'progression'],
-  achievements: ['starter'],
+  achievements: ['starter', 'treasury'],
   'magic-items': ['trader', 'buildings', 'research', 'heroes', 'pets'],
   trader: ['trader-equipment', 'magic-items', 'blacksmith', 'progression'],
   'trader-equipment': ['trader', 'blacksmith', 'heroes', 'progression'],
@@ -1076,14 +1077,12 @@ type LiveRefs = {
   finishes: HTMLElement[];
   research: HTMLElement | null;
   researchCost: HTMLElement | null;
-  starBonusStatus: HTMLElement | null;
   boostTimers: HTMLElement[];
   armyCounts: HTMLElement[];
   armyCapacityButtons: HTMLElement[];
   siegeReserve: HTMLElement | null;
   contextJob: HTMLProgressElement | null;
   contextCollect: HTMLButtonElement | null;
-  starBonusButton: HTMLButtonElement | null;
   queue: HTMLElement | null;
   replayStatus: HTMLElement | null;
   replayTime: HTMLElement | null;
@@ -1889,6 +1888,10 @@ export class HUD {
     if (previous && !this.model.battle) this.restorePanel(previous);
   }
   private show(panel: Panel, returning = false) {
+    if (panel === 'achievements' && this.panel !== panel && !returning) {
+      this.achievementReceipt = undefined;
+      this.bonusReceipt = undefined;
+    }
     if (panel === 'treasury' && this.panel !== panel && !returning)
       this.treasuryReceipt = undefined;
     if (panel === 'progression' && this.panel !== panel && !returning) this.progressionJump = 0;
@@ -3838,9 +3841,31 @@ export class HUD {
       case 'settings':
         this.show('settings');
         break;
-      case 'star-bonus':
-        this.model.collectStarBonus();
-        return;
+      case 'star-bonus': {
+        if (this.panel !== 'achievements' || !this.bonusReview) break;
+        const review = this.bonusReview;
+        const taken = m.collectStarBonus(review);
+        if (taken) this.bonusReceipt = review;
+        this.render();
+        const target = this.modalEl.querySelector<HTMLElement>(
+          taken ? '#star-bonus-receipt' : '.star-bonus-head',
+        );
+        target?.scrollIntoView({ block: 'nearest' });
+        target?.focus({ preventScroll: true });
+        break;
+      }
+      case 'bonus-treasury':
+        if (this.panel === 'achievements' && m.clanCastle) this.show('treasury');
+        break;
+      case 'achievement-jump': {
+        if (this.panel !== 'achievements') break;
+        const target = this.modalEl.querySelector<HTMLElement>(
+          arg === 'bonus' ? '.star-bonus-head' : '.achievement-heading',
+        );
+        target?.scrollIntoView({ block: 'start' });
+        target?.focus({ preventScroll: true });
+        break;
+      }
       case 'achievements':
         this.show('achievements');
         break;
@@ -4146,9 +4171,28 @@ export class HUD {
           if (!ok) this.toast('Your browser did not allow full screen.');
         });
         break;
-      case 'claim':
-        if (m.claimAchievement(arg)) this.audio.effect('Collect Diamonds', 'collect');
+      case 'claim': {
+        if (this.panel !== 'achievements') break;
+        const [id, tier] = arg.split(',');
+        const expected = Number(tier);
+        const entry = m.achievements.find((a) => a.def.id === id);
+        if (entry?.next && Number.isInteger(expected) && m.claimAchievement(id, expected)) {
+          this.achievementReceipt = {
+            id,
+            tier: expected + 1,
+            gems: entry.next.gems,
+            xp: entry.next.xp,
+          };
+          this.audio.effect('Collect Diamonds', 'collect');
+        }
+        this.render();
+        const card = this.modalEl.querySelector<HTMLElement>(`[data-achievement="${id}"]`);
+        const heading = card?.querySelector<HTMLElement>('h3');
+        // The card may move as it is no longer claimable; stay with that achievement.
+        card?.scrollIntoView({ block: 'nearest' });
+        heading?.focus({ preventScroll: true });
         break;
+      }
       case 'offline-retry':
         retryOfflineWarm();
         this.render();
@@ -5057,7 +5101,7 @@ export class HUD {
   }
   private chiefXpLine() {
     const { level, into, needed } = this.model.chiefProgress;
-    return `<div class="chief-xp"><div class="journey-bar"><i style="transform:${fillScale(needed ? (into / needed) * 100 : 100)}"></i></div><small>${needed ? `${n(into)} / ${n(needed)} XP to level ${level + 1}` : 'Maximum chief level'}</small></div>`;
+    return `<div class="chief-xp"><div class="journey-bar" role="progressbar" aria-label="Chief experience" aria-valuemin="0" aria-valuemax="${needed || 1}" aria-valuenow="${needed ? into : 1}" aria-valuetext="${needed ? `${n(into)} of ${n(needed)} XP` : 'Maximum chief level'}"><i style="transform:${fillScale(needed ? (into / needed) * 100 : 100)}"></i></div><small>${needed ? `${n(into)} / ${n(needed)} XP to level ${level + 1}` : 'Maximum chief level'}</small></div>`;
   }
   private storageDescription(kind: GemResource, amount: number, capacity: number) {
     const { state } = capacityPresentation(amount, capacity);
@@ -10580,42 +10624,94 @@ export class HUD {
     if (status === 'ready') return `Frontend-only · Ready offline: ${scope}`;
     return `Frontend-only · Some art could not be saved for offline play (${scope}). ${button('offline-retry', 'Retry', 'replay-link')}`;
   }
-  /** The league's own daily bonus, which is where ore comes from. */
-  /** The Star Bonus line: stars still needed, the cooldown, or ready. */
-  private starBonusStatus() {
-    const m = this.model,
-      bonus = m.starBonus,
-      waiting = Math.max(0, bonus.readyAt - m.clock);
-    const short = Math.max(0, STAR_BONUS_STARS - bonus.stars);
-    const status = short
-      ? `${short} more ${short === 1 ? 'star' : 'stars'}`
-      : waiting
-        ? `Ready in ${time(waiting / 1000)}`
-        : 'Ready to collect';
-    return m.starBonusStacked ? `${status} · Next bonus stacked` : status;
+  private bonusReview: StarBonusReview | null = null;
+  private bonusReceipt?: StarBonusReview;
+  private achievementReceipt?: { id: string; tier: number; gems: number; xp: number };
+  /** The Star Bonus line names both independent requirements, even when both are missing. */
+  private starBonusStatus(view = starBonusView(this.model)) {
+    if (view.state === 'battle') return 'Return to your village to collect';
+    const parts: string[] = [];
+    if (view.missing) parts.push(`${view.missing} more ${view.missing === 1 ? 'star' : 'stars'}`);
+    if (view.waiting)
+      parts.push(`${view.missing ? 'Cooldown ends in' : 'Ready in'} ${time(view.waiting / 1000)}`);
+    if (!parts.length) parts.push('Ready to collect');
+    if (view.stacked) parts.push('Next bonus stacked');
+    return parts.join(' · ');
+  }
+  private starBonusDestination(view: ReturnType<typeof starBonusView>) {
+    return view.review.deposit.destination === 'treasury'
+      ? 'Gold, Elixir and Dark Elixir are banked in the Clan Castle’s Treasury. Ore goes to your ore balance.'
+      : 'No completed Clan Castle: resources go directly into village storages. Ore goes to your ore balance.';
+  }
+  private starBonusNote(view: ReturnType<typeof starBonusView>) {
+    if (view.hasLoss)
+      return `Some rewards do not fit and will be lost. Collection uses ${STAR_BONUS_STARS} stars, even if nothing fits.`;
+    return 'All rewards fit at the current destination. The next payout depends on your league and active boost.';
+  }
+  private starBonusReceipt() {
+    const receipt = this.bonusReceipt;
+    if (!receipt) return '';
+    const destination =
+      receipt.deposit.destination === 'treasury' ? 'Treasury' : 'village storages';
+    const rows = [...TREASURY_RESOURCES, ...ORE_KEYS].filter((k) => receipt.deposit.reward[k] > 0);
+    return `<section class="star-bonus-receipt"><h3 id="star-bonus-receipt" tabindex="-1">Star Bonus collected</h3><p>${STAR_BONUS_STARS} stars used · Resources sent to ${destination}; ore credited separately.</p><dl>${rows.map((k) => `<div data-bonus-receipt="${k}"><dt>${ORE_KEYS.includes(k as (typeof ORE_KEYS)[number]) ? ORES[k as (typeof ORE_KEYS)[number]].name : TREASURY_NAMES[k as keyof Treasury]}</dt><dd><strong data-bonus-received>${n(receipt.deposit.taken[k])}</strong> received${receipt.deposit.lost[k] ? ` · <span data-bonus-discarded>${n(receipt.deposit.lost[k])}</span> lost` : ''}</dd></div>`).join('')}</dl></section>`;
   }
   private starBonusCard() {
-    const m = this.model,
-      bonus = m.starBonus,
-      reward = m.starBonusPayout;
-    const parts = (['gold', 'elixir', 'dark'] as const)
-      .filter((k) => reward[k] > 0)
-      .map((k) => `<span>${resource(k)} ${n(reward[k])}</span>`)
-      .concat(
-        ORE_KEYS.filter((k) => reward[k] > 0).map(
-          (k) => `<span>${gearImage(k)} ${n(reward[k])}</span>`,
-        ),
-      )
-      .join('');
-    const status = this.starBonusStatus();
-    // A Town Hall upgrade's boost multiplies the reward shown; resources go to the Treasury.
-    const boost = m.starBonusBoosted
-      ? `<p class="star-bonus-note boosted">${icon('Zap', 14)} ${TOWN_HALL_BOOST_MULTIPLIER}× Town Hall boost · ${time(((bonus.boostUntil ?? 0) - m.clock) / 1000)} left</p>`
-      : '';
-    const where = m.clanCastle
-      ? `<p class="star-bonus-note">Gold, Elixir and Dark Elixir are banked in the Clan Castle’s Treasury.</p>`
-      : '';
-    return `<div class="star-bonus${m.starBonusBoosted ? ' boosted' : ''}"><div class="star-bonus-head">${icon('Star', 20)}<b>Star Bonus</b><small data-star-bonus-status>${Math.min(bonus.stars, STAR_BONUS_STARS)}/${STAR_BONUS_STARS} stars · ${status}</small></div><div class="star-bonus-reward">${parts}</div>${boost}${where}${button('star-bonus', 'Collect', 'game-btn green', m.starBonusReady ? '' : 'disabled')}</div>`;
+    const view = starBonusView(this.model);
+    this.bonusReview = view.review;
+    return `<section class="star-bonus${view.boostLeft ? ' boosted' : ''}" data-bonus-state="${view.state}"><header class="star-bonus-head" tabindex="-1">${icon('Star', 20)}<h2>Star Bonus</h2></header><div class="star-bonus-progress" role="progressbar" aria-label="Banked stars toward Star Bonus" aria-valuemin="0" aria-valuemax="${STAR_BONUS_STARS}" aria-valuenow="${view.shown}"><div class="star-bonus-stars" aria-hidden="true">${Array.from({ length: STAR_BONUS_STARS }, (_, i) => `<span data-bonus-star="${i}" class="${i < view.shown ? 'filled' : ''}">★</span>`).join('')}</div><b data-star-bonus-status>${view.shown}/${STAR_BONUS_STARS} stars · ${html(this.starBonusStatus(view))}</b></div><p class="star-bonus-note" data-bonus-carried ${view.carried ? '' : 'hidden'}>${n(view.carried)} extra ${view.carried === 1 ? 'star' : 'stars'} carried forward.</p><p class="star-bonus-note boosted" data-bonus-boost ${view.boostLeft ? '' : 'hidden'}>${icon('Zap', 14)} ${TOWN_HALL_BOOST_MULTIPLIER}× Town Hall boost · <b data-bonus-boost-time>${time(view.boostLeft)}</b> left</p><p data-bonus-destination class="star-bonus-note">${html(this.starBonusDestination(view))}</p><table class="star-bonus-reward"><caption>Next reward at your current league</caption><thead><tr><th scope="col">Reward type</th><th scope="col">Reward</th><th scope="col">Fits</th><th scope="col">Lost</th></tr></thead><tbody>${view.rows.map((row) => `<tr data-bonus-resource="${row.kind}" ${row.reward ? '' : 'hidden'}><th scope="row">${row.ore ? gearImage(row.kind as (typeof ORE_KEYS)[number]) : resource(row.kind)} <span>${html(row.name)}</span></th><td data-star-bonus-reward>${n(row.reward)}</td><td data-star-bonus-fits>${n(row.fits)}</td><td data-star-bonus-lost>${n(row.lost)}</td></tr>`).join('')}</tbody></table><p class="star-bonus-note" data-bonus-note>${html(this.starBonusNote(view))}</p><div class="star-bonus-actions">${button('star-bonus', 'Collect', `game-btn ${view.canCollect ? 'green' : 'stone'}`, `${view.canCollect ? '' : 'disabled'} aria-label="Collect Star Bonus" aria-description="${html(this.starBonusStatus(view))}"`)}${button('bonus-treasury', 'View Treasury', 'game-btn blue', `data-bonus-treasury ${view.review.deposit.destination === 'treasury' ? '' : 'hidden'}`)}</div>${this.starBonusReceipt()}</section>`;
+  }
+  private patchStarBonus() {
+    const card = this.modalEl.querySelector<HTMLElement>('.star-bonus[data-bonus-state]');
+    if (!card) return;
+    const view = starBonusView(this.model);
+    this.bonusReview = view.review;
+    card.dataset.bonusState = view.state;
+    card.classList.toggle('boosted', !!view.boostLeft);
+    card.querySelector('[role="progressbar"]')?.setAttribute('aria-valuenow', String(view.shown));
+    for (const star of Array.from(card.querySelectorAll<HTMLElement>('[data-bonus-star]')))
+      star.classList.toggle('filled', Number(star.dataset.bonusStar) < view.shown);
+    setText(
+      card.querySelector('[data-star-bonus-status]'),
+      `${view.shown}/${STAR_BONUS_STARS} stars · ${this.starBonusStatus(view)}`,
+    );
+    const carried = card.querySelector<HTMLElement>('[data-bonus-carried]');
+    if (carried) {
+      carried.hidden = !view.carried;
+      setText(
+        carried,
+        `${n(view.carried)} extra ${view.carried === 1 ? 'star' : 'stars'} carried forward.`,
+      );
+    }
+    card.querySelector('[data-bonus-boost]')?.toggleAttribute('hidden', !view.boostLeft);
+    setText(card.querySelector('[data-bonus-boost-time]'), time(view.boostLeft));
+    setText(card.querySelector('[data-bonus-destination]'), this.starBonusDestination(view));
+    setText(card.querySelector('[data-bonus-note]'), this.starBonusNote(view));
+    for (const row of view.rows) {
+      const el = card.querySelector<HTMLElement>(`[data-bonus-resource="${row.kind}"]`);
+      if (!el) continue;
+      el.hidden = !row.reward;
+      setText(el.querySelector('[data-star-bonus-reward]'), n(row.reward));
+      setText(el.querySelector('[data-star-bonus-fits]'), n(row.fits));
+      setText(el.querySelector('[data-star-bonus-lost]'), n(row.lost));
+    }
+    const collect = card.querySelector<HTMLButtonElement>('[data-action="star-bonus"]');
+    if (collect) {
+      const focused = document.activeElement === collect;
+      collect.disabled = !view.canCollect;
+      collect.classList.toggle('green', view.canCollect);
+      collect.classList.toggle('stone', !view.canCollect);
+      collect.setAttribute('aria-description', this.starBonusStatus(view));
+      if (focused && collect.disabled)
+        card.querySelector<HTMLElement>('.star-bonus-head')?.focus({ preventScroll: true });
+    }
+    const treasury = card.querySelector<HTMLButtonElement>('[data-bonus-treasury]');
+    if (treasury) {
+      const focused = treasury === document.activeElement;
+      treasury.hidden = view.review.deposit.destination !== 'treasury';
+      if (focused && treasury.hidden)
+        card.querySelector<HTMLElement>('.star-bonus-head')?.focus({ preventScroll: true });
+    }
   }
   /** Achievement tiers and Starter Pass rewards waiting to be claimed. */
   private get awardsReady() {
@@ -10669,8 +10765,10 @@ export class HUD {
     return `<div class="modal-body starter-body"><div class="starter-summary"><b>${n(Math.min(points, STARTER_MAX_POINTS))}</b><small>/ ${n(STARTER_MAX_POINTS)} points</small><span class="journey-bar" role="progressbar" aria-label="Starter Pass points" aria-valuemin="0" aria-valuemax="${STARTER_MAX_POINTS}" aria-valuenow="${Math.min(points, STARTER_MAX_POINTS)}"><i style="width:${Math.min(100, (points / STARTER_MAX_POINTS) * 100)}%"></i></span></div><ol class="starter-track" aria-label="Rewards">${tiers}</ol><p class="treasury-note">Every reward not yet claimed is granted when your Town Hall reaches 7.</p>${challenges}</div>`;
   }
   private achievements() {
-    const s = this.model.state;
-    return `<div class="modal-body"><div class="league-banner">${icon('Trophy', 49)}<div><h2>${this.model.league.name}</h2><p>${n(s.trophies)} trophies · Chief level ${this.model.chiefLevel}</p>${this.chiefXpLine()}</div></div>${this.starterCard()}${this.starBonusCard()}<div class="profile-stats">${(
+    const m = this.model,
+      s = m.state,
+      view = achievementView(m);
+    return `<div class="modal-body achievements-body"><div class="league-banner">${icon('Trophy', 49)}<div><h2>${html(m.league.name)}</h2><p>${n(s.trophies)} trophies · Chief level ${m.chiefLevel}</p>${this.chiefXpLine()}<p class="profile-gem-wallet">${gem} ${n(s.gems)} gems</p></div></div><nav class="achievement-jumps" aria-label="Profile sections">${button('achievement-jump:bonus', 'Star Bonus', 'game-btn blue')}${button('achievement-jump:awards', `Achievements · ${n(view.ready)} ready`, 'game-btn blue')}</nav>${this.starterCard()}${this.starBonusCard()}<h2 class="profile-stats-heading">Village statistics</h2><div class="profile-stats">${(
       [
         ['Swords', 'Raids won', n(s.stats.wins ?? 0)],
         ['Flag', 'Raids completed', n(s.stats.raids)],
@@ -10679,34 +10777,35 @@ export class HUD {
         [
           'Star',
           'Campaign stars',
-          `${(s.nativeCampaign?.stars ?? []).reduce((a, b) => a + b, 0)} / ${NATIVE_CAMPAIGN.length * 3}`,
+          `${n((s.nativeCampaign?.stars ?? []).reduce((a, b) => a + b, 0))} / ${n(NATIVE_CAMPAIGN.length * 3)}`,
         ],
-        ['LayoutGrid', 'Town Hall', `Level ${this.model.townhallLevel}`],
-        ['Hammer', 'Builders', String(this.model.builders)],
+        [
+          'Star',
+          'Goblin map stars',
+          `${n(m.goblinStars)} / ${n(NATIVE_CAMPAIGN.filter(goblinMap).length * 3)}`,
+        ],
+        ['LayoutGrid', 'Town Hall', `Level ${m.townhallLevel}`],
+        ['Hammer', 'Builders', String(m.builders)],
       ] as const
     )
       .map(
         ([ic, label, value]) =>
           `<div class="profile-stat">${icon(ic, 18)}<b>${value}</b><small>${label}</small></div>`,
       )
-      .join('')}</div>${this.achievementList()}</div>`;
+      .join('')}</div>${this.achievementList(view)}</div>`;
   }
-  private achievementList() {
-    const list = [...this.model.achievements].sort(
-      (a, b) =>
-        Number(b.ready) - Number(a.ready) ||
-        Number(!a.next) - Number(!b.next) ||
-        ACHIEVEMENTS.indexOf(a.def) - ACHIEVEMENTS.indexOf(b.def),
-    );
-    const cards = list.map(({ def, claimed, next, value, ready }) => {
+  private achievementList(view = achievementView(this.model)) {
+    const cards = view.rows.map(({ def, claimed, next, value, ready, shown, percent, state }) => {
       const stars = def.tiers
         .map((_, i) => `<i class="${i < claimed ? 'won' : ''}">★</i>`)
         .join('');
-      const shown = Math.min(value, next?.count ?? value);
-      return `<article class="quest achievement" data-achievement="${def.id}"><div class="quest-icon">${icon(ACHIEVEMENT_ICONS[def.action] ?? 'Star', 28)}</div><div><h3>${def.title} <span class="achievement-stars" aria-label="${claimed} of ${def.tiers.length} stars">${stars}</span></h3><p>${next ? next.info : (def.completed ?? 'Complete')}</p>${next ? `<div class="quest-progress"><i style="width:${pct((shown / next.count) * 100)}"></i></div><small class="quest-count">${n(shown)} / ${n(next.count)} · +${n(next.xp)} XP</small>` : ''}</div>${next ? button(`claim:${def.id}`, `${gem} ${n(next.gems)}`, 'game-btn green quest-claim', ready ? '' : 'disabled') : `<b class="claimed-check">${icon('ShieldCheck', 23)}</b>`}</article>`;
+      const receipt = this.achievementReceipt?.id === def.id ? this.achievementReceipt : undefined;
+      const label = next
+        ? `Claim ${def.title} tier ${claimed + 1}: ${n(next.gems)} gems and ${n(next.xp)} XP`
+        : '';
+      return `<article class="quest achievement" data-achievement="${def.id}" data-achievement-state="${state}"><div class="quest-icon">${icon(ACHIEVEMENT_ICONS[def.action] ?? 'Star', 28)}</div><div class="achievement-copy"><h3 tabindex="-1">${html(def.title)}</h3><div class="achievement-tier"><span class="achievement-stars" aria-label="${claimed} of ${def.tiers.length} tiers claimed">${stars}</span><small>${next ? `Tier ${claimed + 1} of ${def.tiers.length}` : `${claimed} of ${def.tiers.length} tiers claimed`}</small></div><p>${html(next ? next.info : (def.completed ?? 'All tiers claimed'))}</p>${next ? `<div class="quest-progress" role="progressbar" aria-label="${html(def.title)} tier ${claimed + 1}" aria-valuemin="0" aria-valuemax="${next.count}" aria-valuenow="${shown}"><i style="width:${pct(percent)}"></i></div><small class="quest-count">${n(shown)} / ${n(next.count)}${value > next.count ? ` · ${n(value)} recorded` : ''}</small><small class="achievement-prize">${gem} ${n(next.gems)} gems · +${n(next.xp)} XP</small>` : '<p class="achievement-complete">All rewards claimed</p>'}${receipt ? `<p class="achievement-receipt" role="status">Tier ${receipt.tier} claimed · +${n(receipt.gems)} gems · +${n(receipt.xp)} XP</p>` : ''}</div>${next ? button(`claim:${def.id},${claimed}`, ready ? `${gem} ${n(next.gems)}<span>Claim</span>` : `${gem} ${n(next.gems)}<span>In progress</span>`, `game-btn ${ready ? 'green' : 'stone'} quest-claim`, `${ready ? '' : 'disabled'} aria-label="${html(label)}" aria-description="${ready ? 'Ready to claim' : `${n(Math.max(0, next.count - value))} remaining`}"`) : `<b class="claimed-check" aria-label="All tiers claimed">${icon('ShieldCheck', 23)}</b>`}</article>`;
     });
-    const ready = this.model.achievementsReady;
-    return `<h3 class="achievement-heading">Achievements${ready ? ` <small>${ready} ready</small>` : ''}</h3><div class="quest-list">${cards.join('')}</div><p class="achievement-note">${UNAVAILABLE_ACHIEVEMENTS.length} more of the original's achievements need clans, wars, Clan Games, Season Challenges, ranked leagues, defenses or a Supercell ID, which this offline village does not have.</p>`;
+    return `<section class="achievement-section"><h2 class="achievement-heading" tabindex="-1">Achievements <small>${n(view.ready)} ready</small></h2><p class="achievement-summary">${n(view.claimed)} of ${n(view.total)} reward tiers claimed · ${n(view.complete)} of ${n(view.available)} achievements completed</p><div class="quest-list">${cards.join('')}</div><p class="achievement-note">${n(view.unavailable)} more achievements require online features not available in this village: clans, wars, Clan Games, Season Challenges, ranked leagues, defenses or an account.</p></section>`;
   }
   private help() {
     return `<div class="modal-body help-body"><div class="guide-hero"><img src="${asset('swordsman')}" alt="Your Barbarian guide"><div><h2>Good to see you, Chief!</h2><p>The builders are ready, the gold is flowing, and your troops are itching for an adventure. Let's make this village a kingdom.</p></div></div><div class="help-steps"><article><b>1</b><div><h3>Build and rearrange</h3><p>Open the Shop and drag a building straight onto the village. Use Edit mode to drag anything already built — with undo, redo and three saved layouts.</p></div></article><article><b>2</b><div><h3>Grow past the Town Hall</h3><p>Buildings have distinct Town Hall requirements. Open Progression from the Army drawer to see the level caps and unlocks for each tier. Collectors keep working while you're away, up to 8 hours.</p></div></article><article><b>3</b><div><h3>Raise an army. Raid the valley.</h3><p>Prepare troops and spells instantly for free, save Quick armies, then attack. Practice against your own village from Army or the campaign map, and review your attacks in the Battle log. Campaign attacks have no time limit or trophy changes. Ladder matches, this game's own stand-in for multiplayer, pit you against a native layout for trophies: 30 seconds to scout, three minutes to attack, no loot. Each village has a finite supply of loot; any loot beyond your storage capacity is lost. Practice gives you 30 seconds to scout and three minutes to attack. Balloons fly over walls; Archer Towers and Air Defenses can hit them. Send Giants first, Wall Breakers to open a breach, then Goblins to steal resources. Mortars cannot fire within 4 tiles; moving troops can dodge their shells. Wizard Towers splash one troop layer at a time. Buy hidden traps from the Shop, place them in likely approaches, and test them in Practice. Traps are armed again for each new attack.</p></div></article></div><div class="help-controls"><span>Drag <b>Move camera</b></span><span>Hold <b>Stream troops</b></span><span>Hold &amp; drag <b>Spread troops</b></span><span>Double-tap <b>Deploy five</b></span><span>Esc <b>Close / cancel</b></span><span>M <b>Map cursor · Enter acts</b></span><span>B <b>Building list</b></span></div>${button('tutorial', `Let's build ${icon('ArrowRight', 19)}`, 'game-btn green start-btn')}</div>`;
@@ -10814,14 +10913,12 @@ export class HUD {
       finishes: all('[data-finish]'),
       research: one('[data-research]'),
       researchCost: one('[data-research-cost]'),
-      starBonusStatus: one('[data-star-bonus-status]'),
       boostTimers: all('[data-boost-end]'),
       armyCounts: all('[data-army-count]'),
       armyCapacityButtons: all('[data-army-capacity]'),
       siegeReserve: one('[data-siege-reserve]'),
       contextJob: one<HTMLProgressElement>('[data-context-job]'),
       contextCollect: one<HTMLButtonElement>('[data-context-collect]'),
-      starBonusButton: one<HTMLButtonElement>('.star-bonus [data-action="star-bonus"]'),
       queue: one('[data-queue]'),
       replayStatus: one('.replay-transport .replay-status strong'),
       replayTime: one('#replay-time'),
@@ -11218,16 +11315,7 @@ export class HUD {
       setText(refs.siegeReserve, `Siege reserve ${m.siegeCount}/${m.siegeCapacity}`);
     for (const el of refs.boostTimers)
       setText(el, time(Math.max(0, Number(el.dataset.boostEnd) - m.clock) / 1000));
-    // The Star Bonus cooldown ends without a structural change: count down and enable here.
-    if (refs.starBonusStatus?.isConnected) {
-      const bonus = m.starBonus;
-      setText(
-        refs.starBonusStatus,
-        `${Math.min(bonus.stars, STAR_BONUS_STARS)}/${STAR_BONUS_STARS} stars · ${this.starBonusStatus()}`,
-      );
-      const button = refs.starBonusButton;
-      if (button && button.disabled === m.starBonusReady) button.disabled = !m.starBonusReady;
-    }
+    if (this.panel === 'achievements') this.patchStarBonus();
     if (refs.obstacleTimes.length) {
       const byId = new Map(m.obstacles.map((o) => [o.id, o]));
       for (const el of refs.obstacleTimes) {

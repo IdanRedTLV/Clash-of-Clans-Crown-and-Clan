@@ -6,6 +6,19 @@ import type { Resource } from './data';
 export const LEAGUES = catalog.leagues;
 export type League = (typeof LEAGUES)[number];
 export type StarBonusReward = Record<Resource | OreKind, number>;
+/** The current gross reward and the whole units accepted or lost at each destination. */
+export interface StarBonusDeposit {
+  destination: 'treasury' | 'village';
+  reward: StarBonusReward;
+  taken: StarBonusReward;
+  lost: StarBonusReward;
+}
+export interface StarBonusReview {
+  stars: number;
+  readyAt: number;
+  deposit: StarBonusDeposit;
+}
+
 /** Five stars buy the bonus and it returns a day later, both from the client's own globals. */
 export const STAR_BONUS_STARS = catalog.starBonus.stars;
 export const STAR_BONUS_COOLDOWN = catalog.starBonus.cooldownMinutes * 60_000;

@@ -91,13 +91,13 @@ test('an expired super boost locks the troop and offers the boost again', async 
 });
 
 test('the achievements star total matches the campaign screen', async ({ page }) => {
-  const total = await page.evaluate(async () => {
-    const { NATIVE_CAMPAIGN } = await import('/src/game/native-campaign.ts');
+  const totals = await page.evaluate(async () => {
+    const { NATIVE_CAMPAIGN, goblinMap } = await import('/src/game/native-campaign.ts');
     window.__game.hud.show('achievements');
-    return NATIVE_CAMPAIGN.length * 3;
+    return { all: NATIVE_CAMPAIGN.length * 3, goblin: NATIVE_CAMPAIGN.filter(goblinMap).length * 3 };
   });
-  await expect(page.locator('.modal')).toContainText(`/ ${total}`);
-  await expect(page.locator('.modal')).not.toContainText('/ 270');
+  await expect(page.locator('.profile-stat').filter({ hasText: 'Campaign stars' })).toContainText(`/ ${totals.all.toLocaleString('en-US')}`);
+  await expect(page.locator('.profile-stat').filter({ hasText: 'Goblin map stars' })).toContainText(`/ ${totals.goblin.toLocaleString('en-US')}`);
 });
 
 test('troop shortcuts never pan the camera', async ({ page }) => {
