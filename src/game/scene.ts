@@ -1,4 +1,3 @@
-import { nativeDefense } from './native-defenses';
 import { isRecoverableBootImage, markRecoverableBootImage } from './image-decode';
 import { HEADING_FONT } from '../ui/fonts';
 import { FIELD_SPELL_PROFILES, fieldSpellPresentationName } from './field-spell-effects';
@@ -162,6 +161,7 @@ import { preloadXbows, XbowPresentation } from './xbow-scene';
 import { XBOW_ART, xbowTexture } from './xbow-art';
 import { XBOW_LEVELS } from './xbow-stats';
 import { buildingRange } from './building-range';
+import { battleDefenseInspection } from './battle-inspection';
 import { firespitterFacing, nativeWeapon } from './native-defense-stats';
 import { battleTrapStats } from './traps';
 import { BOMB_TOWER_ART } from './bomb-tower-art';
@@ -196,7 +196,7 @@ import { SWEEPER_ART } from './air-control-art';
 import { preloadSweepers, SweeperPresentation } from './air-sweeper-scene';
 import { loadSweeperArt, sweeperArtLoaded, sweeperBounds } from './air-sweeper-poses';
 import { SWEEPER, sweeperAngle } from './air-control-stats';
-import { CAMERA_KEYS, isDefense, type SpellKind, type TroopKind } from './data';
+import { CAMERA_KEYS, type SpellKind, type TroopKind } from './data';
 import { campTexture, campArt } from './camp-art';
 import { MAP_SIZE, FULL_MAP_SIZE, battleMapSize, BUILD_MIN, BUILD_MAX } from './grid';
 import { MORTAR_ART, MORTAR_ART_LEVELS, mortarTexture } from './mortar-art';
@@ -2735,6 +2735,12 @@ export class VillageScene extends Phaser.Scene {
         if (this.model.castSpell(x + 0.5, y + 0.5)) this.castFeedback();
         return;
       }
+      if (
+        !this.model.battle.started &&
+        this.model.deployBlocked(x + 0.5, y + 0.5) &&
+        this.inspectBattleDefense(this.occupant(x, y).building)
+      )
+        return;
       if (this.model.deploymentSelected && this.model.deploy(x + 0.5, y + 0.5))
         this.deployFeedback();
       return;
@@ -2744,6 +2750,14 @@ export class VillageScene extends Phaser.Scene {
     else this.model.selected = building?.id ?? (obstacle ? -obstacle.id : null);
     this.model.changed();
     this.onSelect();
+  }
+  private inspectBattleDefense(building?: Building) {
+    const inspection = battleDefenseInspection(this.model, building);
+    if (!inspection) return false;
+    this.model.selected = inspection.id;
+    this.model.changed();
+    this.model.notify(inspection.message);
+    return true;
   }
   /** Centres the camera on a building (keyboard and card navigation). */
   focusBuilding(id: number, alignCursor = false) {
@@ -2966,22 +2980,7 @@ export class VillageScene extends Phaser.Scene {
         return;
       }
       const hit = this.pickBuilding(world.x, world.y, grid);
-      if (
-        hit &&
-        hit.hp > 0 &&
-        (isDefense(hit.kind) || (hit.kind === 'builder' && buildingRange(hit) !== undefined)) &&
-        this.model.deployBlocked(grid.x, grid.y)
-      ) {
-        const d = BUILDINGS[hit.kind];
-        this.model.selected = hit.id;
-        this.model.changed();
-        const geared = hit.geared && nativeDefense(this.model.battle, hit);
-        const mode = geared ? (hit.kind === 'archertower' ? ' · Fast Attack' : ' · Burst mode') : '';
-        this.model.notify(
-          `${d.name} · Level ${hit.level}${mode} · Range ${d.minRange ? `${d.minRange}–` : ''}${buildingRange(hit)} tiles${d.minRange ? ' · Orange ring = blind spot' : ''}${hit.kind === 'xbow' ? ` · ${hit.xbowMode === 'both' ? 'Ground & air' : 'Ground only'} · ${(this.model.battle.xbows?.[hit.id]?.ammunition ?? 1500).toLocaleString()} bolts` : ''}`,
-        );
-        return;
-      }
+      if (this.model.deployBlocked(grid.x, grid.y) && this.inspectBattleDefense(hit)) return;
       if (!this.model.deploymentSelected) return;
       // A second tap on the same spot commits a full squad, the way rapid taps do in Clash.
       const now = performance.now();

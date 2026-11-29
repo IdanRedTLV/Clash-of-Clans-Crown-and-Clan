@@ -1680,6 +1680,22 @@ export class GameModel {
   get deploymentSelected() {
     return this.troopSelected || !!this.activeSpell || !!this.activeHeroKind || this.activeHero;
   }
+  /** Cancel selection without committing a raid. A guide owns its required deployment choice. */
+  clearScoutingSelection() {
+    if (
+      !this.battle ||
+      this.battle.started ||
+      this.battle.finished ||
+      this.replay ||
+      this.practiceGuide
+    )
+      return false;
+    this.troopSelection = undefined;
+    this.activeSpell = null;
+    this.activeHero = false;
+    this.activeHeroKind = null;
+    return true;
+  }
   /** When set, tapping the battlefield casts this spell instead of deploying. */
   activeSpell: SpellKind | null = null;
   /**

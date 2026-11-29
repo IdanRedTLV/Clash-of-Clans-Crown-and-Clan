@@ -55,6 +55,7 @@ import {
 } from '../game/native-campaign';
 import { CAMPAIGN_RANGES, CAMPAIGN_FILTERS, campaignView, type CampaignFilter, type CampaignStageView } from './campaign-view';
 import { scoutView } from './scout-view';
+import { battleScoutView } from './battle-scout-view';
 import { sweeperStats } from '../game/air-control-stats';
 import {
   nativeRow,
@@ -1067,7 +1068,6 @@ type LiveRefs = {
   legacyHeroCard: HTMLElement | null;
   trayButtons: HTMLButtonElement[];
   deployLabel: HTMLElement | null;
-  scoutingHint: HTMLElement | null;
   resources: HTMLElement[];
   collectButton: HTMLElement | null;
   storageMeters: { kind: GemResource; bar: HTMLElement; fill: HTMLElement; topline: HTMLElement }[];
@@ -3743,6 +3743,11 @@ export class HUD {
         break;
       case 'replay-pause':
         m.toggleReplay();
+        break;
+      case 'scout-inspect':
+        if (!m.clearScoutingSelection()) break;
+        this.scene.interruptDeploymentInput();
+        this.updateLive();
         break;
       case 'battle-speed':
         m.cycleBattleSpeed();
@@ -6741,6 +6746,10 @@ export class HUD {
             elixir: 0,
           }
         : { ...campaignStage(b.index, b.catalog), ...b.availableLoot };
+    const scout =
+      !b.started && !b.finished && !m.replay
+        ? battleScoutView(m, this.scene.scoutingArtNotice())
+        : null;
     const lootKeys = campaignResourceKeys(v);
     if (b.nativeSplitRecall && typeof Image !== 'undefined')
       for (const asset of Object.values(RECALL_CARD_ART)) {
@@ -6757,16 +6766,46 @@ export class HUD {
       !b.practice &&
       !m.replay &&
       lootKeys.some((k) => (b.lootRoom?.[k] ?? campaignAmount(v, k)) < campaignAmount(v, k));
-    const lootBar = (k: CampaignResource) =>
-      `<div class="loot-row ${k}" aria-label="${k === 'dark' ? 'Dark Elixir' : k} remaining">${resource(k)}<div class="loot-track"><i data-lootbar="${k}" style="transform:${fillScale((lootLeft(k) / Math.max(1, campaignAmount(v, k))) * 100)}"></i></div><b data-loot="${k}">${n(lootLeft(k))}</b></div>`;
-    return `<div class="battle-enemy"><span class="eyebrow">${m.goblinRaid ? 'GOBLIN RAID' : m.replay ? (m.replay.recordId === null ? 'SHARED REPLAY' : 'ATTACK REPLAY') : b.practice ? 'PRACTICE ATTACK' : b.ladder ? 'LADDER MATCH' : 'ENEMY VILLAGE'}</span><h2>${v.name}</h2>${m.goblinRaid ? '<small class="practice-note">Watch your defenses fight back.<br>No resources or troops are spent.</small>' : m.replay ? '<small class="practice-note">Recorded attack · Watch &amp; learn</small>' : b.practice ? '<small class="practice-note">Your village and army are safe.<br>No loot or trophies at stake.</small>' : b.ladder ? `<small class="ladder-stake">${icon('Trophy', 15)} ${n(b.ladder.opponent)} · Win <b>+${b.ladder.win}</b> · Defeat <b>−${b.ladder.loss}</b></small><small class="practice-note">No loot at stake.</small>` : `<small>AVAILABLE LOOT</small><div class="loot-bars">${lootKeys.map(lootBar).join('')}</div>${limitedStorage ? '<small class="loot-capacity-note">Loot beyond your storage capacity will be lost.</small>' : ''}`}</div>
- <div class="battle-clock ${b.started ? '' : 'prep'}"><span>${battleClockLabel(b)}</span><b id="battle-timer">${battleClockValue(b)}</b></div>
+    const lootBar = (k: CampaignResource) => {
+      const quote = scout?.loot.find((row) => row.kind === k);
+      const name = k === 'dark' ? 'Dark Elixir' : k === 'gold' ? 'Gold' : 'Elixir';
+      const detail = quote
+        ? `Maximum fitting loot: ${n(quote.maxFits)} ${name} of ${n(quote.available)} available`
+        : '';
+      return `<div class="loot-row ${k}" aria-label="${name} remaining"${quote ? ` data-scout-loot-fit="${quote.maxFits}" aria-description="${html(detail)}" title="${html(detail)}"` : ''}>${resource(k)}<div class="loot-track"><i data-lootbar="${k}" style="transform:${fillScale((lootLeft(k) / Math.max(1, campaignAmount(v, k))) * 100)}"></i></div><b data-loot="${k}">${n(lootLeft(k))}</b></div>`;
+    };
+    const eyebrow =
+      scout?.modeLabel ??
+      (m.goblinRaid
+        ? 'GOBLIN RAID'
+        : m.replay
+          ? m.replay.recordId === null
+            ? 'SHARED REPLAY'
+            : 'ATTACK REPLAY'
+          : b.practice
+            ? 'PRACTICE ATTACK'
+            : b.ladder
+              ? 'LADDER MATCH'
+              : 'ENEMY VILLAGE');
+    const scoutNote =
+      scout?.mode === 'provided'
+        ? '<small class="scout-mode-note">Your army stays home</small>'
+        : '';
+    const warning = limitedStorage
+      ? `<small class="loot-capacity-note">${scout ? 'Storage limited · excess loot lost.' : 'Loot beyond your storage capacity will be lost.'}</small>`
+      : '';
+    const header = `<div class="battle-enemy"><span class="eyebrow">${eyebrow}</span><h2>${html(v.name)}</h2>${m.goblinRaid ? '<small class="practice-note">Watch your defenses fight back.<br>No resources or troops are spent.</small>' : m.replay ? '<small class="practice-note">Recorded attack · Watch &amp; learn</small>' : b.practice ? '<small class="practice-note">Your village and army are safe.<br>No loot or trophies at stake.</small>' : b.ladder ? `<small class="ladder-stake">${icon('Trophy', 15)} ${n(b.ladder.opponent)} · Win <b>+${b.ladder.win}</b> · Defeat <b>−${b.ladder.loss}</b></small><small class="practice-note">No loot at stake.</small>` : `<small>AVAILABLE LOOT</small><div class="loot-bars">${lootKeys.map(lootBar).join('')}</div>${warning}${scoutNote}`}</div>
+ <div class="battle-clock ${b.started ? '' : 'prep'}"${scout ? ` aria-description="${html(scout.clockNote)}" title="${html(scout.clockNote)}"` : ''}><span>${battleClockLabel(b)}</span><b id="battle-timer">${battleClockValue(b)}</b>${scout ? `<small data-scout-clock-note>${scout.artNotice && scout.timed ? 'Paused · art pending' : 'Scouting · 1×'}</small>` : ''}</div>
  <div class="destruction"><span>Total destruction</span><div id="battle-stars" class="battle-stars" role="img" aria-label="${starCountLabel(b.stars)}" data-stars="${b.stars}">${'★'.repeat(b.stars)}<span>${'★'.repeat(3 - b.stars)}</span></div><b id="destruction-value">${b.destruction}%</b><div class="destruction-bar" role="progressbar" aria-label="Village destruction" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${b.destruction}"><i id="destruction-fill" style="transform:${fillScale(b.destruction)}"></i><span class="notch half" style="left:50%"></span><span class="notch full" style="left:100%"></span></div><small>★ 50% <i>·</i> ★ Town Hall <i>·</i> ★ 100%</small></div>
- ${m.practiceGuide && !m.replay ? this.practiceGuideBanner() : !b.started && !m.replay ? `<div class="prep-banner">${icon('Timer', 20)}<div><b>Scout the base</b><small role="status"></small></div></div>` : ''}
+ ${m.practiceGuide && !m.replay ? this.practiceGuideBanner(scout?.artNotice) : scout ? this.scoutingBanner(scout) : ''}`;
+    const clockedHeader = scout
+      ? `<div class="scouting-hud-top" data-scout-mode="${scout.mode}" data-scout-art="${scout.artNotice ? 'waiting' : 'ready'}">${header}</div>`
+      : header;
+    return `${clockedHeader}
   ${
     m.replay
       ? this.replayControls()
-      : `<div class="battle-bottom"><button id="battle-exit" class="game-btn red end-battle" data-action="${b.started ? 'surrender' : 'home'}">${icon('Flag', 23)} ${b.started ? 'Surrender' : 'Return home'}</button>${button('battle-speed', `${icon('FastForward', 20)} <b>${m.battleSpeed}×</b>`, `game-btn ${m.battleSpeed > 1 ? 'green' : 'stone'} battle-speed`, `aria-label="Battle speed ${m.battleSpeed}×, tap to change"`)}<div class="deploy-tray"><div class="deploy-label">${this.deployHint()}</div><div class="army-tray">${this.battleHeroCards()}${TROOP_ORDER.filter(
+      : `<div class="battle-bottom"><button id="battle-exit" class="game-btn ${scout ? 'stone' : 'red'} end-battle" data-action="${b.started ? 'surrender' : 'home'}"${scout ? ` aria-description="${html(scout.exitNote)}"` : ''}>${icon(scout ? 'House' : 'Flag', 23)} ${b.started ? 'Surrender' : 'Return home'}</button>${button('battle-speed', `${icon('FastForward', 20)} ${scout ? `<span class="scout-speed-content"><b>${m.battleSpeed}×</b><small>Battle</small></span>` : `<b>${m.battleSpeed}×</b>`}`, `game-btn ${m.battleSpeed > 1 ? 'green' : 'stone'} battle-speed`, `aria-label="Battle speed ${m.battleSpeed}×, tap to change"${scout ? ` aria-description="${html(scout.speedNote)}" title="${html(scout.speedNote)}"` : ''}`)}<div class="deploy-tray"><div class="deploy-label">${this.deployHint()}</div><div class="army-tray">${this.battleHeroCards()}${TROOP_ORDER.filter(
           (k) => b.carriedArmy[k] > 0,
         )
           .map((k) =>
@@ -6774,7 +6813,11 @@ export class HUD {
               k,
               b.remaining[k],
               `troop:${k}`,
-              m.troopSelected && !m.activeHero && !m.activeHeroKind && !m.activeSpell && m.activeTroop === k,
+              m.troopSelected &&
+                !m.activeHero &&
+                !m.activeHeroKind &&
+                !m.activeSpell &&
+                m.activeTroop === k,
             ),
           )
           .join('')}${SPLIT_HOG_KINDS.filter((kind) => b.recalledSplits?.[kind] !== undefined)
@@ -6783,7 +6826,11 @@ export class HUD {
               kind,
               m.troopRemaining(kind),
               `troop:${kind}`,
-              m.troopSelected && !m.activeHero && !m.activeHeroKind && !m.activeSpell && m.activeTroop === kind,
+              m.troopSelected &&
+                !m.activeHero &&
+                !m.activeHeroKind &&
+                !m.activeSpell &&
+                m.activeTroop === kind,
             ),
           )
           .join('')}${
@@ -10595,9 +10642,51 @@ export class HUD {
    * (hidden Teslas and traps stay hidden, as in battle), the loot left and the suggested tier.
    */
   /** The Practice guide's words, in the client's colours, and its Skip. */
-  private practiceGuideBanner() {
+  private practiceGuideBanner(artNotice?: string | null) {
     const text = this.model.guideText;
-    return `<div class="practice-guide" role="status" aria-live="polite">${icon('Info', 22)}<p>${text ? guideMarkup(text) : 'Follow the guide.'}</p>${button('guide-skip', 'Skip guide', 'game-btn stone')}</div>`;
+    return `<div class="practice-guide" role="status" aria-live="polite">${icon('Info', 22)}<div class="practice-guide-copy"><p>${text ? guideMarkup(text) : 'Follow the guide.'}</p><small data-guide-art ${artNotice ? '' : 'hidden'}>${html(artNotice ?? '')}</small></div>${button('guide-skip', 'Skip guide', 'game-btn stone')}</div>`;
+  }
+  private scoutingBanner(view: NonNullable<ReturnType<typeof battleScoutView>>) {
+    const mode = view.inspecting ? 'Inspect mode' : 'Scout the base';
+    const detail = view.inspection?.detail ?? '';
+    return `<div class="prep-banner" data-inspecting="${view.inspecting}">${icon('Timer', 20)}<div class="scout-banner-copy"><b data-scout-heading>${mode}</b><small role="status">${html(view.status)}</small><small data-scout-defense ${detail ? '' : 'hidden'}>${html(detail)}</small></div>${button('scout-inspect', 'Inspect', `game-btn ${view.inspecting ? 'green' : 'stone'}`, `aria-pressed="${view.inspecting}" aria-description="Clear the selected army card to inspect defenses without deploying"`)}</div>`;
+  }
+  private patchBattleScout() {
+    const top = this.hudEl.querySelector<HTMLElement>('.scouting-hud-top');
+    if (!top) return;
+    const view = battleScoutView(this.model, this.scene.scoutingArtNotice());
+    if (!view) return;
+    top.dataset.scoutArt = view.artNotice ? 'waiting' : 'ready';
+    const clock = top.querySelector('.battle-clock');
+    for (const name of ['title', 'aria-description'])
+      if (clock?.getAttribute(name) !== view.clockNote) clock?.setAttribute(name, view.clockNote);
+    setText(
+      top.querySelector('[data-scout-clock-note]'),
+      view.artNotice && view.timed ? 'Paused · art pending' : 'Scouting · 1×',
+    );
+    const loading = top.querySelector<HTMLElement>('[data-guide-art]');
+    if (loading) {
+      setText(loading, view.artNotice ?? '');
+      loading.hidden = !view.artNotice;
+    }
+    const banner = top.querySelector<HTMLElement>('.prep-banner');
+    if (!banner) return;
+    banner.dataset.inspecting = String(view.inspecting);
+    setText(
+      banner.querySelector('[data-scout-heading]'),
+      view.inspecting ? 'Inspect mode' : 'Scout the base',
+    );
+    setText(banner.querySelector('[role="status"]'), view.status);
+    const detail = banner.querySelector<HTMLElement>('[data-scout-defense]');
+    if (detail) {
+      setText(detail, view.inspection?.detail ?? '');
+      detail.hidden = !view.inspection;
+    }
+    const button = banner.querySelector<HTMLElement>('[data-action="scout-inspect"]');
+    button?.classList.toggle('green', view.inspecting);
+    button?.classList.toggle('stone', !view.inspecting);
+    if (button?.getAttribute('aria-pressed') !== String(view.inspecting))
+      button?.setAttribute('aria-pressed', String(view.inspecting));
   }
   /** A Practice level's own army, as its scout page shows it. */
   private practiceArmy(drill: PracticeLevel, automaticGuide: boolean) {
@@ -11499,7 +11588,6 @@ export class HUD {
           )
         : [],
       deployLabel: this.hudEl.querySelector<HTMLElement>('.deploy-label'),
-      scoutingHint: this.hudEl.querySelector<HTMLElement>('.prep-banner [role="status"]'),
       resources: all('[data-resource]'),
       collectButton: one('.collect-btn'),
       storageMeters: all('[data-storage-meter]').map((bar) => ({
@@ -11647,11 +11735,7 @@ export class HUD {
         }
       }
     }
-    if (refs.scoutingHint)
-      setText(
-        refs.scoutingHint,
-        this.scene.scoutingArtNotice() ?? 'Tap a defense to see its range · Deploy to start',
-      );
+    this.patchBattleScout();
     // Legacy King and per-hero upgrade timers in the roster panel.
     for (const el of refs.heroTimers) {
       const kind = el.dataset.heroTimer;

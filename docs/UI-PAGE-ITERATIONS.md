@@ -54,7 +54,7 @@ unverified native screen is described as an exact match.
 | 35 | Campaign | Complete |
 | 36 | Scout village preview | Complete |
 | 37 | Practice siege cargo | Complete |
-| 38 | Battle scouting HUD | Pending |
+| 38 | Battle scouting HUD | Complete |
 | 39 | Live battle / deployment HUD | Pending |
 | 40 | Surrender confirmation | Pending |
 | 41 | Battle results | Pending |
@@ -2077,3 +2077,67 @@ The production build was not rerun.
 Commit: `Refine Practice siege cargo validation, controls and responsive review`.
 
 **Next:** 38 — Battle scouting HUD.
+
+### 38 — Battle scouting HUD
+
+The [battle scouting rules](CAMPAIGN-RULES.md#battlefield-scouting-hud),
+retained campaign and Practice data, and actual battle-entry model provide
+all 154 opponents, the six local mode distinctions, finite resource
+snapshots, timer behavior and visible-defense ranges. The pre-commit HUD
+is separate from the live battle and replay surfaces in the next passes.
+
+- Opponent and mode labels, finite available Gold/Elixir/Dark Elixir, per
+  resource maximum fitting storage descriptions, the storage-limit note,
+  supplied-army explanation and Ladder/own-village stakes now agree with
+  the actual battle snapshot. Untimed raids retain infinity; timed modes
+  use their real countdown. The chosen combat pace is distinct from 1×
+  scouting. Loading/offline notices update while the page remains mounted,
+  including a pending-art guided lesson, and the timer indicates its pause.
+- Inspect is a scoped pre-commit mode control. Clearing a selected troop,
+  hero or spell never deploys it or records a raid. The banner no longer
+  instructs the player to tap a defense while a spell is selected. Mouse,
+  touch and keyboard map cursor inspection use one visible-defense range
+  and label helper, including weapon-bearing Goblin halls. Concealed
+  defenses and traps remain concealed. The selected defense detail remains
+  visible; the existing range notification and canvas ring are preserved.
+  Guided Practice keeps its selected step and Skip control. Return home
+  is clearly distinguished from Surrender; stale actions after the timed
+  transition still require the existing surrender confirmation.
+- A scoped grid replaces mutually overlapping absolute scouting panels.
+  Opponent, destruction, countdown and inspection/guide information have
+  separate boxes at all eight sizes, including 320 × 480 and the 700/701
+  breakpoint. Compact screens prioritize exact loot amounts over redundant
+  pre-deployment loot bars, retain all 44-pixel controls, and preserve the
+  scrollable army. The backed clock owns its touch surface, preventing a
+  spell from being cast through the timer. Live/replay layouts remain
+  outside this scoped change.
+
+**Verified:** 272 states × eight viewport sizes (2,176 before and 2,176 after
+presentations), 20,312 baseline and 22,216 final control observations. The
+1,360 baseline overlapping-panel presentations were corrected; final
+observations found no panel overlap, out-of-viewport, undersized or
+unreachable-control failures. All 360 focused unit tests passed, including
+all 154 actual stage entries, storage snapshot consistency, visible-defense
+ranges and hidden-trap omissions, guided and timed modes, and the
+existing campaign/scout/cargo/Practice regressions. The browser checks
+cover all 154 mounted headers, real touch/keyboard inspection, spell
+safety, Return home, timed progression, delayed art and guided steps. All
+21 distinct focused Chromium browser cases passed, including real-speed
+countdowns, loaded-art touch safety, short-landscape guide targeting,
+Builder’s Hut and Spell Tower range checks, and result/replay clocks. The
+frozen timed fixture now explicitly supplies the ready-art state, and the
+held-touch guide regression freezes the short wait while preparing the
+input to prove it began on the prior step; both passed on retry. Strict
+and test typechecking and Markdown link validation passed.
+Geometry captures are in `output/ui-page-iterations/38-battle-scout/`;
+that frozen high-volume fixture does not wait for each late canvas to
+finish loading. Actual loaded touch/keyboard screenshots are in
+`output/battle-scout-iteration-browser/`.
+
+Exact original-client visual and full-text parity remain unverified;
+this HUD and its explicit inspection control are authored. The production
+build was not rerun.
+
+Commit: `Refine battle scouting HUD, inspection and phase-safe controls`.
+
+**Next:** 39 — Live battle / deployment HUD.

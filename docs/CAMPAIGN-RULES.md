@@ -198,3 +198,30 @@ validated draft for the current own-village practice; it does not alter the
 home army, resources or trophies. The existing combat engine handles cargo
 release and recording. The layout and wording are authored rather than a
 verified original-client cargo preparation screen.
+
+### Battlefield scouting HUD
+
+The [battle scouting audit](UI-PAGE-ITERATIONS.md#38--battle-scouting-hud)
+separates the pre-commit map phase from live combat. Campaign and
+provided-army Practice remain untimed; local practice and Ladder retain
+30 seconds of scouting and begin combat when their countdown expires.
+The battle-speed setting applies after scouting, which always runs at 1×.
+If required village art is pending, timed scouting is paused and both
+ordinary and guided Practice show the current loading or offline notice.
+
+The opponent panel identifies the local mode and stage, available finite
+loot and the battle-entry storage-room snapshot. Provided-army Practice
+identifies its supplied roster; own-village practice and Ladder state the
+actual stakes. Scouting Inspect clears the troop, spell and hero selection
+without changing the army, recording or battle. Selecting a spell replaces
+the inspection instruction with the cast instruction. Visible defense
+inspection shares the same name, level, range and mode metadata for mouse,
+touch and the keyboard map cursor; hidden traps/Teslas are not exposed.
+An active Practice guide retains its required choice until skipped. The
+Return home action is cost-free before commitment, and a countdown that
+expires during the action still routes to surrender confirmation.
+
+The compact HUD groups the opponent, clock, score and guide/inspection
+panels without overlap, retaining the playable center and the scrolling
+army. The UI wording, placement and inspection-mode control are local
+choices, not a captured original-client screen.

@@ -840,7 +840,14 @@ for (const lesson of [
     await expect.poll(state).toMatchObject({ name: lesson.first, clear: true, stock: 5 });
     const first = (await state()).point!;
     await page.touchscreen.tap(first.x, first.y);
-    await expect.poll(state).toMatchObject({ name: lesson.wait });
+    // Freeze the short simulated wait while arranging the held touch, so a busy browser
+    // cannot accidentally begin a fresh press on the *next* guide step.
+    await page.waitForFunction((name) => {
+      const { model, scene } = window.__game;
+      if (model.guideStep?.name !== name) return false;
+      scene.paused = true;
+      return true;
+    }, lesson.wait);
     // Put the upcoming marker on open canvas so a blocked control cannot mask a stale press.
     const destination = await page.evaluate((target) => {
       const { scene } = window.__game;
@@ -854,7 +861,13 @@ for (const lesson of [
     }, lesson.target);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [destination] });
-    await page.waitForFunction(() => !!window.__game.scene.down);
+    await page.waitForFunction(
+      (name) => window.__game.scene.down?.guideStep?.name === name,
+      lesson.wait,
+    );
+    await page.evaluate(() => {
+      window.__game.scene.paused = false;
+    });
     await expect.poll(state, { timeout: 15_000 }).toMatchObject({ name: lesson.next });
     const frozen = (await state()).elapsed;
     // Long enough for the ordinary hold stream to fire, even if the prompt
