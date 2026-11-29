@@ -1,3 +1,4 @@
+import { capacityPresentation, deploymentCardState, shopOrder } from './hud-state';
 import { buildingPortrait } from './building-portrait-art';
 import { heroRosterIcon, rosterIcon } from './roster-art';
 import { eternalTomeRemaining } from './eternal-tome-feedback';
@@ -196,6 +197,7 @@ import { NPC_BUILDINGS } from '../game/npc-buildings';
 import {
   BUILDINGS,
   buildPrice,
+  needsBuilder,
   buildingHp,
   TROOPS,
   TROOP_KEYS,
@@ -808,6 +810,7 @@ type LiveRefs = {
   deployLabel: HTMLElement | null;
   scoutingHint: HTMLElement | null;
   resources: HTMLElement[];
+  storageMeters: { kind: GemResource; bar: HTMLElement; fill: HTMLElement; topline: HTMLElement }[];
   obstacleTimes: HTMLElement[];
   upgrades: HTMLElement[];
   finishes: HTMLElement[];
@@ -1701,7 +1704,9 @@ export class HUD {
     restoreFocusMark(this.focusBefore);
   }
   private focusHeroUpgrade(kind: HeroKind) {
-    const next = this.modalEl.querySelector<HTMLElement>(`[data-action="hero-upgrade:${kind}"]:enabled`);
+    const next = this.modalEl.querySelector<HTMLElement>(
+      `[data-action="hero-upgrade:${kind}"]:enabled`,
+    );
     (next ?? this.modalEl.querySelector<HTMLElement>('.modal [data-action="close"]'))?.focus();
   }
   /**
@@ -2016,7 +2021,9 @@ export class HUD {
       case 'hero-builder-job': {
         if (m.battle || !(HERO_KINDS as readonly string[]).includes(arg)) break;
         this.show('heroes');
-        const finish = this.modalEl.querySelector<HTMLElement>(`[data-action="hero-finish:${arg}"]`);
+        const finish = this.modalEl.querySelector<HTMLElement>(
+          `[data-action="hero-finish:${arg}"]`,
+        );
         finish?.scrollIntoView({ block: 'center' });
         finish?.focus({ preventScroll: true });
         break;
@@ -2409,8 +2416,16 @@ export class HUD {
         break;
       case 'army-jump': {
         if (arg !== 'troops' && arg !== 'spells') break;
-        const body = document.querySelector<HTMLElement>('.army-strip');
-        const tile = body?.querySelector<HTMLElement>(`[data-army-category="${arg}"]`);
+        let body = document.querySelector<HTMLElement>('.army-strip');
+        let tile = body?.querySelector<HTMLElement>(`[data-army-category="${arg}"]`);
+        if (body && !tile) {
+          // A header shortcut must still lead somewhere when a prior search or
+          // Ready/family filter excludes the entire requested category.
+          this.armyFilter = { query: '', show: 'all', family: arg === 'spells' ? 'spells' : 'all' };
+          this.render();
+          body = document.querySelector<HTMLElement>('.army-strip');
+          tile = body?.querySelector<HTMLElement>(`[data-army-category="${arg}"]`);
+        }
         if (body && tile) {
           const left =
             body.scrollLeft +
@@ -2563,8 +2578,9 @@ export class HUD {
           this.resultShown = false;
           this.render();
           const position = this.hudEl.querySelector<HTMLElement>('#replay-progress:enabled');
-          (position ?? this.hudEl.querySelector<HTMLElement>('[data-action="replay-exit"]'))
-            ?.focus({ preventScroll: true });
+          (position ?? this.hudEl.querySelector<HTMLElement>('[data-action="replay-exit"]'))?.focus(
+            { preventScroll: true },
+          );
         }
         break;
       case 'replay-pause':
@@ -2613,7 +2629,9 @@ export class HUD {
         else {
           this.show('battle-log');
           if (recordId != null) {
-            const watch = this.modalEl.querySelector<HTMLElement>(`[data-action="replay:${recordId}"]`);
+            const watch = this.modalEl.querySelector<HTMLElement>(
+              `[data-action="replay:${recordId}"]`,
+            );
             if (watch) {
               this.focusBefore = focusMark(this.hudEl.querySelector('[data-action="battle-log"]'));
               watch.scrollIntoView({ block: 'nearest' });
@@ -3373,8 +3391,8 @@ export class HUD {
     const drawerBody = this.drawerEl.querySelector('.drawer-body');
     const modalScroll = this.modalEl.querySelector('.modal-body')?.scrollTop ?? 0;
     const armyDrawer = this.drawerPanel === 'army';
-    let drawerScroll = armyDrawer ? 0 : drawerBody?.scrollLeft ?? 0;
-    let drawerScrollY = armyDrawer ? 0 : drawerBody?.scrollTop ?? 0;
+    let drawerScroll = armyDrawer ? 0 : (drawerBody?.scrollLeft ?? 0);
+    let drawerScrollY = armyDrawer ? 0 : (drawerBody?.scrollTop ?? 0);
     let drawerRebuilt = false;
     const categoryScroll = this.drawerEl.querySelector('.shop-tabs')?.scrollLeft ?? 0;
     // Preserve the position across HUD rebuilds within a raid. A rematch can
@@ -3679,6 +3697,24 @@ export class HUD {
     const { level, into, needed } = this.model.chiefProgress;
     return `<div class="chief-xp"><div class="journey-bar"><i style="transform:${fillScale(needed ? (into / needed) * 100 : 100)}"></i></div><small>${needed ? `${n(into)} / ${n(needed)} XP to level ${level + 1}` : 'Maximum chief level'}</small></div>`;
   }
+  private storageDescription(kind: GemResource, amount: number, capacity: number) {
+    const { state } = capacityPresentation(amount, capacity);
+    return `${n(amount)} of ${n(capacity)} ${GEM_TEXTS[kind]}${state === 'over-capacity' ? ' (over capacity)' : state === 'unavailable' ? ' (no storage)' : ''}`;
+  }
+  private resourceBar(kind: GemResource | 'gems') {
+    const m = this.model,
+      amount = m.state[kind];
+    if (kind === 'gems')
+      return `<div class="resource-bar gems" data-state="balance"><div class="resource-topline">Gems</div><span class="resource-amount" data-resource="gems">${n(amount)}</span>${gem}<button class="resource-plus gems-earn" data-action="achievements" aria-label="Earn gems from achievements" title="Earn gems from achievements">${icon('Trophy', 15)}</button></div>`;
+    const capacity = m.resourceCap(kind);
+    const view = capacityPresentation(amount, capacity);
+    const full = capacity > 0 && amount >= capacity;
+    const meter =
+      capacity > 0
+        ? `role="progressbar" aria-label="${GEM_TEXTS[kind]} storage" aria-valuemin="0" aria-valuemax="${capacity}" aria-valuenow="${view.meterValue}" aria-valuetext="${this.storageDescription(kind, amount, capacity)}"`
+        : 'aria-hidden="true"';
+    return `<div class="resource-bar ${kind}${full ? ' full' : ''}" data-storage-meter="${kind}" data-state="${view.state}"><div class="resource-fill" style="transform:${fillScale(view.percent)}" ${meter}></div><div class="resource-topline">${GEM_TEXTS[kind]} · ${capacity ? `Max: ${n(capacity)}` : 'No storage'}</div><span class="resource-amount" data-resource="${kind}">${n(amount)}</span>${resource(kind)}<button class="resource-plus" data-action="resource-shop:${kind}" aria-label="Open Treasure for ${GEM_TEXTS[kind]}" title="Open Treasure for ${GEM_TEXTS[kind]}">+</button></div>`;
+  }
   private homeHUD() {
     const m = this.model,
       s = m.state;
@@ -3695,14 +3731,7 @@ export class HUD {
      'gems',
    ] as const
  )
-   .map(
-     (k) =>
-       `<div class="resource-bar ${k} ${k !== 'gems' && m.resourceCap(k) > 0 && s[k] >= m.resourceCap(k) ? 'full' : ''}"><div class="resource-fill" style="width:${k === 'gems' ? pct((s.gems / 500) * 100) : pct((s[k] / m.resourceCap(k)) * 100)}"></div><div class="resource-topline">${k === 'gems' ? 'Gems' : `Max: ${n(m.resourceCap(k))}`}</div><span class="resource-amount" data-resource="${k}">${n(s[k])}</span>${resource(k)}${
-         k === 'gems'
-           ? `<button class="resource-plus gems-earn" data-action="achievements" aria-label="Earn gems from achievements" title="Earn gems from achievements">${icon('Trophy', 15)}</button>`
-           : `<button class="resource-plus" data-action="resource-shop:${k}" aria-label="Open Treasure for ${GEM_TEXTS[k]}" title="Open Treasure for ${GEM_TEXTS[k]}">+</button>`
-       }</div>`,
-   )
+   .map((k) => this.resourceBar(k))
    .join('')}</div>
  <nav class="left-tools" aria-label="Village activities"><button class="square-btn" data-action="campaign" aria-label="Campaign map">${icon('Map', 29)}${NATIVE_CAMPAIGN.some((_, i) => !s.nativeCampaign?.stars[i] && this.model.campaignOpen(i) && !campaignPending(i)) ? '<span class="notification">!</span>' : ''}</button><button class="square-btn" data-action="achievements" aria-label="Achievements${this.awardsReady ? `, ${this.awardsReady} ready to claim` : ''}">${icon('Trophy', 27)}<span class="tool-label">Awards</span>${this.awardsReady ? `<span class="notification">${this.awardsReady}</span>` : ''}</button><button class="square-btn" data-action="edit" aria-label="Edit village layout">${icon('Pencil', 25)}<span class="tool-label">Edit</span></button><button class="square-btn" data-action="battle-log" aria-label="Battle log">${icon('ScrollText', 27)}<span class="tool-label">Log</span></button></nav>
  <div class="right-tools"><button class="square-btn small native-settings-btn" data-action="settings" aria-label="Settings"><img class="native-settings-art" src="/assets/hud-native/settings.png" width="67" height="69" alt="" draggable="false"></button><div class="camera-tools"><button data-action="zoom-in" aria-label="Zoom in">${icon('Plus', 20)}</button><button data-action="recenter" aria-label="Center village">${icon('LocateFixed', 18)}</button><button data-action="zoom-out" aria-label="Zoom out">${icon('Minus', 20)}</button></div></div>
@@ -3710,7 +3739,7 @@ export class HUD {
  <div class="bottom-left"><button class="attack-btn" data-action="campaign"><img class="campaign-map-icon" src="/assets/hud-native/campaign.png" width="90" height="74" alt="" draggable="false"><span>Attack!</span><small>BATTLE MODES</small></button></div>
  <div class="bottom-center">${
    !m.selected && !m.placement && !this.drawerPanel
-     ? `<div class="army-label"><span>${icon('UsersRound', 16)} YOUR ARMY</span><button data-action="army">${m.armySize}/${m.capacity} ${icon('ChevronRight', 14)}</button></div><div class="army-tray">${this.heroCard()}${TROOP_ORDER.filter(
+     ? `<div class="army-label"><span>${icon('UsersRound', 16)} YOUR ARMY</span><button data-action="army" aria-label="Army housing: ${m.armySize + m.queuedSize} of ${m.capacity} spaces">${m.armySize + m.queuedSize}/${m.capacity} ${icon('ChevronRight', 14)}</button></div><div class="army-tray">${this.heroCard()}${TROOP_ORDER.filter(
          (k) => s.army[k] > 0,
        )
          .map((k) => this.troopCard(k, s.army[k], 'army'))
@@ -3756,19 +3785,26 @@ export class HUD {
     const unavailable = count === 0 || siegeBlocked;
     const hotkey = isSplitHog(k) ? undefined : TROOP_HOTKEYS[TROOP_ORDER.indexOf(k)];
     const image = isSplitHog(k) ? RECALL_CARD_ART[k] : hudAsset(k);
-    const bonus = !this.model.battle && !isSplitHog(k)
-      ? this.model.armyLevel(k) - this.model.troopLevel(k)
-      : 0;
+    const bonus =
+      !this.model.battle && !isSplitHog(k) ? this.model.armyLevel(k) - this.model.troopLevel(k) : 0;
     const level = this.model.troopDisplayLevel(k) + bonus;
     const levelHint = bonus > 0 ? `aria-description="Level ${level} with Power Potion"` : '';
-    return `<button class="troop-card ${isSplitHog(k) ? 'recalled-card' : ''} ${selected ? 'selected' : ''} ${unavailable ? 'empty' : ''}" data-action="${action}" aria-label="${this.troopCardLabel(k, count, siegeBlocked)}" ${levelHint} ${isSplitHog(k) ? 'title="Recalled unit · this attack"' : ''} ${action.startsWith('troop') && unavailable ? 'disabled' : ''}><span class="troop-count">${siegeBlocked && count > 0 ? 'Locked' : `x${count}`}</span>${action.startsWith('troop:') && hotkey ? `<kbd class="troop-key">${hotkey.toUpperCase()}</kbd>` : ''}<img src="${image}" alt="" draggable="false">${flying}<span class="troop-level"${bonus > 0 ? ' title="Power Potion"' : ''}>★ ${level}</span><span class="troop-name">${TROOPS[k].name}</span></button>`;
+    const state = deploymentCardState(count, siegeBlocked, selected);
+    const battleState = action.startsWith('troop:')
+      ? `aria-pressed="${selected}" data-card-state="${state}"`
+      : '';
+    return `<button class="troop-card ${isSplitHog(k) ? 'recalled-card' : ''} ${selected ? 'selected' : ''} ${unavailable ? 'empty' : ''}" data-action="${action}" ${battleState} aria-label="${this.troopCardLabel(k, count, siegeBlocked)}" ${levelHint} ${isSplitHog(k) ? 'title="Recalled unit · this attack"' : ''} ${action.startsWith('troop') && unavailable ? 'disabled' : ''}><span class="troop-count">x${count}</span>${action.startsWith('troop:') && hotkey ? `<kbd class="troop-key">${hotkey.toUpperCase()}</kbd>` : ''}<img src="${image}" alt="" draggable="false">${flying}<span class="troop-level"${bonus > 0 ? ' title="Power Potion"' : ''}>★ ${level}</span><span class="troop-name">${TROOPS[k].name}</span></button>`;
   }
   private spellCard(k: SpellKind, count: number, action: string, selected = false) {
     const recordedLevel = this.model.spellLevel(k);
     const level = this.model.battle ? recordedLevel : this.model.armySpellLevel(k);
     const boosted = level > recordedLevel;
     const levelHint = boosted ? `aria-description="Level ${level} with Power Potion"` : '';
-    return `<button class="troop-card spell-card ${selected ? 'selected' : ''} ${count === 0 ? 'empty' : ''}" data-action="${action}" aria-label="${SPELLS[k].name}, ${count} available" ${levelHint} ${action.startsWith('spell') && count === 0 ? 'disabled' : ''}><span class="troop-count">x${count}</span>${action.startsWith('spell:') && SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)] ? `<kbd class="troop-key">${SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)]}</kbd>` : ''}<img src="${hudAsset(k)}" alt="" draggable="false"><span class="troop-level"${boosted ? ' title="Power Potion"' : ''}>★ ${level}</span><span class="troop-name">${SPELLS[k].name.replace(' Spell', '')}</span></button>`;
+    const state = deploymentCardState(count, false, selected);
+    const battleState = action.startsWith('spell:')
+      ? `aria-pressed="${selected}" data-card-state="${state}"`
+      : '';
+    return `<button class="troop-card spell-card ${selected ? 'selected' : ''} ${count === 0 ? 'empty' : ''}" data-action="${action}" ${battleState} aria-label="${SPELLS[k].name}, ${count} available" ${levelHint} ${action.startsWith('spell') && count === 0 ? 'disabled' : ''}><span class="troop-count">x${count}</span>${action.startsWith('spell:') && SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)] ? `<kbd class="troop-key">${SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)]}</kbd>` : ''}<img src="${hudAsset(k)}" alt="" draggable="false"><span class="troop-level"${boosted ? ' title="Power Potion"' : ''}>★ ${level}</span><span class="troop-name">${SPELLS[k].name.replace(' Spell', '')}</span></button>`;
   }
 
   private siegeHasCargo(id: number) {
@@ -4362,7 +4398,7 @@ export class HUD {
       `<div class="loot-row ${k}" aria-label="${k === 'dark' ? 'Dark Elixir' : k} remaining">${resource(k)}<div class="loot-track"><i data-lootbar="${k}" style="transform:${fillScale((lootLeft(k) / Math.max(1, campaignAmount(v, k))) * 100)}"></i></div><b data-loot="${k}">${n(lootLeft(k))}</b></div>`;
     return `<div class="battle-enemy"><span class="eyebrow">${m.goblinRaid ? 'GOBLIN RAID' : m.replay ? (m.replay.recordId === null ? 'SHARED REPLAY' : 'ATTACK REPLAY') : b.practice ? 'PRACTICE ATTACK' : b.ladder ? 'LADDER MATCH' : 'ENEMY VILLAGE'}</span><h2>${v.name}</h2>${m.goblinRaid ? '<small class="practice-note">Goblins are raiding your village!<br>Watch your defenses fight back.</small>' : m.replay ? '<small class="practice-note">Recorded attack · Watch &amp; learn</small>' : b.practice ? '<small class="practice-note">Your village and army are safe.<br>No loot or trophies at stake.</small>' : b.ladder ? `<small class="ladder-stake">${icon('Trophy', 15)} ${n(b.ladder.opponent)} · Win <b>+${b.ladder.win}</b> · Defeat <b>−${b.ladder.loss}</b></small><small class="practice-note">No loot at stake.</small>` : `<small>AVAILABLE LOOT</small><div class="loot-bars">${lootKeys.map(lootBar).join('')}</div>${limitedStorage ? '<small class="loot-capacity-note">Loot beyond your storage capacity will be lost.</small>' : ''}`}</div>
  <div class="battle-clock ${b.started ? '' : 'prep'}"><span>${battleClockLabel(b)}</span><b id="battle-timer">${battleClockValue(b)}</b></div>
- <div class="destruction"><span>Total destruction</span><div id="battle-stars" class="battle-stars" role="img" aria-label="${starCountLabel(b.stars)}" data-stars="${b.stars}">${'★'.repeat(b.stars)}<span>${'★'.repeat(3 - b.stars)}</span></div><b id="destruction-value">${b.destruction}%</b><div class="destruction-bar"><i id="destruction-fill" style="transform:${fillScale(b.destruction)}"></i><span class="notch half" style="left:50%"></span><span class="notch full" style="left:100%"></span></div><small>★ 50% <i>·</i> ★ Town Hall <i>·</i> ★ 100%</small></div>
+ <div class="destruction"><span>Total destruction</span><div id="battle-stars" class="battle-stars" role="img" aria-label="${starCountLabel(b.stars)}" data-stars="${b.stars}">${'★'.repeat(b.stars)}<span>${'★'.repeat(3 - b.stars)}</span></div><b id="destruction-value">${b.destruction}%</b><div class="destruction-bar" role="progressbar" aria-label="Village destruction" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${b.destruction}"><i id="destruction-fill" style="transform:${fillScale(b.destruction)}"></i><span class="notch half" style="left:50%"></span><span class="notch full" style="left:100%"></span></div><small>★ 50% <i>·</i> ★ Town Hall <i>·</i> ★ 100%</small></div>
  ${m.practiceGuide && !m.replay ? this.practiceGuideBanner() : !b.started && !m.replay ? `<div class="prep-banner">${icon('Timer', 20)}<div><b>Scout the base</b><small role="status"></small></div></div>` : ''}
   ${
     m.replay
@@ -4546,33 +4582,35 @@ export class HUD {
       .replace('Royal ', '')
       .replace('Minion ', '')
       .replace('Dragon ', '');
-    const label = revive === 'eligible'
-      ? `Revive ${short}`
-      : pending
-        ? 'Reviving'
-        : revive === 'ineligible'
-          ? 'Cannot revive'
-          : ready
-            ? `${recalledHp === undefined ? 'Deploy' : 'Redeploy'} ${short}`
-            : defeated
-              ? 'Defeated'
-              : hero.abilityUsed
-                ? phoenixLife !== undefined
-                  ? 'Phoenix revival'
-                  : tome
-                    ? `Tome ${tome}s`
-                    : vial
-                      ? `Vial ${vial}s`
-                      : 'Ability used'
-                : 'Activate ability';
+    const label =
+      revive === 'eligible'
+        ? `Revive ${short}`
+        : pending
+          ? 'Reviving'
+          : revive === 'ineligible'
+            ? 'Cannot revive'
+            : ready
+              ? `${recalledHp === undefined ? 'Deploy' : 'Redeploy'} ${short}`
+              : defeated
+                ? 'Defeated'
+                : hero.abilityUsed
+                  ? phoenixLife !== undefined
+                    ? 'Phoenix revival'
+                    : tome
+                      ? `Tome ${tome}s`
+                      : vial
+                        ? `Vial ${vial}s`
+                        : 'Ability used'
+                  : 'Activate ability';
     const selected = m.activeHeroKind === hero.kind;
     const vialActive = !!vial && revive === 'off' && phoenixLife === undefined;
-    const accessibleLabel = tome && revive === 'off'
-      ? `Eternal Tome active, ${tome} seconds remaining`
-      : vialActive
-        ? `Rage Vial active, ${vial} seconds remaining`
-        : label;
-    return `<button class="troop-card hero-card${tome ? ' tome-active' : vialActive ? ' vial-active' : ''} ${selected ? 'selected' : ''}" data-hero-state="${hero.kind}:${ready}:${defeated}:${!!hero.abilityUsed}:${selected}${pending ? '|reviving' : ''}${phoenixLife === undefined ? '' : '|phoenix'}|tome:${!!tome}|vial:${!!vial}|revive:${revive}|key:${hotkey}" data-action="hero-select:${hero.kind}" aria-label="${name}, ${accessibleLabel}" ${disabled ? 'disabled' : ''}>${hotkey ? '<kbd class="troop-key">H</kbd>' : ''}<img src="${heroRosterIcon(hero.kind)}" alt=""><span class="troop-level">★ ${hero.level}</span><span class="hero-health"><i style="width:${pct((phoenixLife ?? health) * 100)}${phoenixLife === undefined ? '' : ';background:#fff2bf'}"></i></span><span class="troop-name">${label}</span></button>`;
+    const accessibleLabel =
+      tome && revive === 'off'
+        ? `Eternal Tome active, ${tome} seconds remaining`
+        : vialActive
+          ? `Rage Vial active, ${vial} seconds remaining`
+          : label;
+    return `<button class="troop-card hero-card${tome ? ' tome-active' : vialActive ? ' vial-active' : ''} ${selected ? 'selected' : ''}" data-hero-state="${hero.kind}:${ready}:${defeated}:${!!hero.abilityUsed}:${selected}${pending ? '|reviving' : ''}${phoenixLife === undefined ? '' : '|phoenix'}|tome:${!!tome}|vial:${!!vial}|revive:${revive}|key:${hotkey}" data-action="hero-select:${hero.kind}" aria-pressed="${selected}" aria-label="${name}, ${accessibleLabel}" ${disabled ? 'disabled' : ''}>${hotkey ? '<kbd class="troop-key">H</kbd>' : ''}<img src="${heroRosterIcon(hero.kind)}" alt=""><span class="troop-level">★ ${hero.level}</span><span class="hero-health"><i style="width:${pct((phoenixLife ?? health) * 100)}${phoenixLife === undefined ? '' : ';background:#fff2bf'}"></i></span><span class="troop-name">${label}</span></button>`;
   }
   /** Home village tray: the saved lineup with levels; opens the Hero Hall. */
   private rosterCards() {
@@ -4585,7 +4623,7 @@ export class HUD {
         const progress = m.heroProgress(kind);
         if (!progress) return '';
         const upgrading = !!progress.upgradeEnd;
-        return `<button class="troop-card hero-card" data-action="heroes" aria-label="${HERO_SOURCE[kind]}, level ${progress.level}${upgrading ? ', upgrading' : ''}"><img src="${heroPortrait(kind)}" alt=""><span class="troop-level">★ ${progress.level}</span><span class="troop-name">${HERO_SOURCE[kind].replace('Barbarian ', '').replace('Archer ', '').replace('Grand ', '').replace('Royal ', '').replace('Minion ', '').replace('Dragon ', '')}</span></button>`;
+        return `<button class="troop-card hero-card" data-action="heroes" data-card-state="${upgrading ? 'upgrading' : 'ready'}" aria-label="${HERO_SOURCE[kind]}, level ${progress.level}${upgrading ? ', upgrading' : ''}"><img src="${heroPortrait(kind)}" alt=""><span class="troop-level">★ ${progress.level}</span><span class="troop-name">${HERO_SOURCE[kind].replace('Barbarian ', '').replace('Archer ', '').replace('Grand ', '').replace('Royal ', '').replace('Minion ', '').replace('Dragon ', '')}</span></button>`;
       })
       .join('');
   }
@@ -4609,7 +4647,7 @@ export class HUD {
         : h!.abilityUsed
           ? 'Ability used'
           : 'Activate ability';
-    return `<button class="troop-card hero-card ${m.activeHero ? 'selected' : ''}" data-hero-state="${ready}:${defeated}:${h!.abilityUsed}:${m.activeHero}" data-action="hero-select" aria-label="Barbarian King, ${label}" ${disabled ? 'disabled' : ''}><kbd class="troop-key">H</kbd><img src="${heroRosterIcon('king')}" alt=""><span class="troop-level">★ ${h!.level}</span><span class="hero-health"><i style="width:${u ? pct((u.hp / u.maxHp) * 100) : '100%'}"></i></span><span class="troop-name">${label}</span></button>`;
+    return `<button class="troop-card hero-card ${m.activeHero ? 'selected' : ''}" data-hero-state="${ready}:${defeated}:${h!.abilityUsed}:${m.activeHero}" data-action="hero-select" aria-pressed="${m.activeHero}" aria-label="Barbarian King, ${label}" ${disabled ? 'disabled' : ''}><kbd class="troop-key">H</kbd><img src="${heroRosterIcon('king')}" alt=""><span class="troop-level">★ ${h!.level}</span><span class="hero-health"><i style="width:${u ? pct((u.hp / u.maxHp) * 100) : '100%'}"></i></span><span class="troop-name">${label}</span></button>`;
   }
   /** The client's builder menu: work under way, then suggested and other upgrades. */
   private builderMenu() {
@@ -5028,7 +5066,10 @@ export class HUD {
         : vialRow
           ? [
               ['Damage boost', `+${n(sourceNumber(vialRow, 'BoostDamagePercentage'))}%`],
-              ['Movement speed boost', `+${damageNumber(sourceTiles(vialRow, 'SpeedBoost'))} tiles/s`],
+              [
+                'Movement speed boost',
+                `+${damageNumber(sourceTiles(vialRow, 'SpeedBoost'))} tiles/s`,
+              ],
               ['Duration', time(sourceSeconds(vialRow, 'DeactivateAfterTime'))],
             ]
           : [['Abilities', stats?.abilities.map((ability) => ability.name).join(', ') || '—']];
@@ -5194,12 +5235,26 @@ export class HUD {
     if (spell) return f.family === 'spells';
     return troopFamily(kind as TroopKind) === f.family;
   }
+  private armyCapacityButton(kind: 'troops' | 'spells') {
+    const m = this.model;
+    const amount =
+      kind === 'troops' ? m.armySize + m.queuedSize : m.spellHousing + m.queuedSpellHousing;
+    const limit = kind === 'troops' ? m.capacity : m.spellCapacity;
+    const meter = capacityPresentation(amount, limit);
+    const name = kind === 'troops' ? 'Troops' : 'Spells';
+    return button(
+      `army-jump:${kind}`,
+      `${icon(kind === 'troops' ? 'Tent' : 'Sparkles', 17)}<span>${name}<b>${amount}/${limit}</b></span>`,
+      'army-category',
+      `aria-label="Show ${kind}, ${amount} of ${limit} housing spaces" data-capacity-state="${meter.state}" style="--capacity-used:${pct(meter.percent)}"`,
+    );
+  }
   private drawer() {
     if (!this.drawerPanel || this.model.battle) return '';
     const titles = { shop: 'Shop', army: 'Army' };
     const body: Pick<DrawerParts, 'body' | 'items' | 'foot' | 'fills'> =
       this.drawerPanel === 'shop' ? this.shop() : this.army();
-    const head = `<header class="drawer-head${this.drawerPanel === 'army' ? ' army-head' : ''}"><h2 tabindex="-1">${titles[this.drawerPanel]}</h2>${this.drawerPanel === 'shop' ? `<div class="shop-tabs" role="tablist" aria-label="Building category">${['All', 'Resources', 'Army', 'Defenses', 'Traps', DECORATION_TEXTS.shopTab, GEM_TEXTS.treasureTab].map((t) => button(`tab:${t}`, t, `tab ${this.tab === t ? 'active' : ''}`, `role="tab" aria-selected="${this.tab === t}"`)).join('')}</div>` : `<nav class="army-categories" aria-label="Army catalog">${button('army-jump:troops', `${icon('Tent', 17)}<span>Troops<b>${this.model.armySize + this.model.queuedSize}/${this.model.capacity}</b></span>`, 'army-category', `aria-label="Show troops, ${this.model.armySize + this.model.queuedSize} of ${this.model.capacity} housing spaces"`)}${button('army-jump:spells', `${icon('Sparkles', 17)}<span>Spells<b>${this.model.spellHousing}/${this.model.spellCapacity}</b></span>`, 'army-category', `aria-label="Show spells, ${this.model.spellHousing} of ${this.model.spellCapacity} housing spaces"`)}</nav>${this.armyFilters()}`}<button class="square-btn small close-btn" data-action="close-drawer" aria-label="Close">${icon('X', 22)}</button></header>`;
+    const head = `<header class="drawer-head${this.drawerPanel === 'army' ? ' army-head' : ''}"><h2 tabindex="-1">${titles[this.drawerPanel]}</h2>${this.drawerPanel === 'shop' ? `<div class="shop-tabs" role="tablist" aria-label="Building category">${['All', 'Resources', 'Army', 'Defenses', 'Traps', DECORATION_TEXTS.shopTab, GEM_TEXTS.treasureTab].map((t) => button(`tab:${t}`, t, `tab ${this.tab === t ? 'active' : ''}`, `role="tab" aria-selected="${this.tab === t}"`)).join('')}</div>` : `<nav class="army-categories" aria-label="Army catalog">${this.armyCapacityButton('troops')}${this.armyCapacityButton('spells')}</nav>${this.armyFilters()}`}<button class="square-btn small close-btn" data-action="close-drawer" aria-label="Close">${icon('X', 22)}</button></header>`;
     const open = `<section class="drawer-sheet" data-drawer="${this.drawerPanel}" aria-label="${titles[this.drawerPanel]}">`;
     this.drawerParts = {
       open,
@@ -5228,7 +5283,8 @@ export class HUD {
           : full
             ? 'At limit'
             : `${resource(d.resource)} ${n(d.cost)}`;
-      return `<article class="shop-tile decoration-tile ${locked || full ? 'unavailable' : ''}" data-decoration="${k}"><div class="shop-tile-art"><img src="/${d.art.path}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${owned}/${d.max}${stashed ? ` · ${stashed} in Shop` : ''}</small>${button(`decoration:${k}`, label, `game-btn ${locked || full || !afford ? 'stone' : 'green'} shop-buy`, locked || full ? 'disabled' : '')}</article>`;
+      const state = locked ? 'locked' : full ? 'limit' : !afford ? 'short' : 'ready';
+      return `<article class="shop-tile decoration-tile ${locked || full ? 'unavailable' : ''}" data-shop-state="${state}" data-decoration="${k}"><div class="shop-tile-art"><img src="/${d.art.path}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${owned}/${d.max}${stashed ? ` · ${stashed} in Shop` : state === 'short' ? ' · Short' : ''}</small>${button(`decoration:${k}`, label, `game-btn ${locked || full || !afford ? 'stone' : 'green'} shop-buy`, locked || full ? 'disabled' : '')}</article>`;
     });
     return {
       body: '<div class="drawer-body shop-strip">',
@@ -5242,7 +5298,7 @@ export class HUD {
     const cards = TREASURE_PACKS.filter((p) => m.resourceCap(p.resource) > 0).map((p) => {
       const pack = m.resourcePack(p.resource, p.share),
         blocked = !!pack.issue && pack.issue !== GEM_TEXTS.notEnoughGems;
-      return `<article class="shop-tile treasure-tile ${blocked ? 'unavailable' : ''}" data-pack="${p.resource}-${p.share}"><div class="shop-tile-art"><img src="/${p.art.path}" alt="" draggable="false" width="${p.art.width}" height="${p.art.height}"></div><h3>${html(p.name)}</h3><small class="shop-count">${resource(p.resource)} ${pack.amount ? `+${n(pack.amount)}` : '—'}</small>${button(`treasure-pack:${p.resource},${p.share}`, blocked ? html(GEM_TEXTS.packLocked) : `${gem} ${n(pack.gems)}`, `game-btn ${pack.issue ? 'stone' : 'green'} shop-buy`, `${blocked ? 'disabled' : ''} aria-label="${html(p.name)}: ${pack.amount ? `${n(pack.amount)} ${GEM_TEXTS[p.resource]} for ${n(pack.gems)} gems` : html(GEM_TEXTS.packLocked)}"`)}</article>`;
+      return `<article class="shop-tile treasure-tile ${blocked ? 'unavailable' : ''}" data-shop-state="${blocked ? 'limit' : pack.issue ? 'short' : 'ready'}" data-pack="${p.resource}-${p.share}"><div class="shop-tile-art"><img src="/${p.art.path}" alt="" draggable="false" width="${p.art.width}" height="${p.art.height}"></div><h3>${html(p.name)}</h3><small class="shop-count">${resource(p.resource)} ${pack.amount ? `+${n(pack.amount)}` : '—'}</small>${button(`treasure-pack:${p.resource},${p.share}`, blocked ? html(GEM_TEXTS.packLocked) : `${gem} ${n(pack.gems)}`, `game-btn ${pack.issue ? 'stone' : 'green'} shop-buy`, `${blocked ? 'disabled' : ''} aria-label="${html(p.name)}: ${pack.amount ? `${n(pack.amount)} ${GEM_TEXTS[p.resource]} for ${n(pack.gems)} gems` : html(GEM_TEXTS.packLocked)}"`)}</article>`;
     });
     return {
       body: '<div class="drawer-body shop-strip">',
@@ -5256,36 +5312,67 @@ export class HUD {
     if (this.tab === GEM_TEXTS.treasureTab) return this.treasureShop();
     const cards = (Object.entries(BUILDINGS) as [BuildingKind, (typeof BUILDINGS)[BuildingKind]][])
       .filter(([k, d]) => k !== 'townhall' && (this.tab === 'All' || d.category === this.tab))
-      // A kind retired past its Town Hall (the Eagle Artillery, merged into the Inferno Artillery
-      // at Town Hall 17) leaves the Shop, as in the original, unless the village still has one.
-      .filter(([k]) => m.maxCount(k) > 0 || m.townhallLevel < unlockTownHall(k) || m.countOf(k) > 0)
-      // Buildable tiles first in catalog order, then locked ones by their Town Hall requirement.
-      .sort(
-        ([a], [b]) =>
-          Number(m.maxCount(a) === 0) - Number(m.maxCount(b) === 0) ||
-          (m.maxCount(a) === 0 ? unlockTownHall(a) - unlockTownHall(b) : 0),
+      .map(([k, d]) => ({ k, d, count: m.countOf(k), limit: m.maxCount(k) }))
+      // A retired building leaves the catalog unless the village still has one.
+      .filter(
+        ({ k, count, limit }) => limit > 0 || m.townhallLevel < unlockTownHall(k) || count > 0,
       )
-      .map(([k, d]) => {
-        const count = m.countOf(k),
-          limit = m.maxCount(k);
+      // Placeable buildings first, then at-limit, merge-only and locked tiles.
+      // Do not reorder on changes to the wallet or builder availability.
+      .sort(
+        (a, b) =>
+          shopOrder(a.limit, a.count, isMergedKind(a.k)) -
+            shopOrder(b.limit, b.count, isMergedKind(b.k)) ||
+          (a.limit === 0 && b.limit === 0 ? unlockTownHall(a.k) - unlockTownHall(b.k) : 0),
+      )
+      .map(({ k, d, count, limit }) => {
         const locked = limit === 0;
         const full = !locked && count >= limit;
         // A Builder's Hut is priced per hut in gems, so the tile quotes the next one.
         const price = buildPrice(k, count);
         const afford = m.state[price.resource] >= price.cost;
+        const busy = needsBuilder(k) && m.busy >= m.builders;
+        const storage =
+          !afford && price.resource !== 'gems' && price.cost > m.resourceCap(price.resource);
+        const state = locked
+          ? 'locked'
+          : full
+            ? 'limit'
+            : busy
+              ? 'busy'
+              : storage
+                ? 'storage'
+                : !afford
+                  ? 'short'
+                  : 'ready';
         if (isMergedKind(k))
-          return `<article class="shop-tile unavailable"><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `${count}/${limit}`}</small>${button(
+          return `<article class="shop-tile unavailable" data-shop-state="${locked ? 'locked' : full ? 'limit' : 'merge'}"><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `${count}/${limit}`}</small>${button(
             `build:${k}`,
-            `${icon('Layers', 13)} Merge ${mergeInputs(k)
-              .map(
-                (input) =>
-                  `${input.geared ? 'geared ' : ''}${BUILDINGS[input.kind].name} ${input.level}`,
-              )
-              .join(' + ')}`,
+            full
+              ? 'At limit'
+              : `${icon('Layers', 13)} Merge ${mergeInputs(k)
+                  .map(
+                    (input) =>
+                      `${input.geared ? 'geared ' : ''}${BUILDINGS[input.kind].name} ${input.level}`,
+                  )
+                  .join(' + ')}`,
             'game-btn stone shop-buy',
             'disabled',
           )}</article>`;
-        return `<article class="shop-tile ${full || locked ? 'unavailable' : ''}" ${full || locked ? '' : `data-drag="${k}"`}><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `${count}/${limit}`}</small>${button(`build:${k}`, locked ? `${icon('LockKeyhole', 13)} Locked` : full ? 'At limit' : price.cost === 0 ? 'Free' : `${resource(price.resource)} ${n(price.cost)}`, `game-btn ${locked || full || !afford ? 'stone' : 'green'} shop-buy`, locked || full ? 'disabled' : '')}</article>`;
+        const unavailable = full || locked || busy;
+        const status = busy ? ' · Busy' : storage ? ' · Storage' : !afford ? ' · Short' : '';
+        const reason = locked
+          ? `Requires Town Hall ${unlockTownHall(k)}`
+          : full
+            ? 'Building limit reached'
+            : busy
+              ? 'All builders are busy'
+              : storage
+                ? 'Upgrade storage to afford this building'
+                : !afford
+                  ? 'Not enough resources'
+                  : 'Available to build';
+        return `<article class="shop-tile ${full || locked ? 'unavailable' : ''}" data-shop-state="${state}" ${unavailable ? '' : `data-drag="${k}"`}><div class="shop-tile-art"><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name}</h3><small class="shop-count">${locked ? `Town Hall ${unlockTownHall(k)}` : `${count}/${limit}${full ? '' : status}`}</small>${button(`build:${k}`, locked ? `${icon('LockKeyhole', 13)} Locked` : full ? 'At limit' : price.cost === 0 ? 'Free' : `${resource(price.resource)} ${n(price.cost)}`, `game-btn ${unavailable || !afford ? 'stone' : 'green'} shop-buy`, `${unavailable ? 'disabled' : ''} title="${reason}" aria-description="${reason}"`)}</article>`;
       });
     return {
       body: '<div class="drawer-body shop-strip">',
@@ -5391,7 +5478,7 @@ export class HUD {
             ? 'Remove a Siege Machine or upgrade the Workshop to make room.'
             : 'Remove troops or upgrade an Army Camp to make room.'
           : 'Hold to keep adding');
-      return `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="troops"><div class="shop-tile-art"${blocked ? '' : ` data-add="train:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false">${d.flying ? '<span class="air-tag">AIR</span>' : ''}</div><h3>${d.name} ${level > researchLevel ? `<small class="potion-level" title="Power Potion">★${m.troopDisplayLevel(k) + level - researchLevel}</small>` : `<small>★${m.troopDisplayLevel(k)}</small>`}</h3>${button(`troop-info:${k}`, `${icon('Info', 13)} ${direct ? d.role : 'SUMMONER'}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count">${icon('Heart', 11)} ${d.hp} ${launcher ? `${icon('Sparkles', 11)} ${launcher.count} barrels` : direct ? `${icon('Swords', 11)} ${hit}` : `${icon('Sparkles', 11)} Summons`} ${icon('Users', 11)} ${d.space}</small>${boostStatus}${superOriginal(k) && !unlocked && m.magicItemCount('super-potion') ? button(`super-potion:${k}`, `Boost · Super Potion (${m.magicItemCount('super-potion')})`, 'game-btn blue shop-buy', boostCapacity || !boostRequirementsMet ? 'disabled' : '') : ''}${superOriginal(k) && !unlocked ? button(`boost-super:${k}`, `Boost · ${Number(superLicence(k)?.ResourceCost).toLocaleString()} dark · 3 days`, 'game-btn purple shop-buy', boostCapacity || !boostRequirementsMet ? 'disabled' : '') + `<small>TH${boostTownHall} · ${TROOPS[superOriginal(k)!].name} level ${superMinimum(k)}</small>` : ''}${boostCapacity ? `<small>${html(boostCapacity)}</small>` : ''}${button(`train:${k}`, issue ? `${icon('LockKeyhole', 13)} ${html(issue.label)}` : capacityLabel ?? '+ Add', `game-btn ${blocked ? 'stone' : 'green'} shop-buy`, `${blocked ? 'disabled' : ''} data-repeat title="${html(addHint)}"`)}<span class="army-bulk">${button(`train-five:${k}`, `×5`, 'game-btn stone shop-buy tiny', blocked || siege || d.space * 5 > troopSpace ? 'disabled' : '')}${fill(`train-fill:${k}`, room, `Fill: add ${room} ${d.name}${siege ? '' : `, ${room * d.space} housing space${room * d.space === 1 ? '' : 's'}`}`)}</span><span class="army-bulk">${button(`remove-troop:${k}`, `${icon('Minus', 12)} Remove`, 'army-remove', `aria-label="Remove one ${d.name}" data-repeat ${m.state.army[k] ? '' : 'disabled'}`)}${button(`remove-all-troop:${k}`, 'All', 'army-remove', `aria-label="Remove every ${d.name}" ${m.state.army[k] > 1 ? '' : 'disabled'}`)}</span><small class="shop-note"><b data-army-count="troop:${k}">${m.state.army[k]}</b> ready · ${siege ? `Siege reserve ${siegeCount}/${siegeCapacity} · one per battle` : `${d.space} space${d.space === 1 ? '' : 's'}`}</small></article>`;
+      return `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="troops" data-army-state="${issue ? 'locked' : blocked ? 'capacity' : m.state.army[k] ? 'prepared' : 'ready'}"><div class="shop-tile-art"${blocked ? '' : ` data-add="train:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false">${d.flying ? '<span class="air-tag">AIR</span>' : ''}</div><h3>${d.name} ${level > researchLevel ? `<small class="potion-level" title="Power Potion">★${m.troopDisplayLevel(k) + level - researchLevel}</small>` : `<small>★${m.troopDisplayLevel(k)}</small>`}</h3>${button(`troop-info:${k}`, `${icon('Info', 13)} ${direct ? d.role : 'SUMMONER'}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count">${icon('Heart', 11)} ${d.hp} ${launcher ? `${icon('Sparkles', 11)} ${launcher.count} barrels` : direct ? `${icon('Swords', 11)} ${hit}` : `${icon('Sparkles', 11)} Summons`} ${icon('Users', 11)} ${d.space}</small>${boostStatus}${superOriginal(k) && !unlocked && m.magicItemCount('super-potion') ? button(`super-potion:${k}`, `Boost · Super Potion (${m.magicItemCount('super-potion')})`, 'game-btn blue shop-buy', boostCapacity || !boostRequirementsMet ? 'disabled' : '') : ''}${superOriginal(k) && !unlocked ? button(`boost-super:${k}`, `Boost · ${Number(superLicence(k)?.ResourceCost).toLocaleString()} dark · 3 days`, 'game-btn purple shop-buy', boostCapacity || !boostRequirementsMet ? 'disabled' : '') + `<small>TH${boostTownHall} · ${TROOPS[superOriginal(k)!].name} level ${superMinimum(k)}</small>` : ''}${boostCapacity ? `<small>${html(boostCapacity)}</small>` : ''}${button(`train:${k}`, issue ? `${icon('LockKeyhole', 13)} ${html(issue.label)}` : (capacityLabel ?? '+ Add'), `game-btn ${blocked ? 'stone' : 'green'} shop-buy`, `${blocked ? 'disabled' : ''} data-repeat title="${html(addHint)}"`)}<span class="army-bulk">${button(`train-five:${k}`, `×5`, 'game-btn stone shop-buy tiny', blocked || siege || d.space * 5 > troopSpace ? 'disabled' : '')}${fill(`train-fill:${k}`, room, `Fill: add ${room} ${d.name}${siege ? '' : `, ${room * d.space} housing space${room * d.space === 1 ? '' : 's'}`}`)}</span><span class="army-bulk">${button(`remove-troop:${k}`, `${icon('Minus', 12)} Remove`, 'army-remove', `aria-label="Remove one ${d.name}" data-repeat ${m.state.army[k] ? '' : 'disabled'}`)}${button(`remove-all-troop:${k}`, 'All', 'army-remove', `aria-label="Remove every ${d.name}" ${m.state.army[k] > 1 ? '' : 'disabled'}`)}</span><small class="shop-note"><b data-army-count="troop:${k}">${m.state.army[k]}</b> ready · ${siege ? `Siege reserve ${siegeCount}/${siegeCapacity} · one per battle` : `${d.space} space${d.space === 1 ? '' : 's'}`}</small></article>`;
     };
     const spellTile = (k: SpellKind) => {
       const level = m.armySpellLevel(k),
@@ -5399,8 +5486,11 @@ export class HUD {
       const issue = m.spellTrainingIssue(k);
       const unlocked = !issue;
       const room = m.battle || !unlocked ? 0 : unitsThatFit(spellRoomSpace, SPELLS[k].space);
-      const blocked = !unlocked || d.space > spellSpaceLeft;
-      return `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="spells"><div class="shop-tile-art"${blocked || !spellCapacity ? '' : ` data-add="brew:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name.replace(' Spell', '')} ${level > m.spellLevel(k) ? `<small class="potion-level" title="Power Potion">★${level}</small>` : `<small>★${level}</small>`}</h3>${button(`spell-info:${k}`, `${icon('Info', 13)} ${d.role}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count">${d.effect}</small>${button(`brew:${k}`, issue ? `${icon('LockKeyhole', 13)} ${html(issue.label)}` : '+ Add', `game-btn ${blocked || !spellCapacity ? 'stone' : 'green'} shop-buy`, `${blocked || !spellCapacity ? 'disabled' : ''} data-repeat title="${html(issue?.message ?? 'Hold to keep adding')}"`)}${fill(`brew-fill:${k}`, room, `Fill: add ${room} ${d.name}, ${room * d.space} spell space${room * d.space === 1 ? '' : 's'}`)}<span class="army-bulk">${button(`remove-spell:${k}`, `${icon('Minus', 12)} Remove`, 'army-remove', `aria-label="Remove one ${d.name}" data-repeat ${m.state.spells[k] ? '' : 'disabled'}`)}${button(`remove-all-spell:${k}`, 'All', 'army-remove', `aria-label="Remove every ${d.name}" ${m.state.spells[k] > 1 ? '' : 'disabled'}`)}</span><small class="shop-note"><b data-army-count="spell:${k}">${m.state.spells[k]}</b> ready · ${d.space} spell space${d.space === 1 ? '' : 's'}</small></article>`;
+      const missingSpace = d.space - spellRoomSpace;
+      const blocked = !unlocked || missingSpace > 0;
+      const capacityLabel =
+        missingSpace > 0 ? `${missingSpace} more space${missingSpace === 1 ? '' : 's'}` : null;
+      return `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="spells" data-army-state="${issue ? 'locked' : blocked ? 'capacity' : m.state.spells[k] ? 'prepared' : 'ready'}"><div class="shop-tile-art"${blocked || !spellCapacity ? '' : ` data-add="brew:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false"></div><h3>${d.name.replace(' Spell', '')} ${level > m.spellLevel(k) ? `<small class="potion-level" title="Power Potion">★${level}</small>` : `<small>★${level}</small>`}</h3>${button(`spell-info:${k}`, `${icon('Info', 13)} ${d.role}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count">${d.effect}</small>${button(`brew:${k}`, issue ? `${icon('LockKeyhole', 13)} ${html(issue.label)}` : (capacityLabel ?? '+ Add'), `game-btn ${blocked || !spellCapacity ? 'stone' : 'green'} shop-buy`, `${blocked || !spellCapacity ? 'disabled' : ''} data-repeat title="${html(issue?.message ?? (capacityLabel ? 'Remove spells or upgrade a Spell Factory to make room.' : 'Hold to keep adding'))}"`)}${fill(`brew-fill:${k}`, room, `Fill: add ${room} ${d.name}, ${room * d.space} spell space${room * d.space === 1 ? '' : 's'}`)}<span class="army-bulk">${button(`remove-spell:${k}`, `${icon('Minus', 12)} Remove`, 'army-remove', `aria-label="Remove one ${d.name}" data-repeat ${m.state.spells[k] ? '' : 'disabled'}`)}${button(`remove-all-spell:${k}`, 'All', 'army-remove', `aria-label="Remove every ${d.name}" ${m.state.spells[k] > 1 ? '' : 'disabled'}`)}</span><small class="shop-note"><b data-army-count="spell:${k}">${m.state.spells[k]}</b> ready · ${d.space} spell space${d.space === 1 ? '' : 's'}</small></article>`;
     };
     const troopTiles = TROOP_ORDER.filter((k) => this.armyShown(k, false)).map(troopTile);
     const spellTiles = SPELL_ORDER.filter((k) => this.armyShown(k, true)).map(spellTile);
@@ -5869,7 +5959,10 @@ export class HUD {
                       : 'Spread your deployment to avoid mortar splash. Support your frontline with ranged damage and spells.');
     const rows: [string, string][] = [
       original
-        ? ['Boost requirement', `TH${this.model.superMinimumTownHall(kind)} · ${TROOPS[original].name} level ${superMinimum(kind)}`]
+        ? [
+            'Boost requirement',
+            `TH${this.model.superMinimumTownHall(kind)} · ${TROOPS[original].name} level ${superMinimum(kind)}`,
+          ]
         : ['Unlock requirement', `${BUILDINGS[troopFacility(kind)].name} ${TROOP_UNLOCK[kind]}`],
       ['Favorite target', target],
       ...(direct
@@ -6191,7 +6284,7 @@ export class HUD {
     const name = spell ? SPELLS[kind].name : TROOPS[kind].name;
     const original = spell ? undefined : superOriginal(kind);
     if (original)
-      return `<article class="training-card" data-research-kind="${kind}"><span class="role-tag">SUPER TROOP</span><div class="training-art"><img src="${hudAsset(kind)}" alt=""></div><h3>${name}</h3><p>Research ${TROOPS[original].name} to upgrade this Super Troop.</p></article>`;
+      return `<article class="training-card" data-research-kind="${kind}" data-research-state="derived"><span class="role-tag">SUPER TROOP</span><div class="training-art"><img src="${hudAsset(kind)}" alt=""></div><h3>${name}</h3><p>Research ${TROOPS[original].name} to upgrade this Super Troop.</p></article>`;
     const level = m.researchLevel(kind),
       maximum = isSpellKind(kind) ? maxSpellLevelFor(kind) : maxTroopLevel(kind);
     const max = level >= maximum,
@@ -6202,14 +6295,48 @@ export class HUD {
     const researchResource = m.researchResource(kind);
     const cost = m.researchCost(kind);
     const short = m.state[researchResource] < cost;
-    const disabled = max || gated || !!m.state.research || (short && cost > m.resourceCap(researchResource));
-    const label = max
-      ? '★ Fully researched'
-      : unlockIssue
-        ? `Requires ${html(unlockIssue.label)}`
+    const storage = short && cost > m.resourceCap(researchResource);
+    const active = m.state.research?.kind === kind;
+    const state = active
+      ? 'active'
+      : max
+        ? 'max'
         : gated
-          ? `Requires laboratory ${requiredLab}`
-          : `Research ${researchResource === 'dark' ? 'Dark elixir' : elixir} ${n(cost)}`;
+          ? 'locked'
+          : m.state.research
+            ? 'busy'
+            : storage
+              ? 'storage'
+              : short
+                ? 'short'
+                : 'ready';
+    const disabled = max || gated || !!m.state.research || storage;
+    const reason = active
+      ? 'Research in progress'
+      : max
+        ? 'Maximum level'
+        : gated
+          ? (unlockIssue?.message ?? `Requires Laboratory level ${requiredLab}`)
+          : m.state.research
+            ? 'The Laboratory is busy'
+            : storage
+              ? 'Upgrade storage to afford this research'
+              : short
+                ? 'Not enough resources'
+                : 'Available to research';
+    const priced = !active && !max && !gated;
+    const label = active
+      ? 'In progress'
+      : max
+        ? '★ Fully researched'
+        : unlockIssue
+          ? `Requires ${html(unlockIssue.label)}`
+          : gated
+            ? `Requires laboratory ${requiredLab}`
+            : `<span class="research-action-label">Research</span> <span class="research-price">${resource(researchResource)} <span>${n(cost)}</span></span>`;
+    const priceLabel = priced
+      ? ` aria-label="Research ${html(name)}, ${n(cost)} ${researchResource === 'dark' ? 'Dark elixir' : 'Elixir'}"`
+      : '';
     let rows: [string, string, string, string][];
     if (isSpellKind(kind)) {
       const d = m.spellStats(kind),
@@ -6248,7 +6375,7 @@ export class HUD {
           : ['Swords', 'Damage', damageNumber(d.damage), damageNumber(next.damage)],
       ];
     }
-    return `<article class="training-card" data-research-kind="${kind}"><span class="role-tag">LEVEL ${level} OF ${maximum}${max ? ' · MAX' : ` → ${level + 1}`}</span><div class="training-art"><img src="${hudAsset(kind)}" alt=""></div><h3>${name.replace(' Spell', '')}</h3><div class="research-stats">${rows.map(([glyph, label, value, next]) => `<span>${icon(glyph, 16)} ${label} <b>${value}${max || value === next ? '' : ` <em>→ ${next}</em>`}</b></span>`).join('')}</div>${button(`research-start:${kind}`, label, 'game-btn ' + (disabled || short ? 'stone' : 'green'), disabled ? 'disabled' : '')}${!max && !gated && m.magicItemCount(spell ? 'hammer-of-spells' : 'hammer-of-fighting') && m.state.research?.kind !== kind ? button(`hammer-research:${kind}`, `${icon('Hammer', 15)} Hammer`, 'game-btn blue', `aria-label="Upgrade ${name} instantly with the ${spell ? 'Hammer of Spells' : 'Hammer of Fighting'}"`) : ''}<small>${max ? 'Ready for the toughest battles' : `${time(m.researchSeconds(kind))} research · permanent upgrade`}</small></article>`;
+    return `<article class="training-card" data-research-kind="${kind}" data-research-state="${state}"><span class="role-tag">${active ? `RESEARCHING · L${level} → ${level + 1}` : `LEVEL ${level} OF ${maximum}${max ? ' · MAX' : ` → ${level + 1}`}`}</span><div class="training-art"><img src="${hudAsset(kind)}" alt=""></div><h3>${name.replace(' Spell', '')}</h3><div class="research-stats">${rows.map(([glyph, label, value, next]) => `<span>${icon(glyph, 16)} ${label} <b>${value}${max || value === next ? '' : ` <em>→ ${next}</em>`}</b></span>`).join('')}</div>${button(`research-start:${kind}`, label, 'game-btn ' + (disabled || short ? 'stone' : 'green'), `${disabled ? 'disabled' : ''} title="${html(reason)}" aria-description="${html(reason)}"${priceLabel}`)}${!max && !gated && m.magicItemCount(spell ? 'hammer-of-spells' : 'hammer-of-fighting') && m.state.research?.kind !== kind ? button(`hammer-research:${kind}`, `${icon('Hammer', 15)} Hammer`, 'game-btn blue', `aria-label="Upgrade ${name} instantly with the ${spell ? 'Hammer of Spells' : 'Hammer of Fighting'}"`) : ''}<small>${max ? 'Ready for the toughest battles' : `${time(m.researchSeconds(kind))} research · permanent upgrade`}</small></article>`;
   }
   private research() {
     const m = this.model,
@@ -6340,7 +6467,9 @@ export class HUD {
     if (this.model.campaignOpen(index)) return '';
     const drill = practiceLevelAt(index);
     if (drill) return `Opens at Town Hall ${drill.townHall}.`;
-    const names = NATIVE_CAMPAIGN[index].dependencies.map((stage) => NATIVE_CAMPAIGN[stage - 1].name);
+    const names = NATIVE_CAMPAIGN[index].dependencies.map(
+      (stage) => NATIVE_CAMPAIGN[stage - 1].name,
+    );
     return `Earn a star in ${names.join(' or ')} to unlock.`;
   }
   private campaignScout() {
@@ -6756,6 +6885,12 @@ export class HUD {
       deployLabel: this.hudEl.querySelector<HTMLElement>('.deploy-label'),
       scoutingHint: this.hudEl.querySelector<HTMLElement>('.prep-banner [role="status"]'),
       resources: all('[data-resource]'),
+      storageMeters: all('[data-storage-meter]').map((bar) => ({
+        kind: bar.dataset.storageMeter as GemResource,
+        bar,
+        fill: bar.querySelector<HTMLElement>('.resource-fill')!,
+        topline: bar.querySelector<HTMLElement>('.resource-topline')!,
+      })),
       obstacleTimes: all('[data-obstacle-time]'),
       upgrades: all('[data-upgrade]'),
       finishes: all('[data-finish]'),
@@ -6946,9 +7081,17 @@ export class HUD {
         const siegeBlocked = !!troop && this.siegeUnavailable(troop);
         const unavailable = count === 0 || siegeBlocked;
         const selected = troop
-          ? m.troopSelected && !m.activeHero && !m.activeHeroKind && !m.activeSpell && m.activeTroop === troop
+          ? m.troopSelected &&
+            !m.activeHero &&
+            !m.activeHeroKind &&
+            !m.activeSpell &&
+            m.activeTroop === troop
           : m.activeSpell === spell;
-        setText(el.querySelector('.troop-count'), siegeBlocked && count > 0 ? 'Locked' : `x${count}`);
+        setText(el.querySelector('.troop-count'), `x${count}`);
+        const state = deploymentCardState(count, siegeBlocked, selected);
+        if (el.dataset.cardState !== state) el.dataset.cardState = state;
+        if (el.getAttribute('aria-pressed') !== String(selected))
+          el.setAttribute('aria-pressed', String(selected));
         if (el.classList.contains('empty') !== unavailable) el.classList.toggle('empty');
         if (el.classList.contains('selected') !== selected) el.classList.toggle('selected');
         if (el.disabled !== unavailable) el.disabled = unavailable;
@@ -6962,17 +7105,53 @@ export class HUD {
     }
     for (const el of refs.resources)
       setText(el, n(m.state[el.dataset.resource as 'gold' | 'elixir' | 'dark' | 'gems']));
+    for (const { kind, bar, fill, topline } of refs.storageMeters) {
+      const amount = m.state[kind],
+        capacity = m.resourceCap(kind);
+      const view = capacityPresentation(amount, capacity);
+      const next = fillScale(view.percent);
+      if (fill.style.transform !== next) fill.style.transform = next;
+      if (bar.dataset.state !== view.state) bar.dataset.state = view.state;
+      const full = capacity > 0 && amount >= capacity;
+      if (bar.classList.contains('full') !== full) bar.classList.toggle('full', full);
+      setText(topline, `${GEM_TEXTS[kind]} · ${capacity ? `Max: ${n(capacity)}` : 'No storage'}`);
+      if (capacity > 0) {
+        if (fill.hasAttribute('aria-hidden')) fill.removeAttribute('aria-hidden');
+        for (const [key, value] of Object.entries({
+          role: 'progressbar',
+          'aria-label': `${GEM_TEXTS[kind]} storage`,
+          'aria-valuemin': '0',
+          'aria-valuemax': String(capacity),
+          'aria-valuenow': String(view.meterValue),
+          'aria-valuetext': this.storageDescription(kind, amount, capacity),
+        }))
+          if (fill.getAttribute(key) !== value) fill.setAttribute(key, value);
+      } else {
+        for (const key of [
+          'role',
+          'aria-label',
+          'aria-valuemin',
+          'aria-valuemax',
+          'aria-valuenow',
+          'aria-valuetext',
+        ])
+          if (fill.hasAttribute(key)) fill.removeAttribute(key);
+        if (fill.getAttribute('aria-hidden') !== 'true') fill.setAttribute('aria-hidden', 'true');
+      }
+    }
     // Army tile counts, patched while a held Add or Remove defers the drawer's redraw.
     for (const el of refs.armyCounts) {
       const [type, kind] = el.dataset.armyCount!.split(':');
-      setText(
-        el,
-        String(
-          type === 'troop'
-            ? (m.state.army[kind as TroopKind] ?? 0)
-            : (m.state.spells[kind as SpellKind] ?? 0),
-        ),
-      );
+      const ready =
+        type === 'troop'
+          ? (m.state.army[kind as TroopKind] ?? 0)
+          : (m.state.spells[kind as SpellKind] ?? 0);
+      setText(el, String(ready));
+      const tile = el.closest<HTMLElement>('.army-tile');
+      if (tile?.dataset.armyState === 'ready' || tile?.dataset.armyState === 'prepared') {
+        const state = ready ? 'prepared' : 'ready';
+        if (tile.dataset.armyState !== state) tile.dataset.armyState = state;
+      }
     }
     for (const el of refs.boostTimers)
       setText(el, time(Math.max(0, Number(el.dataset.boostEnd) - m.clock) / 1000));
@@ -7048,6 +7227,8 @@ export class HUD {
       if (fill) {
         const next = fillScale(b.destruction);
         if (fill.style.transform !== next) fill.style.transform = next;
+        if (fill.parentElement?.getAttribute('aria-valuenow') !== String(b.destruction))
+          fill.parentElement?.setAttribute('aria-valuenow', String(b.destruction));
       }
       const stars = refs.battleStars;
       if (stars && stars.dataset.stars !== String(b.stars)) {

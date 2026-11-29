@@ -702,3 +702,146 @@
     margin-inline: auto;
   }
 }
+
+/* Storage and housing meters describe real capacity, including an imported
+   balance that exceeds today's cap. Gems are a balance, not a storage meter. */
+.resource-fill {
+  transform-origin: left center;
+}
+
+.resource-topline {
+  white-space: nowrap;
+}
+
+.resource-bar[data-state='over-capacity'] .resource-topline {
+  color: #ffd99a;
+}
+
+.resource-bar.gems {
+  background: linear-gradient(145deg, #304d38, #172922);
+}
+
+.army-category {
+  position: relative;
+}
+
+.army-category::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: auto 5px 1px;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    #447554 var(--capacity-used, 0%),
+    #b8a98d var(--capacity-used, 0%)
+  );
+}
+
+.army-category[data-capacity-state='over-capacity']::after {
+  background: #aa542f;
+}
+
+.army-category[data-capacity-state='unavailable']::after {
+  background: #b8a98d;
+}
+
+/* Preserve the quoted Shop price when resource/builder requirements prevent
+   placement, with a short reason already in the existing count row. */
+.shop-tile:is([data-shop-state='busy'], [data-shop-state='storage'], [data-shop-state='short'])
+  .shop-count {
+  color: #8b4827;
+}
+
+.shop-tile[data-shop-state='busy'] {
+  cursor: default;
+}
+
+/* The reserve count is never replaced by a lock label. A separate state
+   chip explains why that carried card cannot deploy after a siege launch. */
+.deploy-tray .troop-card[data-card-state='restricted']::before {
+  content: 'Reserve';
+  position: absolute;
+  z-index: 3;
+  top: 24px;
+  left: 3px;
+  right: 3px;
+  border-radius: 3px;
+  padding: 1px 2px;
+  background: #342919e8;
+  color: #ffedd1;
+  font-size: 8px;
+  line-height: 1.2;
+  text-align: center;
+  pointer-events: none;
+}
+
+.deploy-tray .troop-card[data-card-state='depleted'].selected,
+.deploy-tray .troop-card[data-card-state='restricted'].selected {
+  box-shadow: 0 0 0 2px #a8a08a;
+  border-color: #d0c7b4;
+}
+
+.army-tile[data-army-state='prepared'] .shop-note {
+  color: #355d38;
+}
+
+.army-tile[data-army-state='prepared'] {
+  border-color: #829969;
+}
+
+.army-tile[data-army-state='capacity'] .shop-buy:disabled,
+.training-card:is([data-research-state='busy'], [data-research-state='storage'])
+  .game-btn:disabled {
+  color: #84502c;
+}
+
+.training-card[data-research-state='active'] {
+  border-color: #568064;
+  box-shadow:
+    inset 0 0 0 1px #568064,
+    var(--ui-paper-shadow);
+}
+
+.training-card[data-research-state='active'] .role-tag {
+  color: #355d38;
+}
+
+/* Let the two semantic parts wrap as a group instead of splitting words or
+   comma-separated currency values into fragments on narrow catalog cards. */
+.training-card [data-action^='research-start:']:has(.research-price) {
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  overflow-wrap: normal;
+}
+
+.research-action-label,
+.research-price {
+  white-space: nowrap;
+}
+
+.research-price {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bottom-center .hero-card[data-card-state='upgrading']::before {
+  content: 'Upgrading';
+  position: absolute;
+  z-index: 3;
+  top: 3px;
+  left: 3px;
+  right: 3px;
+  border-radius: 3px;
+  padding: 2px 1px;
+  text-align: center;
+  font-size: 8px;
+  line-height: 1.1;
+  background: #342919e8;
+  color: #ffedd1;
+  pointer-events: none;
+}

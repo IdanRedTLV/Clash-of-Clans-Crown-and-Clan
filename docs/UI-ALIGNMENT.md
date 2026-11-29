@@ -70,6 +70,24 @@ These are authored interaction and wording refinements guided by the retained
 requirements and game state. They do not assert that the original client's
 widgets, text transformations or unrecorded screens have been recovered.
 
+## Live states and feedback
+
+Interface state is derived from the same village and battle models that govern
+the actions. The player should not have to interpret a generic disabled button,
+an obsolete meter or a selection that no longer represents a deployable unit.
+
+| Surface | State behavior |
+| --- | --- |
+| Village resources | Gold, Elixir and Dark Elixir meters update in place as balances and storage capacities change. Full and over-capacity balances retain the actual amount; Gems show a balance without an invented storage limit. |
+| Shop | Placeable buildings precede at-limit, merge-only and locked entries. Temporary wallet or builder changes do not change that order. The price remains visible and the count row explains busy builders, resource shortfalls or storage requirements. Instant Builder's Huts remain available while ordinary builders work. |
+| Army | Troop and spell housing meters include any remaining legacy queued preparation. Category shortcuts still navigate when a search or family filter hides their destination. Prepared cards are distinguished from empty cards, and spells show the additional space needed when they cannot fit. |
+| Research | Cards distinguish available, researching, busy, unaffordable, storage-limited, gated and maximum-level states. The active project has a dedicated highlight and in-progress label; unavailable actions retain a readable explanation. Prices keep the currency icon and formatted amount together, even on narrow cards. |
+| Deployment | The selection and availability states agree with the live battle. Restricted siege reserves retain their carried counts; the separate reserve badge explains the restriction. Depleted cards remain visible but cannot appear ready. Destruction is exposed as an accessible progress value. |
+
+The same state helpers are used during first rendering and passive updates.
+These are consistency improvements to the authored web interface, not claims
+about unrecorded source-client state treatments.
+
 ## Implementation
 
 - [game-theme.css](../src/ui/game-theme.css) owns shared visual tokens and
@@ -78,6 +96,9 @@ widgets, text transformations or unrecorded screens have been recovered.
 - [hud.ts](../src/ui/hud.ts) assigns each modal destination a section location
   (Village, Army, Attack, Progress or Options), retains its accessible title
   and gives drawers stable surface identifiers.
+- [hud-state.ts](../src/ui/hud-state.ts) defines reusable, unit-tested capacity,
+  deployment-card and catalog-order presentation states. It does not decide
+  whether gameplay actions are valid.
 - [compact-hud.css](../src/ui/compact-hud.css) and the base stylesheet retain
   the existing safe-area, height, scrolling, pointer and layout rules.
 - The Attack button uses an authored themed face and the existing installed map
@@ -117,3 +138,15 @@ by the development server refresh or a busy runner passed on isolated reruns.
 Eight targeted unit checks, both TypeScript checks, documentation links, the
 final production build, and a packaged phone navigation-to-scouting smoke
 passed. The packaged smoke recorded no page errors.
+
+The live-state follow-up adds [presentation unit tests](../tests/hud-state.test.ts)
+and [browser state checks](../tests/browser/ui-state-alignment.spec.ts). All
+48 targeted unit tests and 22 final targeted Chromium browser regressions
+passed, including all eight siege-release profiles, wallet/Army state
+transitions, three-size Research price wrapping, short-landscape Shop prices,
+enlarged Research controls, and Dark Elixir research. Both TypeScript checks,
+documentation links and the production build passed. The broad unit and browser
+runs were narrowed to the affected suites rather than completed in full.
+The packaged 390×844 smoke used real touch controls for collection (Gold rose
+from 750 to 4,350), Shop, Army and scouting; the visible meter values agreed
+with game state and no page errors were reported.

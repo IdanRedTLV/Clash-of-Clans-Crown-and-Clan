@@ -475,3 +475,11 @@ detail routes reversible with scroll/focus restoration, and keeps purchase
 confirmations in the correct local workflow. The window geometry, visual
 materials, text refinements and control arrangements are authored web choices; this does not constitute a new
 matched original-client UI capture or change the evidence limits above.
+
+The live-state follow-up checks the resource and army capacity values against
+the simulation, differentiates Shop and Research restrictions, preserves
+siege reserve counts and makes destruction progress accessible. Its evidence
+is drawn from the existing web state and interaction tests; the retained
+native data does not establish an equivalent visual treatment for every
+locked, busy, full, selected or depleted state. The authored state treatments
+and their verification are documented in [UI-ALIGNMENT.md](UI-ALIGNMENT.md).

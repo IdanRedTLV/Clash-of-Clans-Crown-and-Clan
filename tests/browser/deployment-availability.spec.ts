@@ -42,6 +42,8 @@ test('selected troop and spell hints follow actual stock without replacing their
   const hint = page.locator('.deploy-label');
   const giant = page.locator('[data-action="troop:giant"]');
   await giant.click();
+  await expect(giant).toHaveAttribute('aria-pressed', 'true');
+  await expect(giant).toHaveAttribute('data-card-state', 'selected');
   await expect(hint).toContainText('Tap, hold or drag to deploy');
   expect(await page.evaluate(() => window.__game.model.deploy(8, 8))).toBe(true);
   await expect(giant.locator('.troop-count')).toHaveText('x1');
@@ -51,6 +53,7 @@ test('selected troop and spell hints follow actual stock without replacing their
   expect(await page.evaluate(() => window.__game.model.deploy(9, 8))).toBe(true);
   await expect(hint).toHaveText('Giant · All deployed');
   await expect(giant).toBeDisabled();
+  await expect(giant).toHaveAttribute('data-card-state', 'depleted');
   expect(
     await page.evaluate(
       () => window.__deploymentCard === document.querySelector('[data-action="troop:giant"]'),
@@ -58,6 +61,8 @@ test('selected troop and spell hints follow actual stock without replacing their
   ).toBe(true);
   const heal = page.locator('[data-action="spell:heal"]');
   await heal.click();
+  await expect(heal).toHaveAttribute('aria-pressed', 'true');
+  await expect(giant).toHaveAttribute('aria-pressed', 'false');
   await expect(hint).toHaveText('Tap the battlefield to cast Healing Spell');
   expect(await page.evaluate(() => window.__game.model.castSpell(8, 8))).toBe(true);
   await expect(heal.locator('.troop-count')).toHaveText('x1');
@@ -67,6 +72,8 @@ test('selected troop and spell hints follow actual stock without replacing their
   expect(await page.evaluate(() => window.__game.model.castSpell(8, 8))).toBe(true);
   await expect(hint).toHaveText('Tap the battlefield to cast Rage Spell');
   await expect(heal).toBeDisabled();
+  await expect(heal).toHaveAttribute('data-card-state', 'depleted');
+  await expect(page.locator('[data-action="spell:rage"]')).toHaveAttribute('aria-pressed', 'true');
   expect(
     await page.evaluate(
       () => window.__deploymentCard === document.querySelector('[data-action="spell:heal"]'),
@@ -100,6 +107,7 @@ test('unused siege reserves stay disabled after one machine deploys, across fast
     await expect(endSiege).toBeEnabled();
     await expect(blimp).toBeDisabled();
     await expect(blimp.locator('.troop-count')).toHaveText('x1');
+    await expect(blimp).toHaveAttribute('data-card-state', 'restricted');
     await expect(blimp).toHaveAttribute('aria-label', /siege machine already deployed/);
     await expect(blimp).toHaveAttribute('aria-label', /1 in reserve/);
   }

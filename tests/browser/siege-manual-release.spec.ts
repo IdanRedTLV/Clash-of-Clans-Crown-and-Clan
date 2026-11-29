@@ -78,7 +78,8 @@ for (const [kind, level, name, width, height] of profiles) {
     expect((await end.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     const reserveCard = page.locator(`[data-action="troop:${reserve}"]`);
     await expect(reserveCard).toBeDisabled();
-    await expect(reserveCard.locator('.troop-count')).toHaveText('Locked');
+    await expect(reserveCard.locator('.troop-count')).toHaveText('x1');
+    await expect(reserveCard).toHaveAttribute('data-card-state', 'restricted');
     const before = await page.evaluate(() => {
       const { model, scene } = window.__game;
       while (model.battle.elapsed < 4.95 - 1e-9) model.step(0.05);
