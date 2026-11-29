@@ -2990,10 +2990,23 @@ export class HUD {
           this.hudEl.querySelector<HTMLElement>('.shop-btn')?.focus({ preventScroll: true });
         }
         break;
-      case 'cancel':
+      case 'cancel': {
         this.stashConfirm = null;
-        m.cancel();
+        const placing = !!(m.placement || m.decorationPlacement || m.movingObstacle !== null);
+        const moving =
+          m.moving !== null || m.movingDecoration !== null || m.movingObstacle !== null;
+        if (this.cancelDrawerDrag) this.cancelDrawerDrag();
+        else m.cancel();
+        if (placing) {
+          this.render();
+          const next =
+            moving || m.editing
+              ? document.getElementById('game')
+              : this.hudEl.querySelector<HTMLElement>('.shop-btn');
+          next?.focus({ preventScroll: true });
+        }
         break;
+      }
       case 'upgrade':
         m.upgrade(Number(arg));
         this.audio.play('build');
@@ -3427,25 +3440,47 @@ export class HUD {
     }
     // Results are modal even though they do not set this.panel.
     const result = !!this.model.battle?.finished && !this.model.replay;
-    if (e.key === 'Escape' && !this.panel && !result && this.stashConfirm !== null &&
-        this.model.selectedDecoration?.id === this.stashConfirm) {
+    if (
+      e.key === 'Escape' &&
+      !this.panel &&
+      !result &&
+      this.stashConfirm !== null &&
+      this.model.selectedDecoration?.id === this.stashConfirm
+    ) {
       e.preventDefault();
       this.action('decoration-stash-cancel');
       return;
     }
-    if (e.key === 'Escape' && !this.panel && !result && this.scene.keyCursor) {
+    if (
+      e.key === 'Escape' &&
+      !this.panel &&
+      !result &&
+      this.scene.keyCursor &&
+      !this.cancelDrawerDrag
+    ) {
       this.scene.toggleKeyCursor(false);
       this.announce('Map cursor off');
       return;
     }
     if (e.key === 'Escape' && !result) {
+      if (this.cancelDrawerDrag) {
+        e.preventDefault();
+        this.action('cancel');
+        return;
+      }
       if (this.panel === 'campaign-scout') {
         this.returnFromScout();
       } else if (this.panel) {
         this.closePanel();
       } else if (this.drawerPanel) {
         this.closeDrawer();
-      } else if (this.model.wallMove) this.model.cancel();
+      } else if (
+        this.model.placement ||
+        this.model.decorationPlacement ||
+        this.model.movingObstacle !== null
+      )
+        this.action('cancel');
+      else if (this.model.wallMove) this.model.cancel();
       else if (this.model.editing) this.action('edit-done');
       else this.model.cancel();
     }
@@ -3988,7 +4023,11 @@ export class HUD {
  <div class="village-caption"><span class="caption-line"></span> HOME VILLAGE <span class="caption-line"></span><small>Town Hall Level ${m.townhallLevel}</small></div>
  <div class="bottom-left"><button class="attack-btn" data-action="campaign"><img class="campaign-map-icon" src="/assets/hud-native/campaign.png" width="90" height="74" alt="" draggable="false"><span>Attack!</span><small>BATTLE MODES</small></button></div>
  <div class="bottom-center">${
-   !m.selected && !m.placement && !this.drawerPanel
+   !m.selected &&
+   !m.placement &&
+   !m.decorationPlacement &&
+   m.movingObstacle === null &&
+   !this.drawerPanel
      ? `<div class="army-label"><span>${icon('UsersRound', 16)} ARMY</span><button data-action="army" aria-label="Manage Army: ${m.armySize + m.queuedSize} of ${m.capacity} housing spaces"><span class="army-manage-label">Manage</span> ${m.armySize + m.queuedSize}/${m.capacity} ${icon('ChevronRight', 14)}</button></div><div class="army-tray">${this.heroCard()}${TROOP_ORDER.filter(
          (k) => s.army[k] > 0,
        )
@@ -4467,6 +4506,75 @@ export class HUD {
     }
     return `<section class="building-context obstacle-context world-object-context" data-anchor="${-o.id}" data-object-kind="${o.kind}" data-object-state="${state}" aria-label="${html(d.name)} obstacle controls"><img class="context-art" src="/${d.art.path}" alt=""><div class="context-info"><small>OBSTACLE</small><h2>${d.name}</h2><span>${d.size}×${d.size} tiles · No builder needed</span><small class="object-meta">${reward}</small><small class="context-job-label">${status}</small>${progress}</div><div class="context-actions">${actions}</div><button class="context-close" data-action="cancel" aria-label="Close obstacle">${icon('X', 18)}</button></section>`;
   }
+  /** A pickup is not a purchase. Keep the quote and the placement instructions together. */
+  private placementBanner() {
+    const m = this.model;
+    const movingObstacle = m.obstacles.find((o) => o.id === m.movingObstacle);
+    const moving = m.moving !== null || m.movingDecoration !== null || !!movingObstacle;
+    const building = m.placement && BUILDINGS[m.placement];
+    const decoration = m.decorationPlacement && DECORATIONS[m.decorationPlacement];
+    const d = building || decoration || (movingObstacle && OBSTACLES[movingObstacle.kind]);
+    if (!d) return '';
+    const stashed = !!(m.decorationPlacement && m.stashedDecorations[m.decorationPlacement]);
+    const price = m.placement
+      ? buildPrice(m.placement, m.countOf(m.placement))
+      : decoration || undefined;
+    const quote = moving
+      ? 'Free move'
+      : stashed
+        ? 'Free from stash'
+        : price
+          ? `${n(price.cost)} ${price.resource === 'gems' ? 'Gems' : GEM_TEXTS[price.resource]}${m.placement === 'wall' ? ' each' : ' on placement'}`
+          : '';
+    return `<section class="placement-banner${m.editing ? ' placement-in-editor' : ''}" aria-label="Placement controls" data-placement-kind="${m.placement || m.decorationPlacement || movingObstacle?.kind}" data-placement-mode="${moving ? 'move' : stashed ? 'stash' : 'buy'}"><div class="placement-copy"><b>${moving ? 'Move' : 'Place'} ${html(d.name)}</b><small class="placement-quote">${d.size}×${d.size} ${d.size === 1 ? 'tile' : 'tiles'} · ${html(quote)}</small></div>${button('cancel', 'Cancel', 'game-btn stone placement-cancel', `aria-label="${movingObstacle ? 'Cancel moving' : 'Cancel placement'}" title="Cancel · Escape"`)}<small class="placement-status" data-placement-state="aim">Choose a tile on the map</small></section>`;
+  }
+  private placementStatus() {
+    const m = this.model;
+    const target = this.scene.placementTarget();
+    const keyboard = !!this.scene.keyCursor && !this.drawerPanel;
+    const text = keyboard ? 'Enter to place' : 'Tap or drop to place';
+    if (!target || target.issue === 'hud')
+      return {
+        state: 'aim',
+        text: m.placement
+          ? 'Choose a tile inside the build area'
+          : 'Choose a map tile · edges allowed',
+      };
+    if (target.issue === 'edge')
+      return {
+        state: 'blocked',
+        text: m.placement ? 'Outside the build area' : 'Outside the village map',
+      };
+    if (target.issue === 'occupied')
+      return { state: 'blocked', text: 'Space blocked · choose another tile' };
+    if (m.placement && m.moving === null) {
+      const price = buildPrice(m.placement, m.countOf(m.placement));
+      if (isMergedKind(m.placement)) return { state: 'blocked', text: 'Requires a defense merge' };
+      if (m.countOf(m.placement) >= m.maxCount(m.placement))
+        return { state: 'blocked', text: 'Building limit reached' };
+      if (needsBuilder(m.placement) && m.busy >= m.builders)
+        return { state: 'blocked', text: 'All builders are busy' };
+      if (m.state[price.resource] < price.cost)
+        return {
+          state: 'blocked',
+          text: `Need ${price.resource === 'gems' ? 'Gems' : GEM_TEXTS[price.resource]} to build`,
+        };
+    } else if (
+      m.decorationPlacement &&
+      m.movingDecoration === null &&
+      !m.stashedDecorations[m.decorationPlacement]
+    ) {
+      const d = DECORATIONS[m.decorationPlacement];
+      if (m.chiefLevel < d.chiefLevel || m.decorationCount(m.decorationPlacement) >= d.max)
+        return { state: 'blocked', text: 'Shop requirement not met' };
+      if (m.state[d.resource] < d.cost)
+        return {
+          state: 'blocked',
+          text: `Need ${d.resource === 'gems' ? 'Gems' : GEM_TEXTS[d.resource]} to place`,
+        };
+    }
+    return { state: 'clear', text: `Clear tile · ${text}` };
+  }
   private context() {
     const m = this.model;
     if (this.stashConfirm !== null && m.selectedDecoration?.id !== this.stashConfirm)
@@ -4474,21 +4582,8 @@ export class HUD {
     // The card can appear over the finger before the first move on compact screens.
     if (m.battle || m.holdingBuildingForEdit) return '';
     if (m.wallMove) return this.wallMoveContext();
-    if (m.placement) {
-      return `<div class="placement-banner">${icon('Move', 23)}<div><b>${m.moving ? 'Move' : 'Place'} ${BUILDINGS[m.placement].name}</b><small>Drop it on a clear green tile</small></div>${button('cancel', icon('X', 20), 'square-btn small', 'aria-label="Cancel placement"')}</div>`;
-    }
-    const moving = m.obstacles.find((o) => o.id === m.movingObstacle);
-    if (moving)
-      return `<div class="placement-banner">${icon('Move', 23)}<div><b>Move ${OBSTACLES[moving.kind].name}</b><small>Drop it on clear ground, the edge included</small></div>${button('cancel', icon('X', 20), 'square-btn small', 'aria-label="Cancel moving"')}</div>`;
-    if (m.decorationPlacement) {
-      const d = DECORATIONS[m.decorationPlacement];
-      const note = m.movingDecoration
-        ? 'Drop it on clear ground, the edge included'
-        : m.stashedDecorations[m.decorationPlacement]
-          ? 'From the Shop at no cost · the edge is allowed'
-          : `${n(d.cost)} ${d.resource === 'gems' ? 'gems' : d.resource} · the edge is allowed`;
-      return `<div class="placement-banner">${icon('Move', 23)}<div><b>${m.movingDecoration ? 'Move' : 'Place'} ${d.name}</b><small>${note}</small></div>${button('cancel', icon('X', 20), 'square-btn small', 'aria-label="Cancel placement"')}</div>`;
-    }
+    if (m.placement || m.decorationPlacement || m.movingObstacle !== null)
+      return this.placementBanner();
     const decoration = m.selectedDecoration;
     if (decoration) return this.decorationContext(decoration.id, decoration.kind);
     const b = m.state.buildings.find((v) => v.id === m.selected);
@@ -7578,6 +7673,18 @@ export class HUD {
     const m = this.model;
     this.audio.musicScene(musicScene(m.battle));
     let refs = (this.liveRefs ??= this.collectLiveRefs());
+    if (m.placement || m.decorationPlacement || m.movingObstacle !== null) {
+      const label = this.contextEl.querySelector<HTMLElement>('.placement-status');
+      if (label) {
+        const status = this.placementStatus();
+        if (label.dataset.placementState !== status.state)
+          label.dataset.placementState = status.state;
+        if (label.textContent !== status.text) {
+          setText(label, status.text);
+          if (this.root.querySelector('#toast.show')) this.scheduleToastPosition();
+        }
+      }
+    }
     if (refs.scoutingHint)
       setText(
         refs.scoutingHint,

@@ -1724,3 +1724,113 @@
   width: 54px;
   height: 56px;
 }
+
+/* Placement is a compact command strip, not another overlapping village menu.
+   Reserve the same central lane as the roster on landscape, and its row on phones. */
+.placement-banner {
+  left: calc((100% + var(--hud-left) - var(--hud-right) - 90px) / 2);
+  bottom: max(36px, var(--hud-bottom));
+  width: max-content;
+  max-width: min(470px, calc(100% - var(--hud-left) - var(--hud-right) - 380px));
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 9px;
+  align-items: center;
+  padding: 8px 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.placement-copy {
+  min-width: 0;
+}
+.placement-copy b {
+  display: block;
+  font-size: 17px;
+  line-height: 1.18;
+}
+.placement-banner .placement-quote {
+  font-size: 11px;
+  line-height: 1.25;
+}
+.placement-banner .placement-status {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  line-height: 1.25;
+  margin-top: 0;
+  border-top: 1px solid #e7edd432;
+  padding-top: 5px;
+}
+.placement-status[data-placement-state='clear'] {
+  color: #d5ffab;
+}
+.placement-status[data-placement-state='blocked'] {
+  color: #ffd6b9;
+}
+.placement-banner .placement-cancel {
+  min-width: 58px;
+  min-height: 44px;
+  padding: 5px 9px;
+  font-size: 12px;
+  white-space: normal;
+}
+@media (max-width: 700px) and (max-aspect-ratio: 4/3) {
+  .placement-banner {
+    left: calc((100% + var(--hud-left) - var(--hud-right)) / 2);
+    bottom: var(--hud-bottom);
+    max-width: min(420px, calc(100% - var(--hud-left) - var(--hud-right)));
+  }
+}
+@media (max-height: 600px) and (min-aspect-ratio: 4/3) {
+  .placement-banner {
+    left: calc((100% + var(--hud-left) - var(--hud-right) - 82px) / 2);
+    bottom: var(--hud-bottom);
+    max-width: calc(100% - var(--hud-left) - var(--hud-right) - 310px);
+    padding: 6px 8px;
+  }
+  .placement-copy b {
+    font-size: 15px;
+  }
+}
+.placement-banner.placement-in-editor {
+  left: calc((100% + var(--hud-left) - var(--hud-right)) / 2);
+  bottom: calc(var(--hud-bottom) + 106px);
+  max-width: min(420px, calc(100% - var(--hud-left) - var(--hud-right)));
+}
+@media (max-width: 360px) and (max-aspect-ratio: 1/1) {
+  .placement-banner {
+    padding: 6px 8px;
+    gap: 3px 7px;
+  }
+  .placement-copy b {
+    font-size: 15px;
+  }
+  .placement-banner .placement-quote {
+    font-size: 10.5px;
+  }
+  .placement-banner .placement-status {
+    padding-top: 4px;
+  }
+}
+
+/* Large landscape cutouts can leave a very narrow center lane. Give long
+   names the full width instead of breaking them alongside the Cancel button. */
+@media (max-width: 600px) and (max-height: 600px) and (min-aspect-ratio: 4/3) {
+  .placement-banner:not(.placement-in-editor) {
+    width: calc(100% - var(--hud-left) - var(--hud-right) - 310px);
+    container-type: inline-size;
+  }
+}
+@container (max-width: 180px) {
+  .placement-banner .placement-copy {
+    grid-column: 1 / -1;
+  }
+  .placement-banner .placement-status {
+    grid-row: 2;
+  }
+  .placement-banner .placement-cancel {
+    grid-row: 3;
+    grid-column: 1 / -1;
+    justify-self: stretch;
+  }
+}

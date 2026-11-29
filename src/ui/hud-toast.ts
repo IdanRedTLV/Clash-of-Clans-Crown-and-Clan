@@ -15,15 +15,16 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
   if (!toast.classList.contains('show')) return;
   const battle = root.querySelector('.battle-clock');
   const objectCard = root.querySelector('.obstacle-context');
+  const placement = root.querySelector('.placement-banner');
   const coach = root.querySelector('.coach-banner:not([inert])');
   const coaching = !!coach && !coach.closest('[inert]');
-  if (!battle && !objectCard && !coaching) return;
+  if (!battle && !objectCard && !placement && !coaching) return;
   const protectedHud = battle
     ? '.battle-enemy,.battle-clock,.destruction,.prep-banner,.practice-guide,' +
       '.battle-bottom > button,.deploy-tray,.replay-controls'
-    : '.obstacle-context,.player-hud,.village-status,.resources,.left-tools,.right-tools,' +
+    : '.obstacle-context,.placement-banner,.player-hud,.village-status,.resources,.left-tools,.right-tools,' +
       '.bottom-left,.bottom-right,.bottom-center' +
-      (coaching ? ',.coach-banner,.coach-target,.drawer-sheet,.placement-banner' : '');
+      (coaching ? ',.coach-banner,.coach-target,.drawer-sheet' : '');
   const bounds = root.getBoundingClientRect();
   const area: Box = {
     left: insets.left + GAP,
@@ -54,7 +55,9 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
   // rectangle. A second pass still protects the instruction and its action.
   const priorities = coaching
     ? [blockers, boxes('.coach-banner,.coach-target,.drawer-head,.placement-banner')]
-    : [blockers];
+    : placement
+      ? [blockers, boxes('.placement-banner')]
+      : [blockers];
   const preferredTop = parseFloat(getComputedStyle(toast).top) || area.top;
   const originalWidth = Math.min(toast.getBoundingClientRect().width, area.right - area.left);
   toast.dataset.toastAnchor = '';

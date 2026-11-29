@@ -23,7 +23,7 @@ unverified native screen is described as an exact match.
 | 04 | Army drawer — every troop/spell family, filters, shortcuts and preparation states | Complete |
 | 05 | Selected building controls — all building kinds, upgrade and mode states | Complete |
 | 06 | Obstacle and decoration context controls | Complete |
-| 07 | Placement and move previews, cancel/error states | Pending |
+| 07 | Placement and move previews, cancel/error states | Complete |
 | 08 | Edit village mode, wall rows, undo/redo | Pending |
 | 09 | Buildings list | Pending |
 | 10 | Building details | Pending |
@@ -362,3 +362,55 @@ parity with the original native game has not been established.
 Commit: `Refine obstacle and decoration context controls`.
 
 **Next:** 07 — Placement and move previews, cancel and error states.
+
+
+### 07 — Placement and move previews
+
+Retained REA notes document Shop pickup, the Mortar preview, build grid and
+cancellation. This pass covers the local single-object placement controls for
+buildings, traps, walls, obstacles and decorations. Rules and costs come from
+the live simulation and retained [obstacle](OBSTACLES.md) and
+[decoration](DECORATIONS.md) data; the banner and feedback are authored UI.
+Multi-wall row placement and the Edit toolbar have their own next iteration.
+
+- The command strip names the held object and its footprint, distinguishes a
+  new purchase (actual next price, charged on placement), free repositioning
+  and free replacement from the stash, and labels repeated wall purchases per
+  wall. Cancel is a visible 44-pixel control. On portrait the strip uses the
+  empty roster row; on landscape it stays between Attack and Collect/Shop.
+  Large landscape cutouts trigger stacked controls; the Edit variant sits
+  above the existing toolbar. The roster steps aside for decoration and
+  obstacle pickup just as it does for building pickup.
+- One snapped-footprint calculation drives the ghost, its grid highlight,
+  keyboard cursor description and live banner. It distinguishes covered HUD,
+  blocked footprint, building-only margin, the map boundary and clear ground.
+  The banner also reports a newly unavailable purchase (busy builders,
+  ownership or Shop requirement, missing currency) without remounting the
+  Cancel control. Messages remain readable beside the placement strip.
+- A touch that begins on the canvas but releases over the HUD cannot buy or
+  move the held object. Escape also cancels a live Shop drag so its old
+  release cannot buy a building; canceling a single-object preview in Edit
+  leaves the editor open. A canceled purchase returns focus to Shop and a
+  canceled move returns focus to the village. Keyboard movement now correctly
+  ignores the picked-up object's original footprint for every object family.
+
+**Verified:** the five-size baseline found 14 overflowing banners, 386
+banners intersecting other HUD buttons, and 795 sub-44-pixel physical Cancel
+buttons in 795 observations. The revised baseline has zero of those issues.
+The detailed audit exercises 50 building kinds, 12 decoration kinds and 23
+obstacle entries (including aliases), 159 mode combinations and three tile
+states at each of five sizes: 2,385 banner/button observations. Unpurchasable
+building kinds are synthetic quote/blocker presentation fixtures, not new
+purchase options. Control geometry, hit testing, labels, quotes, valid/blocked
+footprints and keyboard instructions were checked against the model. Twenty-nine
+distinct Chromium cases passed (six new, 17 pickup/drag/preview regressions,
+six movement, keyboard and decoration regressions). Fifty-two unit tests,
+TypeScript and documentation links passed. Both notch orientations were
+exercised with actual simulated safe-area insets. The before/after screenshots
+and audit JSON are in `output/ui-page-iterations/07-placement/`. No simulation
+purchase rules or new assets were added; the production build was not rerun.
+Exact native visual and text parity remains unverified.
+
+Commit: `Refine placement previews and cancel feedback`.
+
+**Next:** 08 — Edit village mode, wall rows, undo/redo.

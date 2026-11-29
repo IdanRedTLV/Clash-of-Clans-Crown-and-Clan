@@ -1405,7 +1405,11 @@ export class VillageScene extends Phaser.Scene {
       )
         this.wallDragOffset = { x: move.x - Math.floor(grid.x), y: move.y - Math.floor(grid.y) };
       const held =
-        this.model.editing && !this.model.placement && !move
+        this.model.editing &&
+        !this.model.placement &&
+        !this.model.decorationPlacement &&
+        this.model.movingObstacle === null &&
+        !move
           ? this.pickBuilding(world.x, world.y, grid)
           : undefined;
       this.down = {
@@ -1487,9 +1491,18 @@ export class VillageScene extends Phaser.Scene {
       this.gesture = 'none';
       const down = this.down;
       const cancelled =
-        this.uiBlocked || !down || p.downElement !== this.game.canvas || p.event.type.includes('cancel');
+        this.uiBlocked ||
+        !down ||
+        p.downElement !== this.game.canvas ||
+        p.event.type.includes('cancel');
       // Touch keeps the canvas as its event target even when released over the HUD.
-      const needsMap = gesture === 'drag-building' || (gesture === 'none' && !!this.model.battle);
+      const needsMap =
+        gesture === 'drag-building' ||
+        (gesture === 'none' &&
+          (!!this.model.battle ||
+            !!this.model.placement ||
+            !!this.model.decorationPlacement ||
+            this.model.movingObstacle !== null));
       const droppedOnMap = !needsMap || (!cancelled && this.pointerOverCanvas(p));
       if (gesture === 'drag-building' && droppedOnMap) this.dragBuilding(p);
       this.down = undefined;
@@ -2618,7 +2631,12 @@ export class VillageScene extends Phaser.Scene {
       this.cameras.main.centerOn(p.x, p.y);
       this.clampCamera();
     }
-    if (this.model.placement) this.updateGhost(this.pointerScreen());
+    if (
+      this.model.placement ||
+      this.model.decorationPlacement ||
+      this.model.movingObstacle !== null
+    )
+      this.updateGhost(this.pointerScreen());
     this.drawKeyCursor();
   }
   private drawKeyCursor() {
@@ -2664,6 +2682,9 @@ export class VillageScene extends Phaser.Scene {
   describeKeyCursor() {
     const cursor = this.keyCursor;
     if (!cursor) return 'Map cursor off';
+    const target = this.placementTarget();
+    if (target)
+      return `Tile ${cursor.x + 1}, ${cursor.y + 1}: ${target.valid ? 'clear ground' : target.issue === 'edge' ? 'outside placement area' : 'blocked'}`;
     const { building, obstacle, decoration } = this.occupant(cursor.x, cursor.y);
     const what = building
       ? `${BUILDINGS[building.kind].name} level ${building.level}`
@@ -2671,29 +2692,11 @@ export class VillageScene extends Phaser.Scene {
         ? OBSTACLES[obstacle.kind].name
         : decoration
           ? DECORATIONS[decoration.kind].name
-          : this.model.decorationPlacement
-            ? this.model.canPlaceDecoration(
-                this.model.decorationPlacement,
-                cursor.x,
-                cursor.y,
-                this.model.movingDecoration ?? undefined,
-              )
-              ? 'clear ground'
-              : 'blocked'
-            : this.model.placement
-              ? this.model.canPlace(
-                  this.model.placement,
-                  cursor.x,
-                  cursor.y,
-                  this.model.moving ?? undefined,
-                )
-                ? 'clear ground'
-                : 'blocked'
-              : this.model.battle
-                ? this.model.deployBlocked(cursor.x + 0.5, cursor.y + 0.5)
-                  ? 'no deploying here'
-                  : 'open ground'
-                : 'open ground';
+          : this.model.battle
+            ? this.model.deployBlocked(cursor.x + 0.5, cursor.y + 0.5)
+              ? 'no deploying here'
+              : 'open ground'
+            : 'open ground';
     return `Tile ${cursor.x + 1}, ${cursor.y + 1}: ${what}`;
   }
   /**
@@ -3642,7 +3645,7 @@ export class VillageScene extends Phaser.Scene {
     if (this.model.decorationPlacement) {
       this.decorationGhost ??= this.add.image(0, 0, '__DEFAULT').setDepth(6600);
       this.styleDecoration(this.decorationGhost, this.model.decorationPlacement);
-      this.updateDecorationGhost(this.pointerScreen());
+      this.updateGhost(this.pointerScreen());
     } else {
       this.decorationGhost?.destroy();
       this.decorationGhost = undefined;
@@ -3652,7 +3655,7 @@ export class VillageScene extends Phaser.Scene {
       const d = OBSTACLES[moving.kind];
       this.obstacleGhost ??= this.add.image(0, 0, '__DEFAULT').setDepth(6600);
       this.styleObstacle(this.obstacleGhost, d);
-      this.updateObstacleGhost(this.pointerScreen());
+      this.updateGhost(this.pointerScreen());
     } else {
       this.obstacleGhost?.destroy();
       this.obstacleGhost = undefined;
@@ -4824,53 +4827,59 @@ export class VillageScene extends Phaser.Scene {
         found = entry;
     return found && villageObjects(this.model.townhallLevel).find((o) => o.id === found[0]);
   }
-  /** Places the decoration ghost on the tile under the pointer (or key cursor). */
-  private updateDecorationGhost(p: { x: number; y: number }) {
-    const kind = this.model.decorationPlacement;
-    if (!this.decorationGhost || !kind) return;
-    const point = this.cameras.main.getWorldPoint(p.x, p.y),
-      grid = this.keyCursor ?? uniso(point.x, point.y),
-      size = DECORATIONS[kind].size,
-      x = Math.floor(grid.x),
-      y = Math.floor(grid.y),
-      screen = iso(x + size / 2, y + size / 2),
-      valid = this.model.canPlaceDecoration(kind, x, y, this.model.movingDecoration ?? undefined);
-    this.styleDecoration(this.decorationGhost, kind)
-      .setPosition(screen.x, screen.y)
-      .setAlpha(0.8)
-      .setTint(valid ? 0xffffff : 0xff7272);
-    return { x, y, size, valid };
+  /** Shared snapped footprint for the ghost, its grid highlight and the HUD status. */
+  placementTarget(p = this.pointerScreen()) {
+    const m = this.model;
+    const obstacle =
+      m.movingObstacle === null ? undefined : m.obstacles.find((o) => o.id === m.movingObstacle);
+    const building = m.placement;
+    const decoration = m.decorationPlacement;
+    if (!building && !obstacle && !decoration) return undefined;
+    const cursor = this.ghostPoint ? null : this.keyCursor;
+    const grid = cursor ?? this.gridAtPointer(p);
+    const x = Math.floor(grid.x),
+      y = Math.floor(grid.y);
+    const size = building
+      ? BUILDINGS[building].size
+      : obstacle
+        ? OBSTACLES[obstacle.kind].size
+        : DECORATIONS[decoration!].size;
+    const min = building ? BUILD_MIN : 0,
+      max = building ? BUILD_MAX : MAP_SIZE;
+    let issue: 'hud' | 'edge' | 'occupied' | null = null;
+    if (!cursor && !this.pointerOverCanvas(p)) issue = 'hud';
+    else if (x < min || y < min || x + size > max || y + size > max) issue = 'edge';
+    else if (
+      !(building
+        ? m.canPlace(building, x, y, m.moving ?? undefined)
+        : obstacle
+          ? m.canPlaceObstacle(obstacle.id, x, y)
+          : m.canPlaceDecoration(decoration!, x, y, m.movingDecoration ?? undefined))
+    )
+      issue = 'occupied';
+    return { x, y, size, valid: issue === null, issue };
   }
-  /** Places a moved obstacle's ghost on the tile under the pointer (or key cursor). */
-  private updateObstacleGhost(p: { x: number; y: number }) {
-    const o = this.model.obstacles.find((v) => v.id === this.model.movingObstacle);
-    if (!this.obstacleGhost || !o) return;
-    const point = this.cameras.main.getWorldPoint(p.x, p.y),
-      grid = this.keyCursor ?? uniso(point.x, point.y),
-      size = OBSTACLES[o.kind].size,
-      x = Math.floor(grid.x),
-      y = Math.floor(grid.y),
-      screen = iso(x + size / 2, y + size / 2),
-      valid = this.model.canPlaceObstacle(o.id, x, y);
-    this.obstacleGhost
-      .setPosition(screen.x, screen.y)
-      .setAlpha(0.8)
-      .setTint(valid ? 0xffffff : 0xff7272);
-    return { x, y, size, valid };
-  }
+  /** Places the decoration or obstacle ghost on the same snapped tile as a building. */
   updateGhost(p: { x: number; y: number }) {
-    if (this.obstacleGhost) return this.updateObstacleGhost(p);
-    if (this.decorationGhost) return this.updateDecorationGhost(p);
+    const target = this.placementTarget(p);
+    if (!target) return;
+    const { x, y, size: s, valid } = target;
+    const screen = iso(x + s / 2, y + s / 2);
+    if (this.obstacleGhost && this.model.movingObstacle !== null) {
+      this.obstacleGhost
+        .setPosition(screen.x, screen.y)
+        .setAlpha(0.8)
+        .setTint(valid ? 0xffffff : 0xff7272);
+      return target;
+    }
+    if (this.decorationGhost && this.model.decorationPlacement) {
+      this.styleDecoration(this.decorationGhost, this.model.decorationPlacement)
+        .setPosition(screen.x, screen.y)
+        .setAlpha(0.8)
+        .setTint(valid ? 0xffffff : 0xff7272);
+      return target;
+    }
     if (!this.ghost || !this.model.placement) return;
-    const point = this.cameras.main.getWorldPoint(p.x, p.y),
-      grid = (this.ghostPoint ? null : this.keyCursor) ?? uniso(point.x, point.y),
-      x = Math.floor(grid.x),
-      y = Math.floor(grid.y),
-      s = BUILDINGS[this.model.placement].size,
-      screen = iso(x + s / 2, y + s / 2),
-      valid =
-        (!this.ghostPoint || this.pointerOverCanvas(p)) &&
-        this.model.canPlace(this.model.placement, x, y, this.model.moving ?? undefined);
     this.ghost.setPosition(screen.x, screen.y);
     if (this.model.placement !== 'darkdrill') this.darkDrillPresentation.preview(undefined);
     if (this.model.placement !== 'archertower') this.villageArcherTowers.preview(undefined);
@@ -4909,7 +4918,7 @@ export class VillageScene extends Phaser.Scene {
           : 0xd9ffb0
         : 0xff7272,
     );
-    return { x, y, size: s, valid };
+    return target;
   }
   /**
    * Draws one presentation frame from the current simulation state. Direct calls (tests and
