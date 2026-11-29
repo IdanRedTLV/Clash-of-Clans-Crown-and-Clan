@@ -26,6 +26,34 @@ For the original catalog, two rules define the tier columns:
 
 Applying those rules reproduces every Town Hall 1–9 value this game shipped before, so no earlier tier changed.
 
+## Progression browser
+
+The village, Army drawer, and relevant requirement links open the Town Hall
+progression browser. The current village summary shows its own next-tier Gold
+quote, duration, free builders, funding/storage and prerequisite blockers, or
+its running regular/special Town Hall job with time remaining. At Town Hall
+18, there is no next tier. View Town Hall locates the actual building without
+spending anything. A picker for the overview and each tier plus Current/Next shortcuts scroll to the
+requested section and focus its heading; Back and Close preserve their
+originating routes.
+
+Each of the eighteen cards compares the previous tier with its new **entry
+allowance** for each building (after earlier required merges), and distinguishes
+count-only changes from higher level ceilings. The base allowance is shown if
+merges also affect the count; current-village deviations are explained in the
+overview. A Town Hall 17 upgrade consumes the Eagle Artillery, and new merged
+defenses disclose their inputs rather than implying an ordinary Shop purchase.
+The incoming tier also shows costs, durations, Hero Hall gates, and mandatory
+merge requirements, as read from the same model and pinned tables.
+
+Army entries use the actual first eligible facility tier. Super Troop entries
+are separate boost requirements, using the model's required original troop
+level and research/town hall gate, not their Barracks column. Hero and pet
+changes show the caps that their facilities can reach; hero slots, Town Hall
+weapons, and Guardians have their own milestones. The guide's labels and visual
+arrangement are original Crown & Clan presentation; the retained source data
+supports the progression rules, not exact native interface parity.
+
 ## The ladder
 
 Town Hall 9 unlocks the X-Bow and Hero Hall 3; see the per-tier highlights below. Counts read _count × maximum level_.

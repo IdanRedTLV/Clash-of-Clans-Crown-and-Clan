@@ -15,7 +15,7 @@ import {
   shopPurchasePresentation,
 } from './hud-state';
 import { buildingPortrait } from './building-portrait-art';
-import { heroRosterIcon, rosterIcon } from './roster-art';
+import { heroRosterIcon, petRosterIcon, rosterIcon } from './roster-art';
 import { eternalTomeRemaining } from './eternal-tome-feedback';
 import { rageVialRemaining } from './rage-vial-feedback';
 import { siegeCargoCapacity, type SiegeCargoEntry } from '../game/siege-cargo';
@@ -205,7 +205,13 @@ import {
 } from '../game/crafted-defenses';
 import { LEGACY_ITEM } from '../game/native-hero-village';
 import { heroAbilityHeal, heroStatsFor, type NativeBattleHero } from '../game/native-heroes';
-import { BUILDING_LEVELS, requiredTownHall } from '../game/progression';
+import { requiredTownHall } from '../game/progression';
+import {
+  townHallLadder,
+  townHallOverview,
+  type TierBuildingChange,
+  type TownHallTier,
+} from './townhall-progression';
 import {
   armySpace,
   emptyArmy,
@@ -1238,6 +1244,9 @@ export class HUD {
   private liveRefs: LiveRefs | null = null;
   private infoActionMarkup = '';
   private builderMenuKey = '';
+  private progressionJump = 0;
+  private progressionOverviewKey = '';
+  private progressionLadder: TownHallTier[] | null = null;
   private safeInsets: { top: number; right: number; bottom: number; left: number } | null = null;
   private readonly fullscreen = new Fullscreen();
   private readonly hudEl: HTMLElement;
@@ -1402,6 +1411,8 @@ export class HUD {
         const t = e.target as HTMLInputElement;
         if (this.panel === 'buildings' && t.id === 'building-category')
           this.setBuildingListFilter(t);
+        if (this.panel === 'progression' && t.id === 'progression-jump')
+          this.jumpToProgressionTier(Number(t.value));
         if (t.id === 'import-file' && t.files?.[0]) void this.import(t.files[0]);
         if (t.id === 'import-replay-file' && t.files?.[0]) void this.importReplay(t.files[0]);
         if (t.id === 'replay-progress') {
@@ -1795,6 +1806,8 @@ export class HUD {
     if (previous && !this.model.battle) this.restorePanel(previous);
   }
   private show(panel: Panel, returning = false) {
+    if (panel === 'progression' && this.panel !== panel && !returning)
+      this.progressionJump = 0;
     if (panel === 'buildings' && this.panel !== panel)
       this.buildingListFilter = { query: '', category: 'All' };
     if (!returning && panel !== this.panel) {
@@ -2561,6 +2574,12 @@ export class HUD {
         break;
       case 'progression':
         this.show('progression');
+        break;
+      case 'progression-current':
+        this.jumpToProgressionTier(m.townhallLevel);
+        break;
+      case 'progression-next':
+        if (m.townhallLevel < MAX_TOWNHALL) this.jumpToProgressionTier(m.townhallLevel + 1);
         break;
       case 'hero-upgrade':
         this.heroCancelConfirm = null;
@@ -6427,32 +6446,227 @@ export class HUD {
     this.inspectedSmithHero = hero;
     return this.nativeBlacksmith(hero);
   }
+  private jumpToProgressionTier(tier: number) {
+    if (this.panel !== 'progression' || !Number.isInteger(tier) || tier < 0 || tier > MAX_TOWNHALL)
+      return;
+    const body = this.modalEl.querySelector<HTMLElement>('.progression-body');
+    if (!body) return;
+    this.progressionJump = tier;
+    const jump = this.modalEl.querySelector<HTMLSelectElement>('#progression-jump');
+    if (jump) jump.value = String(tier);
+    if (!tier) {
+      body.scrollTop = 0;
+      body.querySelector<HTMLElement>('#progression-overview-heading')?.focus({ preventScroll: true });
+      return;
+    }
+    const card = body.querySelector<HTMLElement>(`#progression-tier-${tier}`);
+    if (!card) return;
+    body.scrollTop += card.getBoundingClientRect().top - body.getBoundingClientRect().top - 6;
+    card.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+  }
+  private progressionOverview(view = townHallOverview(this.model)) {
+    const m = this.model,
+      hall = m.townhall;
+    this.progressionOverviewKey = JSON.stringify(view);
+    const next = view.next;
+    const quote = next
+      ? `<div class="progression-quote"><b>Town Hall ${next}</b><span>${resource('gold')} ${n(view.cost)} Gold</span><span>${icon('Clock3', 15)} ${time(view.seconds)}</span></div>`
+      : '<p class="progression-max">Maximum Town Hall tier reached.</p>';
+    const status =
+      view.active && hall
+        ? `<p class="progression-status" data-progression-state="running">${icon('Hammer', 16)} <span><b>${html(view.improving ? view.active : `Upgrading to Town Hall ${next}`)}</b> · <span data-upgrade="${hall.id}">${time((view.jobEnd! - m.clock) / 1000)}</span> left</span></p>${hall.upgradeStart !== undefined ? `<progress data-progression-progress max="100" value="${this.contextJobProgress(hall)}" aria-label="Town Hall job progress"></progress>` : ''}`
+        : next
+          ? `<p class="progression-status" data-progression-state="${view.blocker || view.merge ? 'blocked' : 'ready'}">${view.blocker || view.merge ? icon('LockKeyhole', 16) : icon('Check', 16)} <span>${html(view.blocker ?? view.merge ?? 'Ready to upgrade.')} ${view.blocker && view.merge ? html(view.merge) : ''} ${view.funding ? html(view.funding) : ''}</span></p><p class="progression-builder-fact">${icon('Hammer', 15)} ${view.free} ${view.free === 1 ? 'builder' : 'builders'} free</p>`
+          : '';
+    const actual = view.extra.length
+      ? `<p class="progression-actual">Your village's current merge-adjusted allowances: ${view.extra.map(({ kind, count }) => `${html(BUILDINGS[kind].name)} ${n(count)}`).join(' · ')}.</p>`
+      : '';
+    return `<div class="progression-overview-head"><img src="${hudAsset('townhall', view.level)}" alt=""><div><span class="eyebrow">YOUR VILLAGE</span><h2 id="progression-overview-heading" tabindex="-1">Current Town Hall ${view.level}</h2><p>Explore the buildings, army and abilities that each tier makes available.</p></div></div>${quote}${status}${actual}${hall ? button(`select-building:${hall.id}`, `${icon('LocateFixed', 17)} View Town Hall`, 'game-btn blue progression-locate', 'aria-label="Locate your Town Hall in the village"') : ''}`;
+  }
+  private progressionBuildingRow(change: TierBuildingChange) {
+    const { kind, before, after, merged, consumed } = change;
+    const countChanged = before.count !== after.count;
+    const capChanged = before.level !== after.level;
+    const quantity = !after.count
+      ? 'No standalone allowance'
+      : !before.count
+        ? `Unlock · Up to ${n(after.count)}`
+        : countChanged
+          ? `Allowance ${n(before.count)} → ${n(after.count)}`
+          : `Up to ${n(after.count)}`;
+    const level = after.level
+      ? before.level && capChanged
+        ? `Level cap ${before.level} → ${after.level}`
+        : `Level cap ${after.level}`
+      : '';
+    const merge = consumed
+      ? 'Consumed by the Town Hall upgrade'
+      : merged && (!before.count || before.count < after.count) && isMergedKind(kind)
+        ? `Create by merging ${mergeInputs(kind)
+            .map(
+              (input) =>
+                `${input.geared ? 'geared ' : ''}level ${input.level} ${BUILDINGS[input.kind].name}`,
+            )
+            .join(' + ')}`
+        : '';
+    const base =
+      before.baseCount !== after.baseCount &&
+      (before.baseCount !== before.count || after.baseCount !== after.count)
+        ? `Base allowance ${before.baseCount} → ${after.baseCount} before merges`
+        : '';
+    return `<span class="progression-unlock" data-progression-kind="${kind}" data-entry-count="${after.count}" data-level-cap="${after.level}" data-base-count="${after.baseCount}"><img src="${hudAsset(kind, after.level || before.level || 1)}" alt=""><span><b>${html(BUILDINGS[kind].name)}</b><small>${quantity}${level ? ` · ${level}` : ''}</small>${merge ? `<small class="progression-merge-note">${html(merge)}</small>` : ''}${base ? `<small>${base}</small>` : ''}</span></span>`;
+  }
+  private progressionTierCard(tier: TownHallTier) {
+    const m = this.model,
+      th = tier.level,
+      current = m.townhallLevel;
+    const state =
+      th === current
+        ? 'current'
+        : th < current
+          ? 'reached'
+          : th === current + 1
+            ? 'next'
+            : 'future';
+    const badge =
+      state === 'current'
+        ? 'Current tier'
+        : state === 'reached'
+          ? 'Reached'
+          : state === 'next'
+            ? m.townhall?.upgradeEnd && !m.townhall.improving
+              ? 'Upgrade in progress'
+              : 'Next tier'
+            : 'Future tier';
+    const quote =
+      th === 1
+        ? 'Starting tier'
+        : `${resource('gold')} ${n(tier.cost)} Gold · ${icon('Clock3', 13)} ${time(tier.seconds)}`;
+    const requirements = [
+      ...(tier.requiredHero
+        ? [
+            `Complete Hero Hall level ${heroUnlockHall(tier.requiredHero)} to unlock ${HERO_SOURCE[tier.requiredHero]} before advancing.`,
+          ]
+        : []),
+      ...tier.requiredMerges.map(
+        (v) => `Complete ${v.count} ${BUILDINGS[v.kind].name} ${v.count === 1 ? 'merge' : 'merges'}.`,
+      ),
+      ...tier.consumed.map(
+        (v) =>
+          `This upgrade permanently merges level ${v.level} ${BUILDINGS[v.kind].name} into the Town Hall.`,
+      ),
+    ];
+    const tile = (family: string, kind: string, name: string, src: string, detail: string) =>
+      `<span class="progression-unlock" data-progression-family="${family}" data-progression-entity="${kind}"><img src="${src}" alt=""><span><b>${html(name)}</b><small>${html(detail)}</small></span></span>`;
+    const group = (name: string, rows: string) =>
+      rows
+        ? `<section class="progression-group"><h3>${name}</h3><div class="progression-grid">${rows}</div></section>`
+        : '';
+    const buildings = tier.buildings.map((v) => this.progressionBuildingRow(v)).join('');
+    const army =
+      tier.troops
+        .filter((v) => !v.original)
+        .map((v) =>
+          tile(
+            'troop',
+            v.kind,
+            TROOPS[v.kind].name,
+            hudAsset(v.kind),
+            `Requires ${BUILDINGS[v.facility].name} ${v.level}`,
+          ),
+        )
+        .join('') +
+      tier.spells
+        .map((v) =>
+          tile(
+            'spell',
+            v.kind,
+            SPELLS[v.kind].name,
+            hudAsset(v.kind),
+            `Requires ${BUILDINGS[v.facility].name} ${v.level}`,
+          ),
+        )
+        .join('');
+    const supers = tier.troops
+      .filter((v) => v.original)
+      .map((v) =>
+        tile(
+          'super',
+          v.kind,
+          TROOPS[v.kind].name,
+          hudAsset(v.kind),
+          `Boost · Requires ${TROOPS[v.original!].name} level ${v.minimum}`,
+        ),
+      )
+      .join('');
+    const heroes = tier.heroes
+      .map((v) =>
+        tile(
+          'hero',
+          v.kind,
+          HERO_SOURCE[v.kind],
+          heroRosterIcon(v.kind),
+          v.before
+            ? `Level cap ${v.before} → ${v.after}`
+            : `Unlock · Hero Hall ${v.hall} · Level cap ${v.after}`,
+        ),
+      )
+      .join('');
+    const pets = tier.pets
+      .map((v) =>
+        tile(
+          'pet',
+          v.kind,
+          PET_DISPLAY[v.kind],
+          petRosterIcon(v.kind),
+          v.before
+            ? `Level cap ${v.before} → ${v.after}`
+            : `Unlock · Pet House ${v.house} · Level cap ${v.after}`,
+        ),
+      )
+      .join('');
+    const milestones = [
+      ...(tier.slotsAfter > tier.slotsBefore
+        ? [
+            `${tier.slotsAfter} hero ${tier.slotsAfter === 1 ? 'slot' : 'slots'} with the upgraded Hero Hall`,
+          ]
+        : []),
+      ...(tier.weaponLevels && tier.weaponChanged
+        ? [
+            `${th === 17 ? 'Inferno Artillery' : 'Town Hall defense'} · Weapon level cap ${tier.weaponLevels}`,
+          ]
+        : []),
+      ...(tier.guardians ? ['Choose a Town Hall Guardian: Longshot, Smasher or Logger'] : []),
+    ];
+    return `<article id="progression-tier-${th}" class="progression-tier ${state === 'current' ? 'current' : ''}" data-tier="${th}" data-tier-state="${state}" aria-labelledby="progression-heading-${th}"><header class="progression-tier-head"><img src="${hudAsset('townhall', th)}" alt=""><div><span class="progression-tier-badge">${badge}</span><h2 id="progression-heading-${th}" tabindex="-1">Town Hall ${th}${state === 'current' ? ' · Current' : ''}</h2><p>${quote}</p></div></header>${requirements.length ? `<section class="progression-requirements"><h3>Before upgrading</h3><ul>${requirements.map((r) => `<li>${html(r)}</li>`).join('')}</ul></section>` : ''}${milestones.length ? `<section class="progression-milestones"><h3>New abilities</h3><ul>${milestones.map((v) => `<li>${html(v)}</li>`).join('')}</ul></section>` : ''}${group('Buildings and limits', buildings)}${group('Army unlocks', army)}${group('Super Troop boosts', supers)}${group('Hero progression', heroes)}${group('Pet progression', pets)}</article>`;
+  }
   private progression() {
-    const m = this.model;
-    return `<div class="modal-body progression-body"><p>Current Town Hall: <b>${m.townhallLevel}</b>. Upgrade your Town Hall to unlock buildings and raise their level limits.</p>${Array.from(
-      { length: MAX_TOWNHALL },
-      (_, i) => {
-        const th = i + 1;
-        const changed = (Object.keys(BUILDINGS) as BuildingKind[]).filter(
-          (k) => k !== 'townhall' && BUILDING_LEVELS[k][i] > (BUILDING_LEVELS[k][i - 1] ?? 0),
-        );
-        const armyUnlocks = [
-          ...TROOP_ORDER.filter(
-            (k) => requiredTownHall(troopFacility(k), TROOP_UNLOCK[k]) === th,
-          ).map(
-            (k) =>
-              `<span class="progression-unlock"><img src="${hudAsset(k)}" alt=""><span>${TROOPS[k].name}<small>${BUILDINGS[troopFacility(k)].name} ${TROOP_UNLOCK[k]}</small></span></span>`,
-          ),
-          ...SPELL_ORDER.filter(
-            (k) => requiredTownHall(spellFactory(k), SPELL_UNLOCK[k]) === th,
-          ).map(
-            (k) =>
-              `<span class="progression-unlock"><img src="${hudAsset(k)}" alt=""><span>${SPELLS[k].name}<small>${spellUnlockLabel(k)}</small></span></span>`,
-          ),
-        ].join('');
-        return `<article class="progression-tier ${th === m.townhallLevel ? 'current' : ''}"><h2>Town Hall ${th}${th === m.townhallLevel ? ' · Current' : ''}</h2><div>${changed.map((k) => `<span class="progression-unlock"><img src="${hudAsset(k, BUILDING_LEVELS[k][i])}" alt=""><span>${BUILDINGS[k].name}<small>${(BUILDING_LEVELS[k][i - 1] ?? 0) === 0 ? 'Unlock · ' : ''}Level ${BUILDING_LEVELS[k][i]}</small></span></span>`).join('')}${armyUnlocks}</div></article>`;
-      },
-    ).join('')}</div>`;
+    const m = this.model,
+      current = m.townhallLevel;
+    this.progressionLadder ??= townHallLadder(m);
+    return `<div class="progression-nav"><label for="progression-jump"><span>Jump to</span><select id="progression-jump"><option value="0" ${this.progressionJump === 0 ? 'selected' : ''}>Village overview</option>${Array.from({ length: MAX_TOWNHALL }, (_, i) => `<option value="${i + 1}" ${this.progressionJump === i + 1 ? 'selected' : ''}>Town Hall ${i + 1}${i + 1 === current ? ' (current)' : ''}</option>`).join('')}</select></label>${button('progression-current', `${icon('LocateFixed', 16)} Current`, 'game-btn blue', `aria-label="Jump to current Town Hall ${current}"`)}${button('progression-next', `Next ${icon('ChevronRight', 16)}`, 'game-btn stone', `aria-label="${current < MAX_TOWNHALL ? `Jump to Town Hall ${current + 1}` : 'No next Town Hall tier'}" ${current >= MAX_TOWNHALL ? 'disabled' : ''}`)}</div><div class="modal-body progression-body"><section class="progression-overview" data-progression-overview>${this.progressionOverview()}</section><p class="progression-guide-note">Building limits are the entry allowances for each tier after earlier required merges. New merges can reduce the standalone limits. Army and hero unlocks still require their indicated facilities.</p>${this.progressionLadder.map((tier) => this.progressionTierCard(tier)).join('')}</div>`;
+  }
+  private updateProgressionOverview() {
+    const el = this.modalEl.querySelector<HTMLElement>('[data-progression-overview]');
+    if (!el) return false;
+    const view = townHallOverview(this.model),
+      key = JSON.stringify(view);
+    if (key !== this.progressionOverviewKey) {
+      const focused = el.contains(document.activeElement),
+        mark = focused ? focusMark(document.activeElement) : null;
+      el.innerHTML = this.progressionOverview(view);
+      restoreFocusMark(mark);
+      if (focused && !el.contains(document.activeElement))
+        this.modalEl
+          .querySelector<HTMLElement>('[data-action="close"]')
+          ?.focus({ preventScroll: true });
+      return true;
+    }
+    const progress = el.querySelector<HTMLProgressElement>('[data-progression-progress]');
+    const hall = this.model.townhall;
+    if (progress && hall && progress.value !== this.contextJobProgress(hall))
+      progress.value = this.contextJobProgress(hall);
+    return false;
   }
   /** Army catalog search and filters; kept while the drawer is closed and reopened. */
   /** Last selected building in each Builder menu group, keyed by kind and level. */
@@ -8310,6 +8524,8 @@ export class HUD {
     const m = this.model;
     this.audio.musicScene(musicScene(m.battle));
     let refs = (this.liveRefs ??= this.collectLiveRefs());
+    if (this.panel === 'progression' && this.updateProgressionOverview())
+      refs = this.liveRefs = this.collectLiveRefs();
     if (this.panel === 'builders' && this.updateBuilderMenu())
       refs = this.liveRefs = this.collectLiveRefs();
     if (this.panel === 'info') {

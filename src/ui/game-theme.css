@@ -2614,3 +2614,349 @@
     margin-top: 9px;
   }
 }
+
+/* Town Hall ladder: readable tier navigation, actual village state and catalog entry limits. */
+.modal[data-panel='progression'] .modal-header > div:first-child {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 440px) {
+  .modal[data-panel='progression'] .modal-header:has(.panel-back-btn) h1 {
+    font-size: 22px;
+  }
+}
+.modal[data-panel='progression'] .modal-header :is(.close-btn, .panel-back-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  margin-left: 0;
+  flex: 0 0 44px;
+}
+.progression-nav {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: end;
+  flex: 0 0 auto;
+  padding: 8px 14px;
+  border-bottom: 1px solid #cbb991;
+  background: #f4e9cb;
+}
+.progression-nav label {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  color: #665334;
+  font-size: 11px;
+  font-weight: 700;
+}
+.progression-nav select {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: #fff9eb;
+  border: 1px solid #bfa87b;
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+.progression-nav .game-btn {
+  min-height: 44px;
+  gap: 4px;
+  padding: 7px 9px;
+  white-space: normal;
+}
+.progression-body {
+  color: var(--ink);
+  min-height: 0;
+  scroll-padding: 6px;
+  touch-action: pan-y;
+  padding: 13px 16px 18px;
+}
+.progression-overview {
+  border: 2px solid #a4b88c;
+  background: #fcf7e6;
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 9px;
+}
+.progression-overview-head {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+.progression-overview-head img {
+  width: 74px;
+  height: 72px;
+  object-fit: contain;
+}
+.progression-overview-head .eyebrow {
+  color: #6b5735;
+  text-shadow: none;
+  font-size: 10px;
+}
+.progression-overview h2 {
+  margin: 2px 0 5px;
+  font: 21px var(--heading);
+}
+.progression-overview p {
+  font-size: 12px;
+  line-height: 1.4;
+  margin: 0;
+}
+.progression-quote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 12px;
+  padding: 8px 0;
+  border-top: 1px solid #d4c7a2;
+  border-bottom: 1px solid #d4c7a2;
+  font-size: 13px;
+}
+.progression-quote span {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 600;
+}
+.progression-status {
+  display: flex;
+  gap: 6px;
+  align-items: start;
+  color: #3d7034;
+  font-weight: 700;
+}
+.progression-status[data-progression-state='blocked'] {
+  color: #8a4c2a;
+}
+.progression-status svg {
+  flex: none;
+}
+.progression-builder-fact {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #65563d;
+}
+.progression-actual {
+  padding: 7px;
+  background: #f1e6ca;
+  border-radius: 8px;
+}
+.progression-overview progress {
+  width: 100%;
+  height: 8px;
+  accent-color: #487b35;
+}
+.progression-locate {
+  min-height: 44px;
+  width: 100%;
+}
+.progression-guide-note {
+  color: #66583e;
+  font-size: 12px;
+  line-height: 1.4;
+  margin: 11px 0;
+}
+.progression-tier {
+  padding: 13px;
+  margin: 10px 0;
+  background: #fdf8ea;
+  border: 1px solid #cbb991;
+  border-radius: 11px;
+}
+.progression-tier.current {
+  border: 2px solid #75975a;
+}
+.progression-tier-head {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #d9caa6;
+}
+.progression-tier-head img {
+  width: 62px;
+  height: 60px;
+  object-fit: contain;
+}
+.progression-tier-head h2 {
+  margin: 2px 0 5px;
+  font-size: 21px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.progression-tier-head h2:focus-visible,
+#progression-overview-heading:focus-visible {
+  outline: 2px solid #527a3e;
+  outline-offset: 3px;
+}
+.progression-tier-badge {
+  color: #75613d;
+  font-weight: 700;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+}
+.progression-tier[data-tier-state='current'] .progression-tier-badge {
+  color: #3a6b31;
+}
+.progression-tier[data-tier-state='next'] .progression-tier-badge {
+  color: #7f4b21;
+}
+.progression-tier-head p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #655439;
+  font-weight: 700;
+  margin: 0;
+}
+.progression-group h3,
+.progression-milestones h3,
+.progression-requirements h3 {
+  font-size: 13px;
+  font-weight: 800;
+  color: #594a31;
+  margin: 11px 0 7px;
+}
+.progression-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.progression-grid .progression-unlock {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px;
+  border: 1px solid #e3d6b7;
+  border-radius: 8px;
+  background: #fffbee;
+}
+.progression-grid .progression-unlock img {
+  width: 40px;
+  height: 42px;
+  flex: 0 0 40px;
+  object-fit: contain;
+}
+.progression-grid .progression-unlock > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.progression-grid .progression-unlock b {
+  display: block;
+  font-size: 13px;
+}
+.progression-grid .progression-unlock small {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #6d5d43;
+  font-weight: 600;
+}
+.progression-grid .progression-merge-note {
+  color: #81502d;
+}
+.progression-requirements,
+.progression-milestones {
+  background: #f1e5c7;
+  padding: 6px 9px;
+  margin: 9px 0;
+  border-radius: 8px;
+}
+.progression-requirements h3,
+.progression-milestones h3 {
+  margin: 2px 0 5px;
+}
+.progression-requirements ul,
+.progression-milestones ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.progression-requirements li + li,
+.progression-milestones li + li {
+  margin-top: 4px;
+}
+@media (max-width: 700px) {
+  .progression-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 440px) {
+  .progression-nav {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: 6px 9px;
+    gap: 5px;
+  }
+  .progression-nav label {
+    grid-column: 1/-1;
+  }
+  .progression-nav .game-btn {
+    font-size: 12px;
+  }
+  .progression-body {
+    padding: 9px;
+  }
+  .progression-overview-head {
+    grid-template-columns: 60px minmax(0, 1fr);
+  }
+  .progression-overview-head img {
+    width: 60px;
+    height: 64px;
+  }
+  .progression-tier {
+    padding: 9px;
+  }
+  .progression-grid {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  .progression-grid .progression-unlock img {
+    width: 36px;
+    flex-basis: 36px;
+    height: 38px;
+  }
+}
+@media (max-height: 420px) and (min-aspect-ratio: 4/3) {
+  .modal[data-panel='progression'] .modal-header {
+    padding: 5px 10px;
+  }
+  .modal[data-panel='progression'] .modal-header h1 {
+    font-size: 21px;
+    margin: 1px 0;
+  }
+  .modal[data-panel='progression'] .modal-header p {
+    font-size: 11px;
+    max-width: none;
+  }
+  .progression-nav {
+    padding: 4px 9px;
+    gap: 6px;
+  }
+  .progression-nav label {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 5px;
+  }
+  .progression-nav .game-btn {
+    font-size: 12px;
+  }
+  .progression-body {
+    padding: 7px 10px;
+  }
+}

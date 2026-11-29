@@ -28,7 +28,7 @@ unverified native screen is described as an exact match.
 | 09 | Buildings list | Complete |
 | 10 | Building details | Complete |
 | 11 | Builders | Complete |
-| 12 | Town Hall progression | Pending |
+| 12 | Town Hall progression | Complete |
 | 13 | Laboratory | Pending |
 | 14 | Troop details | Pending |
 | 15 | Spell details | Pending |
@@ -655,3 +655,57 @@ Exact native visual and text parity remains unverified.
 Commit: `Refine builder job queue and upgrade suggestions`.
 
 **Next:** 12 — Town Hall progression.
+
+
+### 12 — Town Hall progression
+
+The earlier guide opened the same long list at Town Hall 1 regardless of the
+player's tier, omitted changes that affected only building counts, and treated
+Super Troops' Barracks data as ordinary permanent troop unlocks. It now has a
+current-village overview, an 18-tier picker, Current and Next shortcuts, and a
+View Town Hall route that selects the live building. The current upgrade quote
+and actual builder, funding/storage, Hero Hall and merge blockers are separate
+from historical/future catalog facts. A regular or special running Town Hall
+job shows its real name, timer and progress, and the max tier does not offer
+another jump forward. Passive updates change the overview without disturbing
+the tier picker or scroll position.
+
+- All 18 cards compare both counts and level ceilings using the model's entry
+  allowances after earlier mandatory merges. New merged defenses explain
+  their inputs and the Town Hall 17 card records consumption of Eagle
+  Artillery. Current-village merge adjustments are distinguished from the
+  hypothetical tier limits. Each incoming tier shows the previous level's
+  Gold quote, duration and applicable Hero Hall/mandatory merge requirements.
+- Normal troop, siege and spell gates use their actual facilities. Super
+  Troop boosts are separate and disclose their base troop research requirement.
+  Hero and pet unlocks/level caps, hero slots, Town Hall weapon and Guardian
+  milestones are sourced from their model readers. All names, prices,
+  requirements and existing portraits are presented in Crown & Clan's
+  authored interface rather than adding unverified native wording.
+- Header Close and Back and all new navigation controls are at least 44 pixels.
+  The compact toolbar stays reachable while tier cards scroll; mobile cards
+  wrap the full names and limits. The selector reaches each heading and
+  focuses it. Closing from the Army, Laboratory and Town Hall controls
+  preserves their established return paths. Portrait and landscape cutouts
+  are checked, including Back with two header controls.
+
+**Verified:** the model tests compare all 50 building families at every one
+of 18 tiers against the actual entry merge adjustments, costs, durations,
+army, hero/pet and prerequisite gates. The baseline and final sweep covered
+15 presentations (three current tiers and five viewports), 270 tier cards,
+and 8,910 final row observations (7,560 before). Sixteen unique count-only
+changes formerly omitted and 17 premature Super Troop unlocks formerly
+shown are corrected: 240 missing-change and 255 premature-unlock observations
+fell to zero. All 75 final control observations fit and were reachable, with
+no small targets or row overflow; all 482 distinct referenced portrait paths
+exist. The previous 15 undersized Close observations
+are gone. All 18 tier destinations and the overview, direct current/next/locate actions,
+return routes, live quote/job states, and two safe-area cases are exercised.
+Nine distinct browser cases, 24 focused unit tests, TypeScript and documentation links passed.
+Screenshots and audit evidence are in `output/ui-page-iterations/12-progression/`.
+No new assets or gameplay/purchase rules were introduced; the production
+build was not rerun. Exact native visual and text parity remains unverified.
+
+Commit: `Refine Town Hall progression guide and tier navigation`.
+
+**Next:** 13 — Laboratory.
