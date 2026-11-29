@@ -48,7 +48,7 @@ unverified native screen is described as an exact match.
 | 29 | Epic Equipment | Complete |
 | 30 | Treasury | Complete |
 | 31 | Treasure purchase confirmation | Complete |
-| 32 | Resource shortfall confirmation | Pending |
+| 32 | Resource shortfall confirmation | Complete |
 | 33 | Achievements / Star Bonus | Pending |
 | 34 | Starter Pass | Pending |
 | 35 | Campaign | Pending |
@@ -1724,3 +1724,63 @@ visual and full-text parity remain unverified; the production build was not reru
 Commit: `Refine Treasure confirmation quotes, stale review and Shop return`.
 
 **Next:** 32 — Resource shortfall confirmation.
+
+
+### 32 — Resource shortfall confirmation
+
+The retained [Gem purchases data](GEM-PURCHASES.md) supplies the three
+resource price curves, storage rule and the existing shortfall prompt. The
+same offer serves all fifteen existing model routes: Shop building and
+decoration placement, obstacle clearing, building and wall upgrades, gear-up,
+Laboratory research, defense merge, Crafted Defense module, Guardian,
+supercharge and Town Hall weapon upgrades, Super Troop boost, non-King hero
+upgrade and pet research. The King retains the resource-only gate documented
+in iteration 21; no separate gem purchase for him was introduced.
+
+- The dialog identifies the refused action and its whole price, current
+  resources, maximum storage, missing resources, gem cost, current wallet
+  and projected remaining gems. The explicit original request identity is
+  retained. No selection, insufficient gems, fully funded without gems,
+  changed amount or price, storage loss, a changed/occupied job and battle
+  restrictions have distinct feedback. The existing retained source wording
+  is kept for the ordinary shortfall and insufficient-gem prompts; additional
+  labels, status text and comparison layout are authored.
+- Both the quote and the eligibility of the original action update while
+  the dialog is open. An edited quote must be explicitly accepted before
+  payment, even if the changed amount costs the same number of gems. The
+  acceptance and payment commands each recheck the displayed terms; stale
+  clicks cannot debit an unreviewed amount. If the resources are now
+  sufficient, continuing spends zero gems. If the original action becomes
+  unavailable the payment control becomes a separate Return to review action
+  that cannot purchase even if eligibility recovers before dispatch.
+  Every route has a pre-payment identity/eligibility check, in addition to
+  checking storage and wallet. Explicit re-review is the local UX decision,
+  not a documented native-client rule.
+- Cancel, Close and Escape leave both currencies and the original job
+  unchanged, restoring the corresponding Shop, contextual selection or
+  source panel and focus. Success starts the exact requested action only
+  once; a Shop purchase instead holds the selected item for placement, with
+  its resource cost still available until actually placed. The footer keeps
+  both choices reachable while the detailed comparison scrolls. Resource
+  fractions, when present, are displayed rather than silently floored.
+
+**Verified:** 253 states × five viewport sizes (1,265 before/after
+presentations), 3,785 baseline and 3,790 final control observations. All 1,265
+undersized Close controls were corrected, with no final sizing, hit-target or
+horizontal overflow failures. The 225 focused unit tests cover all 15
+existing routes (decline, confirm once and invalidate), changed and unchanged
+price thresholds, all currencies, insufficient/exact wallet, paid and
+zero-gem continuation, changed action identity, storage loss and battle
+refusal, alongside the existing gem, merge, Crafting Station, Hero Hall and
+Pet House tests. Focused Chromium browser cases exercise the Shop, research,
+Dark Elixir, live update, stale action/acceptance dispatch, zero-gem review,
+return focus and five-size touch layout, plus existing source-route
+regressions. All 25 distinct focused Chromium cases passed across the two
+regression runs (14 in the final route/race run). Strict/test typechecking
+and Markdown links passed. Evidence is in
+`output/ui-page-iterations/32-shortfall/`. Exact original-client visual
+and full-text parity remain unverified; the production build was not rerun.
+
+Commit: `Refine resource shortfall review and transactional eligibility`.
+
+**Next:** 33 — Achievements / Star Bonus.

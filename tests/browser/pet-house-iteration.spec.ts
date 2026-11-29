@@ -415,7 +415,7 @@ test('research offers update live, return after cancel or payment, and reject st
     const { model: m } = window.__game;
     m.state.pets.research = { kind: 'owl', start: m.clock, end: m.clock + 600000 };
   });
-  await offer.locator('[data-action="shortfall-buy"]').tap();
+  await offer.locator('[data-shortfall-primary]').tap();
   await expect(house(page)).toBeVisible();
   expect(await page.evaluate(() => window.__game.model.state.gems)).toBe(q.gems);
   await expect(card).toContainText('Electro Owl is already researching');

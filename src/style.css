@@ -13559,3 +13559,194 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   flex-wrap: wrap;
   gap: 3px;
 }
+
+/* Missing-resource review: the refused action, live terms and an always-visible decision row. */
+.modal[data-panel='shortfall'] {
+  width: 520px;
+}
+.modal[data-panel='shortfall'] .modal-header > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='shortfall'] .close-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.shortfall-review-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.shortfall-scroll {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-height: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shortfall-scroll h2,
+.shortfall-scroll h3,
+.shortfall-scroll p {
+  margin: 0;
+}
+.shortfall-heading {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.shortfall-heading > span {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  background: #e5d8b7;
+  border-radius: 10px;
+}
+.shortfall-heading .resource-icon {
+  width: 30px;
+  height: 30px;
+}
+.shortfall-heading h2 {
+  color: #51432d;
+  font-size: 17px;
+  margin-bottom: 4px;
+}
+.shortfall-scroll .confirm-line {
+  display: block;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.shortfall-facts,
+.shortfall-wallet dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+.shortfall-facts > div,
+.shortfall-wallet {
+  background: #f5edd8;
+  border: 1px solid #cdbd95;
+  border-radius: 8px;
+  padding: 8px;
+  min-width: 0;
+}
+.shortfall-facts .shortfall-needed {
+  background: #f0dec1;
+  border-color: #cda878;
+  color: #814725;
+}
+.shortfall-scroll dt {
+  font-size: 12px;
+  color: #655438;
+}
+.shortfall-scroll dd {
+  font-size: 16px;
+  font-weight: 750;
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+}
+.shortfall-wallet h3 {
+  font-size: 14px;
+  margin-bottom: 7px;
+}
+.shortfall-wallet dl {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.shortfall-wallet dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  font-size: 14px;
+}
+.shortfall-wallet dd .mini-gem,
+.shortfall-wallet dd .resource-icon {
+  width: 18px;
+  height: 18px;
+}
+.shortfall-changed {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  background: #f4e0c2;
+  border: 1px solid #cda878;
+  border-radius: 8px;
+  color: #824724;
+  font-size: 12px;
+}
+.shortfall-note,
+.shortfall-changed p {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.shortfall-note {
+  color: #655438;
+}
+.shortfall-review-body:is(
+    [data-shortfall-state='invalid'],
+    [data-shortfall-state='gems'],
+    [data-shortfall-state='changed']
+  )
+  .shortfall-note {
+  color: #884627;
+}
+.shortfall-review-body [hidden] {
+  display: none !important;
+}
+.shortfall-footer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 0;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.shortfall-review-body .shortfall-footer > button {
+  min-height: 46px;
+  min-width: 44px;
+  max-width: none;
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.shortfall-footer > button:only-child {
+  grid-column: 1/-1;
+}
+@media (max-width: 380px) {
+  .modal[data-panel='shortfall'] .modal-header h1 {
+    font-size: 23px;
+    line-height: 1.1;
+  }
+  .shortfall-scroll {
+    padding: 12px;
+    gap: 8px;
+  }
+  .shortfall-facts > div,
+  .shortfall-wallet {
+    padding: 7px;
+  }
+  .shortfall-scroll dd {
+    font-size: 14px;
+  }
+  .shortfall-footer {
+    padding: 8px 10px;
+  }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .modal[data-panel='shortfall'] .modal-header {
+    padding-block: 3px;
+  }
+  .modal[data-panel='shortfall'] .modal-header p {
+    display: none;
+  }
+  .shortfall-footer {
+    padding: 4px 10px;
+  }
+}

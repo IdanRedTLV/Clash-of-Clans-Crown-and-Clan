@@ -353,7 +353,7 @@ test('live quote and gem offer preserve hero identity and reject a stale payment
     const { model: m } = window.__game;
     m.heroProgress('warden').level = 2;
   });
-  await offer.locator('[data-action="shortfall-buy"]').tap();
+  await offer.locator('[data-shortfall-primary]').tap();
   await expect(hall(page)).toBeVisible();
   expect(await page.evaluate(() => window.__game.model.state.gems)).toBe(quote.gems);
   expect(

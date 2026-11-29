@@ -181,7 +181,7 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
           resource: 'gold',
           cost: m.state.gold + 100,
           retry: () => {},
-          recheck: () => true,
+          recheck: () => null,
         };
       if (panel === 'merge-confirm') {
         const { inputs } = m.mergeCandidates('ricochetcannon');

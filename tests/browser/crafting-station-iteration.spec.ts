@@ -225,7 +225,7 @@ test('all nine resource review buttons, exact charges, cancel, stale and blocked
     const { model: m } = window.__game;
     m.state.buildings = m.state.buildings.filter((b) => b.kind !== 'builder');
   });
-  await offer.locator('[data-action="shortfall-buy"]').tap();
+  await offer.locator('[data-shortfall-primary]').tap();
   await expect(row(page, 'candle', 0)).toHaveAttribute('data-craft-state', 'builders');
   expect(
     await page.evaluate(() => ({

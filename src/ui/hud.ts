@@ -109,6 +109,7 @@ import { TRADER_GEM_TOWN_HALL, TRADER_TOWN_HALL, traderWeek } from '../game/trad
 import { traderDealView, weeklyCountdown, weeklyDealsView, weeklyResetDate } from './weekly-deals';
 import { GEM_TEXTS, TREASURE_PACKS, type GemResource } from '../game/gem-costs';
 import { reviewTreasure, treasureReviewView, type TreasureReview } from './treasure-review';
+import { reviewShortfall, shortfallReviewView, shortfallNumber } from './shortfall-review';
 import {
   BUILDER_MENU_TEXTS,
   builderMenu,
@@ -1258,6 +1259,8 @@ export class HUD {
   private drawerBefore: { panel: Drawer; left: number; top: number } | null = null;
   private panelTrail: PanelReturn[] = [];
   private shortfallReturn?: PanelReturn;
+  private shortfallReview: ReturnType<typeof reviewShortfall> = null;
+  private shortfallCandidate: ReturnType<typeof reviewShortfall> = null;
   private actionSource: HTMLElement | null = null;
   private dragging = false;
   private cancelDrawerDrag: (() => void) | null = null;
@@ -1886,7 +1889,8 @@ export class HUD {
     if (previous && !this.model.battle) this.restorePanel(previous);
   }
   private show(panel: Panel, returning = false) {
-    if (panel === 'treasury' && this.panel !== panel && !returning) this.treasuryReceipt = undefined;
+    if (panel === 'treasury' && this.panel !== panel && !returning)
+      this.treasuryReceipt = undefined;
     if (panel === 'progression' && this.panel !== panel && !returning) this.progressionJump = 0;
     if (panel === 'research' && this.panel !== panel && !returning)
       this.researchFilter = { open: false, query: '', family: 'all' };
@@ -1926,16 +1930,22 @@ export class HUD {
       !this.model.battle
         ? this.capturePanel(this.panel)
         : undefined;
+    // Capture the displayed terms before the dialog can receive another model tick.
+    this.shortfallReview = panel === 'shortfall' ? reviewShortfall(this.model) : null;
+    this.shortfallCandidate = null;
     // Another panel replaces an unanswered gem offer.
     if (panel !== 'shortfall') this.model.shortfall = null;
     // A direct contextual route (including a resource offer) must return to
     // the same selected building or wall group. No placement is in progress
     // when this card supplies the launcher, so cancellation is unnecessary.
     const fromBuildingContext = !!(
-      this.actionSource?.closest('.selected-building, .wall-context, .obstacle-context:not(.decoration-context)') &&
+      this.actionSource?.closest(
+        '.selected-building, .wall-context, .obstacle-context:not(.decoration-context)',
+      ) &&
       this.contextEl.contains(this.actionSource) &&
       this.model.selected !== null &&
-      !this.model.placement && !this.model.wallMove
+      !this.model.placement &&
+      !this.model.wallMove
     );
     const preserveSelection =
       returning ||
@@ -1975,6 +1985,7 @@ export class HUD {
   }
   private closePanel() {
     const closingBuildings = this.panel === 'buildings';
+    const closingShortfall = this.panel === 'shortfall';
     const treasureReturn = this.panel === 'treasure' ? this.treasureConfirm : null;
     if (this.panel === 'merge-confirm' && this.pendingMerge) {
       this.cancelMergePreview();
@@ -1995,6 +2006,8 @@ export class HUD {
     if (this.panel === 'shortfall') {
       const previous = this.shortfallReturn;
       this.shortfallReturn = undefined;
+      this.shortfallReview = null;
+      this.shortfallCandidate = null;
       this.model.dismissShortfall();
       if (
         previous &&
@@ -2037,6 +2050,22 @@ export class HUD {
           this.modalEl
             .querySelector<HTMLElement>('[data-action="merge-cancel"]')
             ?.focus({ preventScroll: true });
+        if (
+          previous.panel === 'research' &&
+          previous.focus?.action?.startsWith('research-start:') &&
+          !this.modalEl.querySelector(`[data-action="${previous.focus.action}"]:enabled`)
+        ) {
+          (
+            this.modalEl.querySelector<HTMLElement>('[data-action="research-finish"]:enabled') ??
+            this.modalEl.querySelector<HTMLElement>('.modal-header [data-action="close"]')
+          )?.focus();
+        }
+        if (previous.panel === 'info' && !this.modalEl.contains(document.activeElement)) {
+          (
+            this.modalEl.querySelector<HTMLElement>('.info-action-content button:enabled') ??
+            this.modalEl.querySelector<HTMLElement>('.modal-header [data-action="close"]')
+          )?.focus();
+        }
         return;
       }
     }
@@ -2059,6 +2088,15 @@ export class HUD {
     }
     this.restoreFocus();
     if (treasureReturn && this.drawerPanel === 'shop') this.focusTreasureReturn(treasureReturn);
+    if (
+      closingShortfall &&
+      (!document.activeElement?.isConnected || document.activeElement === document.body)
+    )
+      (
+        this.drawerEl.querySelector<HTMLElement>('.drawer-head h2') ??
+        this.contextEl.querySelector<HTMLElement>('[data-action="info"]') ??
+        document.getElementById('game')
+      )?.focus({ preventScroll: true });
     if (
       closingBuildings &&
       (!document.activeElement?.isConnected || document.activeElement === document.body)
@@ -2460,18 +2498,48 @@ export class HUD {
         }
         break;
       }
+      case 'shortfall-review': {
+        const reviewed = this.shortfallReview;
+        if (this.panel !== 'shortfall' || !reviewed) break;
+        const view = shortfallReviewView(m, reviewed);
+        const candidate = this.shortfallCandidate;
+        if (
+          view?.canReview &&
+          candidate &&
+          candidate.request === m.shortfall &&
+          candidate.missing === view.offer.missing &&
+          candidate.gems === view.offer.gems
+        )
+          this.shortfallReview = candidate;
+        this.render();
+        this.focusShortfallAction();
+        break;
+      }
+      case 'shortfall-return':
+        if (this.panel === 'shortfall') this.closePanel();
+        break;
       case 'shortfall-buy': {
+        const reviewed = this.shortfallReview;
+        if (this.panel !== 'shortfall' || !reviewed) break;
         const mergeReview = this.shortfallReturn?.panel === 'merge-confirm' && this.pendingMerge;
-        const bought = m.buyShortfall();
+        const view = shortfallReviewView(m, reviewed);
+        const bought = m.buyShortfall(reviewed);
         if (bought && mergeReview) {
           this.finishMergeReview();
           break;
         }
+        if (!bought && view && !view.issue && m.shortfall) {
+          // A stale quote or wallet change must not make an unreviewed payment.
+          this.render();
+          this.focusShortfallAction();
+          break;
+        }
         this.closePanel();
-        // A bought building or decoration is in hand: the village needs to be clear to place it.
+        // A funded building or decoration is in hand; leave the map clear to place it.
         if (bought && (m.placement || m.decorationPlacement)) {
           this.drawerPanel = null;
           this.render();
+          document.getElementById('game')?.focus({ preventScroll: true });
         }
         if (bought) this.audio.play('build');
         break;
@@ -4759,6 +4827,12 @@ export class HUD {
         this.modalEl
           .querySelector<HTMLElement>('[data-action="merge-cancel"]')
           ?.focus({ preventScroll: true });
+      if (
+        this.panel === 'shortfall' &&
+        active.hasAttribute('data-shortfall-primary') &&
+        !this.modalEl.contains(document.activeElement)
+      )
+        this.focusShortfallAction();
       if (this.panel === 'buildings' && document.activeElement?.matches('.building-list-item'))
         document.activeElement.scrollIntoView({ block: 'nearest' });
       if (this.panel === 'builders' && active.closest('.builder-menu')) {
@@ -7014,17 +7088,116 @@ export class HUD {
     return `<div class="modal-body confirm-body shortfall-body treasure-confirm-body" data-treasure-state="${view.state}"><section class="treasure-pack-heading"><span>${resource(p.resource)}</span><div><h2 tabindex="-1" data-treasure-heading>${html(view.pack.name)}</h2><p class="confirm-line" data-treasure-line>${html(this.treasureLine(view))}</p></div></section><section class="treasure-storage-quote"><h3>Village storage</h3><dl class="treasure-facts"><div><dt>Current ${view.name}</dt><dd data-treasure-stored>${n(view.stored)}</dd></div><div><dt>Capacity</dt><dd data-treasure-capacity>${n(view.capacity)}</dd></div><div><dt>Available room</dt><dd data-treasure-room>${n(view.room)}</dd></div><div><dt>Pack adds</dt><dd data-treasure-amount>${n(view.quote.amount)}</dd></div></dl><div class="treasure-meters" data-treasure-meters ${view.capacity ? '' : 'hidden'}><div><label>Before purchase</label><progress data-treasure-before-meter max="${Math.max(1, view.capacity)}" value="${Math.min(view.stored, view.capacity)}" aria-label="Storage before purchase"></progress></div><div><label>After purchase <b data-treasure-after>${view.quote.amount ? n(view.afterStored) : '—'}</b></label><progress data-treasure-after-meter ${view.quote.amount ? '' : 'hidden'} max="${Math.max(1, view.capacity)}" value="${Math.min(view.afterStored, view.capacity)}" aria-label="Storage after purchase"></progress></div></div></section><section class="treasure-gem-quote"><h3>Gem wallet</h3><div class="gem-balance treasure-wallet-current"><small>You have</small><b>${gem} <span data-treasure-wallet>${n(view.wallet)}</span> gems</b></div><p><small>After purchase</small><b><span data-treasure-after-gems>${view.quote.amount && view.afterGems >= 0 ? n(view.afterGems) : '—'}</span> gems</b></p></section><div class="treasure-changed" data-treasure-changed ${view.changed ? '' : 'hidden'}><b>Quote updated</b><p data-treasure-change>${html(this.treasureChangeText(view))}</p></div><p class="treasure-quote-note" data-treasure-note>${html(this.treasureNote(view))}</p><div class="treasure-review-action" data-treasure-review-action>${view.canReview ? button('treasure-review', 'Accept updated quote', 'game-btn blue') : ''}</div></div><footer class="modal-footer treasure-confirm-footer">${button('close', html(GEM_TEXTS.cancel), 'game-btn stone')}${button('treasure-buy', `<span data-treasure-gem-icon ${view.quote.amount ? '' : 'hidden'}>${gem}</span> <span data-treasure-price>${view.quote.amount ? n(view.quote.gems) : 'Unavailable'}</span>`, `game-btn ${view.canBuy ? 'green' : 'stone'}`, `${view.canBuy ? '' : 'disabled'} aria-label="${view.quote.amount ? `Buy ${n(view.quote.amount)} ${view.name} for ${n(view.quote.gems)} gems` : 'Purchase unavailable'}" aria-description="${html(this.treasureNote(view))}"`)}</footer>`;
   }
   private shortfallTitle() {
-    const offer = this.model.shortfallOffer;
-    return offer ? GEM_TEXTS.header.replace('<resource>', GEM_TEXTS[offer.resource]) : '';
+    const view = this.shortfallView();
+    if (!view) return 'Resource offer';
+    if (view.issue) return 'Resource offer unavailable';
+    if (!view.offer.missing) return 'Resources ready';
+    return GEM_TEXTS.header.replace('<resource>', view.name);
   }
-  /** The client's offer of a refused price's missing resource for gems. */
+  private shortfallView() {
+    return this.shortfallReview ? shortfallReviewView(this.model, this.shortfallReview) : null;
+  }
+  private shortfallNote(view: NonNullable<ReturnType<typeof shortfallReviewView>>) {
+    if (view.issue) return `${view.issue} No gems will be charged.`;
+    if (view.state === 'gems')
+      return `${GEM_TEXTS.notEnoughGems} · Need ${n(view.missingGems)} more ${view.missingGems === 1 ? 'gem' : 'gems'}.`;
+    if (view.changed)
+      return 'Your resource balance has changed. Accept the new quote before continuing.';
+    if (view.state === 'funded')
+      return 'You can now pay the full resource cost. No gems will be charged.';
+    return 'Confirm to add the missing resources and continue the action. Nothing is charged until you confirm.';
+  }
+  private shortfallLine(view: NonNullable<ReturnType<typeof shortfallReviewView>>) {
+    return view.offer.missing
+      ? GEM_TEXTS.text
+          .replace('<count>', shortfallNumber(view.offer.missing))
+          .replace('<resource>', view.name)
+      : `You have enough ${view.name} now.`;
+  }
+  private shortfallGemPrice(gems: number) {
+    return `${n(gems)} ${gems === 1 ? 'gem' : 'gems'}`;
+  }
+  private shortfallChangeText(view: NonNullable<ReturnType<typeof shortfallReviewView>>) {
+    return `Previously reviewed: ${shortfallNumber(view.reviewed.missing)} ${view.name} for ${this.shortfallGemPrice(view.reviewed.gems)}. Current quote: ${shortfallNumber(view.offer.missing)} ${view.name} for ${this.shortfallGemPrice(view.offer.gems)}.`;
+  }
+  private shortfallAction(view: NonNullable<ReturnType<typeof shortfallReviewView>>) {
+    const label = view.issue
+      ? 'Return to review'
+      : view.canReview
+        ? 'Accept updated quote'
+        : !view.offer.missing
+          ? 'Continue · no gems'
+          : `Buy ${shortfallNumber(view.offer.missing)} ${view.name} for ${this.shortfallGemPrice(view.offer.gems)}`;
+    const text =
+      view.issue || view.canReview || !view.offer.missing
+        ? html(label)
+        : `${gem} ${n(view.offer.gems)}`;
+    return {
+      label,
+      text,
+      action: view.issue ? 'shortfall-return' : view.canReview ? 'shortfall-review' : 'shortfall-buy',
+      disabled: view.state === 'gems',
+      style: view.canReview ? 'blue' : view.canContinue ? 'green' : 'stone',
+    };
+  }
+  private focusShortfallAction() {
+    (
+      this.modalEl.querySelector<HTMLElement>('[data-shortfall-primary]:enabled') ??
+      this.modalEl.querySelector<HTMLElement>('.shortfall-footer [data-action="close"]')
+    )?.focus({ preventScroll: true });
+  }
+  private patchShortfall() {
+    const body = this.modalEl.querySelector<HTMLElement>('.shortfall-review-body');
+    if (!body) return;
+    const view = this.shortfallView();
+    if (!view) {
+      if (body.dataset.shortfallState !== 'unavailable') this.render();
+      return;
+    }
+    if (body.dataset.shortfallState === 'unavailable') return;
+    body.dataset.shortfallState = view.state;
+    setText(this.modalEl.querySelector('#modal-title'), this.shortfallTitle());
+    this.shortfallCandidate = view.canReview ? reviewShortfall(this.model) : null;
+    const values = {
+      line: this.shortfallLine(view),
+      subject: view.subject,
+      held: shortfallNumber(view.held),
+      cost: shortfallNumber(view.offer.cost),
+      missing: shortfallNumber(view.offer.missing),
+      capacity: shortfallNumber(view.capacity),
+      wallet: n(view.wallet),
+      charge: n(view.offer.gems),
+      after: view.afterGems < 0 || view.issue ? '—' : n(view.afterGems),
+      change: this.shortfallChangeText(view),
+      note: this.shortfallNote(view),
+    };
+    for (const [key, value] of Object.entries(values))
+      setText(body.querySelector(`[data-shortfall-${key}]`), value);
+    body
+      .querySelector('[data-shortfall-changed]')
+      ?.toggleAttribute('hidden', !view.changed || !!view.issue);
+    const primary = body.querySelector<HTMLButtonElement>('[data-shortfall-primary]');
+    if (primary) {
+      const focused = document.activeElement === primary,
+        action = this.shortfallAction(view);
+      primary.dataset.action = action.action;
+      primary.disabled = action.disabled;
+      for (const style of ['stone', 'green', 'blue'])
+        primary.classList.toggle(style, style === action.style);
+      primary.setAttribute('aria-label', action.label);
+      primary.setAttribute('aria-description', this.shortfallNote(view));
+      if (primary.innerHTML !== action.text) primary.innerHTML = action.text;
+      if (focused && primary.disabled) this.focusShortfallAction();
+    }
+  }
+  /** A compact review of the refused action and the exact current gem purchase. */
   private shortfallBody() {
-    const m = this.model,
-      offer = m.shortfallOffer;
-    if (!offer) return '';
-    const name = GEM_TEXTS[offer.resource],
-      short = offer.gems > m.state.gems;
-    return `<div class="modal-body confirm-body shortfall-body"><p class="confirm-line">${resource(offer.resource)} ${html(GEM_TEXTS.text.replace('<count>', n(offer.missing)).replace('<resource>', name))}</p><p class="gem-balance">You have ${gem} <b>${n(m.state.gems)}</b> gems</p>${short ? `<p class="ore-insufficient">${html(GEM_TEXTS.notEnoughGems)}. Earn more by clearing obstacles and completing achievements.</p>` : ''}<div class="confirm-actions">${button('close', html(GEM_TEXTS.cancel), 'game-btn stone')}${button('shortfall-buy', `${gem} ${n(offer.gems)}`, 'game-btn green', `${short ? 'disabled' : ''} aria-label="Buy ${n(offer.missing)} ${name} for ${n(offer.gems)} gems"`)}</div></div>`;
+    const view = this.shortfallView();
+    if (!view)
+      return `<div class="shortfall-body shortfall-review-body" data-shortfall-state="unavailable"><div class="modal-body shortfall-scroll"><p>No resource offer is available. Return to your previous action.</p></div><footer class="modal-footer confirm-actions shortfall-footer">${button('close', html(GEM_TEXTS.cancel), 'game-btn stone')}</footer></div>`;
+    this.shortfallCandidate = view.canReview ? reviewShortfall(this.model) : null;
+    const action = this.shortfallAction(view);
+    return `<div class="shortfall-body shortfall-review-body" data-shortfall-state="${view.state}"><div class="modal-body confirm-body shortfall-scroll"><section class="shortfall-heading"><span>${resource(view.request.resource)}</span><div><h2 data-shortfall-subject>${html(view.subject)}</h2><p class="confirm-line" data-shortfall-line>${html(this.shortfallLine(view))}</p></div></section><dl class="shortfall-facts"><div><dt>Total cost</dt><dd data-shortfall-cost>${shortfallNumber(view.offer.cost)}</dd></div><div><dt>Available ${html(view.name)}</dt><dd data-shortfall-held>${shortfallNumber(view.held)}</dd></div><div><dt>Storage capacity</dt><dd data-shortfall-capacity>${shortfallNumber(view.capacity)}</dd></div><div class="shortfall-needed"><dt>Missing resources</dt><dd data-shortfall-missing>${shortfallNumber(view.offer.missing)}</dd></div></dl><section class="shortfall-wallet" aria-label="Gem wallet"><h3>Gem wallet</h3><dl><div><dt>You have</dt><dd>${gem} <span data-shortfall-wallet>${n(view.wallet)}</span></dd></div><div><dt>Gem cost</dt><dd data-shortfall-charge>${n(view.offer.gems)}</dd></div><div><dt>After purchase</dt><dd data-shortfall-after>${view.afterGems < 0 || view.issue ? '—' : n(view.afterGems)}</dd></div></dl></section><section class="shortfall-changed" data-shortfall-changed ${view.changed && !view.issue ? '' : 'hidden'}><b>Quote changed</b><p data-shortfall-change>${html(this.shortfallChangeText(view))}</p></section><p class="shortfall-note" data-shortfall-note role="status">${html(this.shortfallNote(view))}</p></div><footer class="modal-footer confirm-actions shortfall-footer">${button('close', html(GEM_TEXTS.cancel), 'game-btn stone')}${button(action.action, action.text, `game-btn ${action.style}`, `data-shortfall-primary ${action.disabled ? 'disabled' : ''} aria-label="${html(action.label)}" aria-description="${html(this.shortfallNote(view))}"`)}</footer></div>`;
   }
   /** The Trader's Weekly Deals: the free one, then this week's Gem offers. */
   private treasuryReceipt?: { moved: Treasury; remaining: Treasury };
@@ -11157,6 +11330,7 @@ export class HUD {
     if (this.panel === 'trader-equipment') this.patchEpicShop();
     if (this.panel === 'treasury') this.patchTreasury();
     if (this.panel === 'treasure') this.patchTreasure();
+    if (this.panel === 'shortfall') this.patchShortfall();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();

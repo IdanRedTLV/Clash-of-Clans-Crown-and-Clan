@@ -18,15 +18,19 @@ Speed-ups previously used this game's own curve, which rounded up and charged 13
 
 ## Rules
 
-- **Where.** Every price that refuses for want of Gold, Elixir or Dark Elixir offers the purchase: Shop buildings and decorations, building, wall, Town Hall weapon, Guardian, Crafted Defense, merge, gear-up and supercharge upgrades, Laboratory and pet research, hero upgrades, Super Troop boosts and clearing obstacles.
+- **Where.** Every price that refuses for want of Gold, Elixir or Dark Elixir offers the purchase: Shop buildings and decorations, building, wall, Town Hall weapon, Guardian, Crafted Defense, merge, gear-up and supercharge upgrades, Laboratory and pet research, non-King hero upgrades, Super Troop boosts and clearing obstacles. The King retains the existing resource-only gate.
 - **Storages.** The offer stands only while the whole price fits the village's storages; a larger price only says what it needs. Gem prices (the gem decorations) never offer.
-- **Price.** The offer is priced when taken, from what is missing then, so resources collected meanwhile lower it. Buying takes the gems, adds exactly the missing amount and retries the action. Without enough gems the button stays disabled and the client's "Not enough Gems" shows.
+- **Price.** The live offer is priced from the amount still missing, so resources collected meanwhile lower it. The resource review displays the original action, total cost, available resources, storage capacity, missing amount and gem wallet. A changed amount or gem price must be accepted before confirming; when the balance becomes sufficient, continuation costs zero gems. Buying checks the exact reviewed terms, adds only what is missing and retries the same action. Without enough gems the button stays disabled. If the action or capacity itself is no longer eligible, Return to review replaces payment without a charge. Renewed review and these extra comparisons are local interface choices, not documented native-client behavior.
 - **Phone input.** A tap on a Shop tile's price button or on an upgrade offers the purchase. Pressing a Shop tile to drag it out (or to scroll the sheet) never does; it only says what is missing. The dialog's buttons are at least 44 pixels tall.
 - **Battles.** Nothing is offered during a battle.
 
 An eligible Laboratory research button stays tappable when the price fits
 storage but the balance is short. It opens the same confirmation used for
-other resource shortfalls. Declining leaves the balance and queue unchanged.
+other resource shortfalls. Declining leaves the balance and queue unchanged. The
+[resource shortfall confirmation audit](UI-PAGE-ITERATIONS.md#32--resource-shortfall-confirmation)
+checks every existing offer route and conditional state, including the difference
+between a Shop purchase that puts a building or decoration in hand (payment of
+resources occurs on placement) and an action that immediately spends its price.
 
 ## Treasure
 

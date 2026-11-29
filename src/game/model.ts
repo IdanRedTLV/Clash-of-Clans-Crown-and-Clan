@@ -1596,6 +1596,19 @@ export type BattleSpeed = (typeof BATTLE_SPEEDS)[number];
 export const GUIDE_WAIT_LIMIT = 60;
 export const timedBattle = (b: { practice: boolean; ladder?: LadderMatch }) =>
   b.practice || !!b.ladder;
+/** One refused action, including its original identity and eligibility guard. */
+export interface ShortfallRequest {
+  resource: GemResource;
+  cost: number;
+  retry: () => unknown;
+  recheck?: () => string | null;
+  subject?: string;
+}
+export interface ShortfallReviewed {
+  request: ShortfallRequest;
+  missing: number;
+  gems: number;
+}
 export class GameModel {
   state: Save;
   battle: Battle | null = null;
@@ -1637,12 +1650,7 @@ export class GameModel {
    * A price the village could not pay that the client offers to complete with gems: the
    * resource, the whole price and the action to retry once bought. The HUD asks first.
    */
-  shortfall: {
-    resource: GemResource;
-    cost: number;
-    retry: () => unknown;
-    recheck?: () => string | null;
-  } | null = null;
+  shortfall: ShortfallRequest | null = null;
   moving: number | null = null;
   /** The obstacle a Shovel made movable that is being moved, if any. */
   movingObstacle: number | null = null;
@@ -1795,9 +1803,10 @@ export class GameModel {
     message: string,
     retry: () => unknown,
     recheck?: () => string | null,
+    subject?: string,
   ) {
     if (!this.battle && isGemResource(resource) && cost <= this.resourceCap(resource)) {
-      this.shortfall = { resource, cost, retry, recheck };
+      this.shortfall = { resource, cost, retry, recheck, subject };
       this.changed();
     } else this.notify(message);
   }
@@ -1808,23 +1817,42 @@ export class GameModel {
     const missing = Math.max(0, s.cost - this.state[s.resource]);
     return { resource: s.resource, cost: s.cost, missing, gems: resourceGems(s.resource, missing) };
   }
-  /** Buys the missing amount with gems and retries what was refused. */
-  buyShortfall() {
+  /** Non-payment blockers are checked both in the dialog and immediately before retry. */
+  get shortfallIssue(): string | null {
+    const offer = this.shortfallOffer;
+    if (!offer || !this.shortfall) return 'No resource offer is available.';
+    if (this.battle) return 'Return to your village to continue.';
+    if (offer.missing > 0 && offer.cost > this.resourceCap(offer.resource))
+      return 'Your storages cannot hold the full cost anymore.';
+    return this.shortfall.recheck?.() ?? null;
+  }
+  /** Buys only the reviewed shortfall, then retries the original action. */
+  buyShortfall(reviewed?: ShortfallReviewed) {
     const offer = this.shortfallOffer,
       pending = this.shortfall;
-    this.shortfall = null;
-    if (!offer || !pending || this.battle) return false;
-    const issue = pending.recheck?.();
+    if (!offer || !pending) return false;
+    if (reviewed && reviewed.request !== pending) {
+      this.notify('The original request has changed. Return to review it again.');
+      return false;
+    }
+    const issue = this.shortfallIssue;
     if (issue) {
+      this.shortfall = null;
       this.notify(issue);
       this.changed();
       return false;
     }
+    if (reviewed && (reviewed.missing !== offer.missing || reviewed.gems !== offer.gems)) {
+      this.notify('The resource quote changed. Review the current amount before continuing.');
+      return false;
+    }
     if (this.state.gems < offer.gems) {
+      if (!reviewed) this.shortfall = null;
       this.notify(`${GEM_TEXTS.notEnoughGems}.`);
       this.changed();
       return false;
     }
+    this.shortfall = null;
     this.state.gems -= offer.gems;
     this.state[offer.resource] += offer.missing;
     pending.retry();
@@ -1885,9 +1913,17 @@ export class GameModel {
     if (!o || o.removeEnd) return false;
     const d = OBSTACLES[o.kind];
     if (this.state[d.resource] < d.cost) {
-      this.lacking(d.resource, d.cost, `Not enough ${d.resource}.`, () => {
-        this.removeObstacle(id);
-      });
+      this.lacking(
+        d.resource,
+        d.cost,
+        `Not enough ${d.resource}.`,
+        () => this.removeObstacle(id),
+        () =>
+          this.obstacles.find((obstacle) => obstacle.id === id) !== o || o.removeEnd
+            ? 'This obstacle is no longer available to clear.'
+            : null,
+        `Clear ${d.name}`,
+      );
       return false;
     }
     this.state[d.resource] -= d.cost;
@@ -1967,7 +2003,7 @@ export class GameModel {
     );
   }
   /** Picks a decoration up from the Shop: a stashed one for free, else a new one to buy. */
-  beginDecoration(kind: DecorationKind) {
+  beginDecoration(kind: DecorationKind): void {
     if (this.battle || !Object.hasOwn(DECORATIONS, kind)) return;
     const d = DECORATIONS[kind];
     if (!this.stashedDecorations[kind]) {
@@ -1976,9 +2012,19 @@ export class GameModel {
       if (this.decorationCount(kind) >= d.max)
         return this.notify(`Your village already has its maximum number of ${d.name}.`);
       if (this.state[d.resource] < d.cost)
-        return this.lacking(d.resource, d.cost, `Not enough ${d.resource}.`, () => {
-          this.beginDecoration(kind);
-        });
+        return this.lacking(
+          d.resource,
+          d.cost,
+          `Not enough ${d.resource}.`,
+          () => this.beginDecoration(kind),
+          () =>
+            this.stashedDecorations[kind] ||
+            this.chiefLevel < d.chiefLevel ||
+            this.decorationCount(kind) >= d.max
+              ? 'This decoration offer has changed. Return to the Shop.'
+              : null,
+          `Place ${d.name}`,
+        );
     }
     this.cancelNativeHandling();
     this.selected = null;
@@ -2243,6 +2289,7 @@ export class GameModel {
                 : null)
           );
         },
+        `Merge into ${BUILDINGS[result].name}`,
       );
       return false;
     }
@@ -2287,9 +2334,25 @@ export class GameModel {
         quote.resource,
         quote.cost,
         `You need ${quote.cost.toLocaleString()} ${quote.resource}.`,
+        () => this.gearUp(id),
         () => {
-          this.gearUp(id);
+          if (
+            this.state.buildings.find((v) => v.id === id) !== b ||
+            b.geared ||
+            b.upgradeEnd ||
+            b.constructing ||
+            b.level < quote.level
+          )
+            return 'This gear-up is no longer available.';
+          if (
+            this.state.buildings.filter(
+              (v) => v.kind === b.kind && (v.geared || v.improving === 'gearup'),
+            ).length >= quote.limit
+          )
+            return 'The gear-up limit has been reached.';
+          return this.busy >= this.builders ? 'All builders are busy.' : null;
         },
+        `Gear up ${BUILDINGS[b.kind].name}`,
       );
       return false;
     }
@@ -2505,7 +2568,7 @@ export class GameModel {
     ));
     return { name: TROOPS[kind].name, level };
   }
-  research(kind: ResearchKind) {
+  research(kind: ResearchKind): void {
     if (this.battle) return;
     const issue = this.researchIssue(kind);
     if (issue) return this.notify(issue);
@@ -2514,14 +2577,19 @@ export class GameModel {
     const name = spell ? SPELLS[kind].name : TROOPS[kind].name;
     const cost = this.researchCost(kind);
     const researchResource = this.researchResource(kind);
+    const reviewedLevel = this.researchLevel(kind);
     if (this.state[researchResource] < cost)
       return this.lacking(
         researchResource,
         cost,
         `Not enough ${researchResource === 'dark' ? 'dark elixir' : 'elixir'}.`,
-        () => {
-          this.research(kind);
-        },
+        () => this.research(kind),
+        () =>
+          this.researchLevel(kind) !== reviewedLevel
+            ? 'The research level has changed. Review the next upgrade again.'
+            : (this.researchIssue(kind) ??
+              (this.state.research ? 'Research is already in progress.' : null)),
+        `Research ${name} level ${reviewedLevel + 1}`,
       );
     this.state[researchResource] -= cost;
     this.state.research = {
@@ -3143,7 +3211,7 @@ export class GameModel {
         y + size > b.y,
     );
   }
-  beginBuild(kind: BuildingKind, offer = true) {
+  beginBuild(kind: BuildingKind, offer = true): void {
     if (this.battle) return;
     const d = BUILDINGS[kind];
     if (isMergedKind(kind))
@@ -3166,9 +3234,19 @@ export class GameModel {
       const message = `Not enough ${price.resource}.`;
       // A drag out of the Shop only says so; a tap offers the missing amount.
       if (!offer) return this.notify(message);
-      return this.lacking(price.resource, price.cost, message, () => {
-        this.beginBuild(kind);
-      });
+      const reviewedCount = this.countOf(kind);
+      return this.lacking(
+        price.resource,
+        price.cost,
+        message,
+        () => this.beginBuild(kind),
+        () => {
+          if (this.countOf(kind) !== reviewedCount || this.countOf(kind) >= this.maxCount(kind))
+            return 'The building offer has changed. Return to the Shop.';
+          return needsBuilder(kind) && this.busy >= this.builders ? 'All builders are busy.' : null;
+        },
+        `Place ${d.name}`,
+      );
     }
     this.cancelNativeHandling();
     this.selected = null;
@@ -3361,6 +3439,7 @@ export class GameModel {
             ? null
             : 'The wall upgrade has changed. Select the walls again.';
         },
+        `Upgrade ${quotedIds.length} ${quotedIds.length === 1 ? 'wall' : 'walls'}`,
       );
       return false;
     }
@@ -3504,7 +3583,7 @@ export class GameModel {
       };
     return null;
   }
-  upgrade(id: number) {
+  upgrade(id: number): void {
     if (this.battle) return;
     if (this.state.buildings.find((b) => b.id === id)?.kind === 'wall') {
       this.upgradeWalls([id], 'gold');
@@ -3528,14 +3607,24 @@ export class GameModel {
       const issue = this.townHallMergeIssue(b.level);
       if (issue) return this.notify(issue);
     }
+    const reviewedLevel = b.level;
     if (!this.itemCoversCost && this.state[d.resource] < cost)
       return this.lacking(
         d.resource,
         cost,
         `You need ${cost.toLocaleString()} ${d.resource}.`,
+        () => this.upgrade(id),
         () => {
-          this.upgrade(id);
+          if (
+            this.state.buildings.find((v) => v.id === id) !== b ||
+            b.level !== reviewedLevel ||
+            this.upgradeCost(b) !== cost
+          )
+            return 'The building upgrade has changed. Review it again.';
+          const issue = this.upgradeIssue(b);
+          return issue && issue.kind !== 'resources' ? issue.reason : null;
         },
+        `Upgrade ${d.name} to level ${reviewedLevel + 1}`,
       );
     if (!this.itemCoversCost) this.state[d.resource] -= cost;
     if (b.kind === 'townhall') {
@@ -3627,6 +3716,7 @@ export class GameModel {
             return 'Storage cannot hold the cost of this module.';
           return null;
         },
+        `Upgrade ${craftedName(kind)} ${craftedModules(kind)[module].name} to level ${next.level}`,
       );
       return false;
     }
@@ -3646,7 +3736,9 @@ export class GameModel {
     if (this.battle) return false;
     const th = this.townhall;
     if (!th || th.level < 18 || th.upgradeEnd || th.constructing) return false;
-    const next = guardianUpgrade(th.guardian ?? 'longshot', th.guardianLevel ?? 1);
+    const reviewedGuardian = th.guardian ?? 'longshot',
+      reviewedLevel = th.guardianLevel ?? 1;
+    const next = guardianUpgrade(reviewedGuardian, reviewedLevel);
     if (!next) return false;
     if (this.busy >= this.builders) {
       this.notify('All builders are busy.');
@@ -3657,9 +3749,20 @@ export class GameModel {
         next.resource,
         next.cost,
         `You need ${next.cost.toLocaleString()} ${next.resource}.`,
+        () => this.upgradeGuardian(),
         () => {
-          this.upgradeGuardian();
+          if (
+            this.townhall !== th ||
+            th.level < 18 ||
+            th.upgradeEnd ||
+            th.constructing ||
+            (th.guardian ?? 'longshot') !== reviewedGuardian ||
+            (th.guardianLevel ?? 1) !== reviewedLevel
+          )
+            return 'The Guardian upgrade has changed. Review it again.';
+          return this.busy >= this.builders ? 'All builders are busy.' : null;
         },
+        `Upgrade ${GUARDIAN_NAMES[reviewedGuardian]} to level ${next.level}`,
       );
       return false;
     }
@@ -3676,7 +3779,8 @@ export class GameModel {
     if (this.battle) return false;
     const b = this.state.buildings.find((v) => v.id === id);
     if (!b || b.upgradeEnd || b.constructing || b.level < BUILDINGS[b.kind].maxLevel) return false;
-    const quote = superchargeQuote(b.kind, b.supercharge ?? 0);
+    const reviewedLevel = b.supercharge ?? 0;
+    const quote = superchargeQuote(b.kind, reviewedLevel);
     if (!quote) return false;
     if (this.townhallLevel < quote.townhall) {
       this.notify(`Supercharges need Town Hall ${quote.townhall}.`);
@@ -3691,9 +3795,20 @@ export class GameModel {
         quote.resource,
         quote.cost,
         `You need ${quote.cost.toLocaleString()} ${quote.resource}.`,
+        () => this.supercharge(id),
         () => {
-          this.supercharge(id);
+          if (
+            this.state.buildings.find((v) => v.id === id) !== b ||
+            b.upgradeEnd ||
+            b.constructing ||
+            b.level < BUILDINGS[b.kind].maxLevel ||
+            (b.supercharge ?? 0) !== reviewedLevel ||
+            this.townhallLevel < quote.townhall
+          )
+            return 'The reviewed supercharge is no longer available.';
+          return this.busy >= this.builders ? 'All builders are busy.' : null;
         },
+        `Supercharge ${BUILDINGS[b.kind].name}`,
       );
       return false;
     }
@@ -3710,7 +3825,9 @@ export class GameModel {
     if (this.battle) return false;
     const b = this.state.buildings.find((v) => v.id === id);
     if (!b || b.kind !== 'townhall' || b.upgradeEnd || b.constructing) return false;
-    const next = townHallWeaponUpgrade(b.level, b.weaponLevel ?? 1);
+    const reviewedLevel = b.weaponLevel ?? 1,
+      reviewedTownHall = b.level;
+    const next = townHallWeaponUpgrade(reviewedTownHall, reviewedLevel);
     if (!next) return false;
     if (this.busy >= this.builders) {
       this.notify('All builders are busy.');
@@ -3721,9 +3838,19 @@ export class GameModel {
         next.resource,
         next.cost,
         `You need ${next.cost.toLocaleString()} ${next.resource}.`,
+        () => this.upgradeTownHallWeapon(id),
         () => {
-          this.upgradeTownHallWeapon(id);
+          if (
+            this.state.buildings.find((v) => v.id === id) !== b ||
+            b.upgradeEnd ||
+            b.constructing ||
+            b.level !== reviewedTownHall ||
+            (b.weaponLevel ?? 1) !== reviewedLevel
+          )
+            return 'The Town Hall weapon upgrade has changed. Review it again.';
+          return this.busy >= this.builders ? 'All builders are busy.' : null;
         },
+        `Upgrade Town Hall weapon to level ${next.level}`,
       );
       return false;
     }
@@ -4265,7 +4392,7 @@ export class GameModel {
       ? 'Use or remove one of your prepared Super Troop types before boosting another.'
       : null;
   }
-  boostSuperTroop(kind: TroopKind) {
+  boostSuperTroop(kind: TroopKind): void {
     if (this.battle) return;
     const row = superLicence(kind),
       original = superOriginal(kind);
@@ -4281,9 +4408,19 @@ export class GameModel {
     if (capacityIssue) return this.notify(capacityIssue);
     const cost = Number(row.ResourceCost);
     if (!this.itemCoversCost && this.state.dark < cost)
-      return this.lacking('dark', cost, 'Not enough dark elixir.', () => {
-        this.boostSuperTroop(kind);
-      });
+      return this.lacking(
+        'dark',
+        cost,
+        'Not enough dark elixir.',
+        () => this.boostSuperTroop(kind),
+        () =>
+          this.townhallLevel < townHall ||
+          this.troopLevel(original) < superMinimum(kind) ||
+          (this.state.superBoosts?.[kind] ?? 0) > this.clock
+            ? 'The Super Troop boost is no longer available.'
+            : this.superBoostCapacityIssue(kind),
+        `Boost ${TROOPS[kind].name}`,
+      );
     if (!this.itemCoversCost) this.state.dark -= cost;
     (this.state.superBoosts ??= {})[kind] = now + Number(row.DurationH) * 3600000;
     this.countAchievements('activate_super_licence');
@@ -5805,6 +5942,7 @@ export class GameModel {
             return 'Storage cannot hold the full upgrade cost.';
           return null;
         },
+        `Upgrade ${HERO_SOURCE[kind]} to level ${reviewedLevel + 1}`,
       );
       return false;
     }
@@ -5981,6 +6119,7 @@ export class GameModel {
             return 'Storage cannot hold the full pet upgrade cost.';
           return null;
         },
+        `Research ${PET_DISPLAY[kind]} level ${reviewedLevel + 1}`,
       );
       return false;
     }

@@ -370,7 +370,7 @@ test('gem offer returns to review, rejects stale sources without charge, and suc
       m.state.buildings.find((b) => b.id === id)!.upgradeEnd = m.clock + 600000;
       hud.render();
     }, f.partner);
-    await offer.locator('[data-action="shortfall-buy"]').tap();
+    await offer.locator('[data-shortfall-primary]').tap();
     await expect(review).toBeVisible();
     await expect(review.locator('[data-action="merge-confirm"]')).toBeDisabled();
     await expect(review.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
