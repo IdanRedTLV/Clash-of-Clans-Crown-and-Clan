@@ -147,6 +147,7 @@ import { journeyView, journeyRewardPreview, journeySnapshot } from './journey-vi
 import { petHouseState, petHouseView, petAssignmentView, petAttributes, PET_DESCRIPTIONS } from './pet-house';
 import { blacksmithView, type OreReview } from './blacksmith-view';
 import { equipmentAttributes, EQUIPMENT_DESCRIPTIONS } from './equipment-attributes';
+import { epicShopItemView, epicShopPreview, epicShopRoster } from './epic-shop';
 import {
   HERO_KINDS,
   HERO_SOURCE,
@@ -437,7 +438,7 @@ const PANEL_DETAIL_LINKS: Partial<Record<NonNullable<Panel>, readonly NonNullabl
   achievements: ['starter'],
   'magic-items': ['trader', 'buildings', 'research', 'heroes', 'pets'],
   trader: ['trader-equipment', 'magic-items', 'blacksmith', 'progression'],
-  'trader-equipment': ['trader', 'blacksmith'],
+  'trader-equipment': ['trader', 'blacksmith', 'heroes', 'progression'],
   'merge-details': ['progression'],
   crafting: ['progression'],
 };
@@ -2294,11 +2295,24 @@ export class HUD {
         if (HERO_KINDS.includes(arg as HeroKind) && m.heroProgress(arg as HeroKind)) {
           this.inspectedSmithHero = arg as HeroKind;
           this.show('trader-equipment');
+          this.modalScrollBody()?.scrollTo(0, 0);
+          const tab = this.modalEl.querySelector<HTMLElement>(
+            `[data-action="trader-equipment-hero:${arg}"]`,
+          );
+          tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          tab?.focus({ preventScroll: true });
         }
         break;
       case 'native-item':
       case 'native-slot': {
         if (!validItem(arg)) break;
+        if (
+          this.panel === 'trader-equipment' &&
+          (itemHero(arg) !== this.inspectedSmithHero || !m.heroProgress(this.inspectedSmithHero))
+        ) {
+          this.render();
+          break;
+        }
         this.nativeOrePurchase = null;
         this.inspectedSmithHero = itemHero(arg);
         this.inspectedNativeItem = arg;
@@ -2373,12 +2387,28 @@ export class HUD {
         } else this.focusEquipmentDetail();
         break;
       }
-      case 'epic-buy':
-        if (m.buyEpicItem(arg) && this.panel === 'blacksmith') {
+      case 'epic-buy': {
+        if (this.panel === 'trader-equipment') {
+          // A detached/old catalogue action must not buy an item for a hero no longer shown.
+          if (
+            !validItem(arg) ||
+            itemRarity(arg) !== 'EPIC' ||
+            itemHero(arg) !== this.inspectedSmithHero ||
+            !m.heroProgress(this.inspectedSmithHero)
+          ) {
+            m.notify('This equipment catalogue changed. Review the current hero.');
+            this.render();
+            break;
+          }
+          m.buyEpicItem(arg);
+          this.render();
+          this.focusEpicCard(arg);
+        } else if (m.buyEpicItem(arg) && this.panel === 'blacksmith') {
           this.render();
           this.focusEquipmentDetail();
         }
         break;
+      }
       case 'close':
         this.closePanel();
         break;
@@ -4607,7 +4637,7 @@ export class HUD {
       this.modalMarkup = modalMarkup;
       if (this.panel === 'buildings') this.patchBuildingListFilter();
       if (this.panel === 'research') this.patchResearchFilter();
-      if (this.panel === 'blacksmith') this.modalEl.querySelector<HTMLElement>('.shop-tabs [aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+      if (this.panel === 'blacksmith' || this.panel === 'trader-equipment') this.modalEl.querySelector<HTMLElement>('.shop-tabs [aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
       if (this.panel === 'cookbook') {
         this.patchCookbookFilter();
         for (const strip of Array.from(root.querySelectorAll<HTMLElement>('.cookbook-body .quick-composition-strip')))
@@ -6989,30 +7019,138 @@ export class HUD {
       .join('');
     return `<section class="weekly-deals-toolbar" aria-label="Weekly offer summary"><div><b>Next reset</b><small>${html(weeklyResetDate(summary.reset))}</small></div><div><span><b data-trader-ready>${summary.ready}</b> of ${summary.deals.length} offers available</span><small><b data-trader-stock>${summary.left} / ${summary.total}</b> purchases left</small></div><div class="trader-wallet">${gem} <b data-trader-gems>${n(summary.gems)}</b> gems</div></section><div class="modal-body magic-items-body weekly-deals-body" data-trader-week="${summary.week}">${gate ? `<section class="weekly-gate"><p><b data-trader-gate-note>${html(gate)}</b> Your Town Hall is level <span data-trader-th>${m.townhallLevel}</span>.</p>${button('progression', 'Town Hall progression', 'game-btn blue')}</section>` : ''}<p class="weekly-intro">Each purchase gives the full listed bundle. The offers and purchase limits refresh together every Tuesday.</p><div class="magic-item-grid">${cards}</div><p class="weekly-intro">Raid Medal deals require Clan Capital, which is not available here.</p></div><footer class="modal-footer trader-footer weekly-deals-footer">${button('trader-equipment', `${icon('Anvil', 16)} Epic Equipment`, 'game-btn orange')}${button('magic-items', `${icon('Sparkles', 16)} Magic items`, 'game-btn stone')}</footer>`;
   }
+  private focusEpicCard(slug: string) {
+    const heading = this.modalEl.querySelector<HTMLElement>(`#epic-shop-heading-${slug}`);
+    heading?.scrollIntoView({ block: 'nearest' });
+    heading?.focus({ preventScroll: true });
+  }
+  private epicForgeState() {
+    const m = this.model;
+    if (m.blacksmith) return 'ready';
+    return m.state.buildings.some((b) => b.kind === 'blacksmith' && b.constructing)
+      ? 'constructing'
+      : 'missing';
+  }
+  private epicShopNote(view: ReturnType<typeof epicShopItemView>) {
+    switch (view.state) {
+      case 'owned':
+        return view.unlocked
+          ? view.level === view.max
+            ? 'Already owned at maximum level. Open Details to equip.'
+            : 'Already owned. Open Details to equip or upgrade.'
+          : 'Already owned. Complete the Blacksmith to manage equipment.';
+      case 'forge':
+        return 'Build a Blacksmith before acquiring Epic equipment.';
+      case 'constructing':
+        return 'Complete Blacksmith construction before acquiring Epic equipment.';
+      case 'battle':
+        return 'Return to your village to acquire equipment.';
+      case 'gems':
+        return `Not enough gems · Need ${n(view.missingGems)} more.`;
+      default:
+        return `After purchase: ${n(view.afterGems)} gems remaining. Unlocks at level 1; your equipment slots stay unchanged.`;
+    }
+  }
+  private epicEquipText(view: ReturnType<typeof epicShopItemView>) {
+    return !view.owned
+      ? 'Not owned · Level 1 preview'
+      : view.equippedSlot >= 0
+        ? `Equipped in slot ${view.equippedSlot + 1}`
+        : 'Owned · Not equipped';
+  }
+  private epicCapText(view: ReturnType<typeof epicShopItemView>) {
+    return !view.unlocked
+      ? view.level === view.max
+        ? `Maximum level ${view.max} reached.`
+        : `Maximum level ${view.max} · Complete the Blacksmith to upgrade.`
+      : view.surplusCap
+        ? `Blacksmith cap ${view.cap} · Retained level ${view.level} is above this cap.${view.level === view.max ? ' Maximum level reached.' : ''}`
+        : view.level === view.max
+          ? `Maximum level ${view.max} reached.`
+          : `Blacksmith cap ${view.cap} · Maximum level ${view.max}`;
+  }
+  private epicHeroTabs(roster: ReturnType<typeof epicShopRoster>) {
+    return `<div class="shop-tabs epic-shop-tabs" role="tablist" aria-label="Epic equipment by hero">${roster.map(({ hero, catalog, owned }) => button(`trader-equipment-hero:${hero}`, `<span>${html(HERO_SOURCE[hero].replace('Barbarian ', ''))}</span><small data-epic-tab-count="${hero}">${owned}/${catalog.length} owned</small>`, `tab ${this.inspectedSmithHero === hero ? 'active' : ''}`, `id="trader-equipment-hero-tab-${hero}" role="tab" aria-selected="${this.inspectedSmithHero === hero}" tabindex="${this.inspectedSmithHero === hero ? 0 : -1}" aria-controls="trader-equipment-hero-panel"`)).join('')}</div>`;
+  }
+  private patchEpicShop() {
+    const m = this.model,
+      body = this.modalEl.querySelector<HTMLElement>('.trader-equipment-body');
+    if (!body) return;
+    const roster = epicShopRoster(m),
+      forge = this.epicForgeState(),
+      selected = roster.find((r) => r.hero === this.inspectedSmithHero);
+    if (
+      body.dataset.epicRoster !== roster.map((r) => r.hero).join(',') ||
+      body.dataset.epicForge !== forge ||
+      body.dataset.epicHero !== (selected?.hero ?? '') ||
+      (forge === 'missing' && body.dataset.epicTownhall !== String(m.townhallLevel))
+    ) {
+      this.scheduleRender();
+      return;
+    }
+    setText(this.modalEl.querySelector('[data-epic-wallet]'), n(m.state.gems));
+    setText(
+      this.modalEl.querySelector('[data-epic-total]'),
+      `${roster.reduce((n, r) => n + r.owned, 0)} / ${roster.reduce((n, r) => n + r.catalog.length, 0)}`,
+    );
+    setText(
+      this.modalEl.querySelector('[data-epic-selected-total]'),
+      selected ? `${selected.owned} / ${selected.catalog.length}` : '0 / 0',
+    );
+    for (const r of roster)
+      setText(
+        this.modalEl.querySelector(`[data-epic-tab-count="${r.hero}"]`),
+        `${r.owned}/${r.catalog.length} owned`,
+      );
+    for (const slug of selected?.catalog ?? []) {
+      const card = body.querySelector<HTMLElement>(`[data-epic="${slug}"]`),
+        view = epicShopItemView(m, slug);
+      if (!card) continue;
+      if (card.dataset.epicLevel !== String(view.level ?? 0)) {
+        this.scheduleRender();
+        continue;
+      }
+      card.dataset.epicState = view.state;
+      setText(card.querySelector('[data-epic-note]'), this.epicShopNote(view));
+      setText(card.querySelector('[data-epic-equip]'), this.epicEquipText(view));
+      setText(card.querySelector('[data-epic-cap]'), this.epicCapText(view));
+      const buy = card.querySelector<HTMLButtonElement>(`[data-action="epic-buy:${slug}"]`);
+      if (buy) {
+        const focused = document.activeElement === buy;
+        buy.disabled = !view.canBuyEpic;
+        buy.classList.toggle('green', view.canBuyEpic);
+        buy.classList.toggle('stone', !view.canBuyEpic);
+        buy.setAttribute('aria-description', this.epicShopNote(view));
+        if (focused && buy.disabled) this.focusEpicCard(slug);
+      }
+    }
+  }
   /** Permanent Epic purchases share the Blacksmith command and do not consume weekly deals. */
   private traderEquipment() {
     const m = this.model,
-      gear = m.gear,
-      heroes = HERO_KINDS.filter((hero) => m.heroProgress(hero));
-    if (heroes.length && !heroes.includes(this.inspectedSmithHero))
-      this.inspectedSmithHero = heroes[0];
-    const hero = this.inspectedSmithHero,
-      catalog = heroes.length ? heroItems(hero).filter((slug) => itemRarity(slug) === 'EPIC') : [];
-    const cards = catalog.map((slug) => {
-      const level = gear.levels[slug],
-        owned = level !== undefined,
-        issue = owned
-          ? 'Owned'
-          : !m.blacksmith
-            ? 'Build a Blacksmith'
-            : m.battle
-              ? 'Finish your battle first'
-              : m.state.gems < EPIC_ITEM_GEMS
-                ? 'Not enough gems'
-                : null;
-      return `<article class="magic-item trader-epic" data-epic="${slug}">${nativeItemImage(slug)}<div><h3>${nativeItemName(slug)} <b>${owned ? `Level ${level}` : 'Epic'}</b></h3><p>For ${HERO_SOURCE[hero]} · ${owned ? 'Available at your Blacksmith' : 'Permanent level 1 unlock'}</p><div class="magic-item-actions">${button(`epic-buy:${slug}`, owned ? 'Owned' : `${gem} ${n(EPIC_ITEM_GEMS)}`, `game-btn ${issue ? 'stone' : 'green'}`, `${issue ? 'disabled' : ''} aria-label="${html(owned ? `${nativeItemName(slug)}: owned` : `Buy ${nativeItemName(slug)} for ${n(EPIC_ITEM_GEMS)} gems`)}"${issue ? ` aria-description="${html(issue)}"` : ''}`)}${button(`native-item:${slug}`, 'Details', 'game-btn stone', `aria-label="Details for ${html(nativeItemName(slug))}"`)}${issue && !owned ? `<small class="item-note">${issue}</small>` : ''}</div></div></article>`;
-    });
-    return `${heroes.length ? this.smithTabs('trader-equipment-hero') : ''}<div class="modal-body trader-equipment-body"${heroes.length ? ` id="trader-equipment-hero-panel" role="tabpanel" aria-labelledby="trader-equipment-hero-tab-${hero}"` : ''}>${cards.length ? `<div class="magic-item-grid">${cards.join('')}</div>` : `<p class="army-empty">${heroes.length ? 'This hero has no Epic equipment.' : 'Recruit a hero at the Hero Hall to see its Epic equipment.'}</p>`}</div><footer class="modal-footer trader-footer"><div class="trader-wallet">${gem} ${n(m.state.gems)} gems</div>${button('trader', `${icon('ShoppingBasket', 16)} Weekly Deals`, 'game-btn stone')}<span>Buy once. Equip at the Blacksmith.</span></footer>`;
+      roster = epicShopRoster(m),
+      forge = this.epicForgeState();
+    if (roster.length && !roster.some((r) => r.hero === this.inspectedSmithHero))
+      this.inspectedSmithHero = roster[0].hero;
+    const selected = roster.find((r) => r.hero === this.inspectedSmithHero),
+      hero = selected?.hero,
+      catalog = selected?.catalog ?? [];
+    const summary = `<div class="epic-shop-summary"><div><b data-epic-total>${roster.reduce((n, r) => n + r.owned, 0)} / ${roster.reduce((n, r) => n + r.catalog.length, 0)}</b> Epic items owned<small>Recruited heroes · separate from Weekly Deals</small></div><div class="trader-wallet">${gem} <span><b data-epic-wallet>${n(m.state.gems)}</b> gems</span></div></div>`;
+    const forgeBuilding = m.state.buildings.find((b) => b.kind === 'blacksmith');
+    const gate =
+      forge === 'ready'
+        ? ''
+        : `<section class="epic-shop-gate"><p>${forge === 'constructing' ? `Blacksmith under construction${forgeBuilding?.upgradeEnd ? ` · <b data-upgrade="${forgeBuilding.id}">${time((forgeBuilding.upgradeEnd - m.clock) / 1000)}</b> left` : ''}. Complete it to buy Epic items.` : 'Build a Blacksmith at Town Hall 8 to purchase Epic equipment.'}</p>${forge === 'constructing' && forgeBuilding ? button(`select-building:${forgeBuilding.id}`, 'Locate Blacksmith', 'game-btn blue') : m.townhallLevel < 8 ? button('progression', 'Town Hall progression', 'game-btn blue') : button('blacksmith', 'Blacksmith requirements', 'game-btn blue')}</section>`;
+    const cards = catalog
+      .map((slug) => {
+        const view = epicShopItemView(m, slug),
+          preview = epicShopPreview(slug, view.inspectLevel),
+          name = nativeItemName(slug);
+        const price = `${gem} ${n(EPIC_ITEM_GEMS)}`;
+        return `<article class="magic-item trader-epic epic-shop-card" data-epic="${slug}" data-epic-state="${view.state}" data-epic-level="${view.level ?? 0}"><div class="epic-shop-art">${nativeItemImage(slug)}</div><div class="epic-shop-title"><h3 id="epic-shop-heading-${slug}" tabindex="-1">${html(name)} <b>${view.owned ? `Level ${view.level}` : 'Epic'}</b></h3><small class="epic-shop-owner">${html(HERO_SOURCE[hero!])} · ${preview.passive ? 'Passive' : 'Active ability'} · Epic</small><strong class="epic-shop-status" data-epic-equip>${html(this.epicEquipText(view))}</strong></div><div class="epic-shop-card-details"><p>${html(preview.description)}</p>${preview.attributes.length ? `<dl class="epic-shop-attributes" aria-label="${html(name)} level ${view.inspectLevel} preview">${preview.attributes.map(([label, value]) => `<div><dt>${html(label)}</dt><dd>${html(value)}</dd></div>`).join('')}</dl>` : ''}<p class="epic-shop-cap" data-epic-cap>${html(this.epicCapText(view))}</p><div class="epic-shop-actions">${button(`epic-buy:${slug}`, view.owned ? 'Owned' : price, `game-btn ${view.canBuyEpic ? 'green' : 'stone'}`, `${view.canBuyEpic ? '' : 'disabled'} aria-label="${html(view.owned ? `${name}: owned` : `Buy ${name} for ${n(EPIC_ITEM_GEMS)} gems`)}" aria-description="${html(this.epicShopNote(view))}" aria-describedby="epic-shop-note-${slug}"`)}${button(`native-item:${slug}`, 'Details', 'game-btn stone', `aria-label="Details for ${html(name)}"`)}</div><p class="epic-shop-note" id="epic-shop-note-${slug}" data-epic-note>${html(this.epicShopNote(view))}</p></div></article>`;
+      })
+      .join('');
+    return `<div class="epic-shop-toolbar">${summary}${roster.length ? this.epicHeroTabs(roster) : ''}</div><div class="modal-body trader-equipment-body epic-shop-body" data-epic-roster="${roster.map((r) => r.hero).join(',')}" data-epic-forge="${forge}" data-epic-townhall="${m.townhallLevel}" data-epic-hero="${hero ?? ''}"${hero ? ` id="trader-equipment-hero-panel" role="tabpanel" aria-labelledby="trader-equipment-hero-tab-${hero}"` : ''}>${gate}${hero ? `<div class="epic-shop-roster-title"><h2>${html(HERO_SOURCE[hero])}</h2><b data-epic-selected-total>${selected!.owned} / ${catalog.length}</b> owned</div><div class="magic-item-grid">${cards || '<p class="army-empty">This hero has no Epic equipment.</p>'}</div>` : `<section class="epic-shop-empty"><p>Recruit a hero at the Hero Hall to see its Epic equipment.</p>${button('heroes', 'Hero Hall', 'game-btn blue')}</section>`}<p class="epic-shop-note">Purchasing equipment does not equip it or change weekly offer stock. Manage upgrades and slots in its Details.</p></div><footer class="modal-footer trader-footer epic-shop-footer">${button('trader', `${icon('ShoppingBasket', 16)} Weekly Deals`, 'game-btn stone')}<span>Permanent level 1 unlock · ${n(EPIC_ITEM_GEMS)} gems each</span></footer>`;
   }
   private magicItemJump = MAGIC_ITEM_KINDS[0];
   private focusMagicCard(kind: string, action?: string) {
@@ -10729,6 +10867,7 @@ export class HUD {
     if (this.panel === 'crafting') this.patchCrafting();
     if (this.panel === 'magic-items') this.patchMagicItems();
     if (this.panel === 'trader') this.patchTrader();
+    if (this.panel === 'trader-equipment') this.patchEpicShop();
     if (m.state.research) {
       setText(refs.research, time((m.state.research.end - m.clock) / 1000));
       const finish = this.researchFinishStatus();

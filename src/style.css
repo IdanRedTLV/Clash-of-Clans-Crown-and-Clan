@@ -12685,3 +12685,319 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     padding: 4px 10px;
   }
 }
+
+/* Epic Equipment: permanent collection summary, accessible hero tabs and ability previews. */
+.modal[data-panel='trader-equipment'] .modal-header > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='trader-equipment'] .modal-header :is(.close-btn, .panel-back-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.epic-shop-toolbar {
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 8px 14px 5px;
+  background: #e8dec9;
+  border-bottom: 1px solid #cabc9f;
+  display: grid;
+  gap: 6px;
+  color: #51432d;
+}
+.epic-shop-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+.epic-shop-summary > div:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.epic-shop-summary > div:first-child > b {
+  display: inline;
+  font-size: 15px;
+}
+.epic-shop-summary small {
+  color: #655438;
+  font-size: 11px;
+}
+.epic-shop-summary .trader-wallet {
+  min-width: 0;
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.epic-shop-toolbar .epic-shop-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 5px;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.epic-shop-toolbar .epic-shop-tabs .tab {
+  display: grid;
+  gap: 3px;
+  align-content: center;
+  flex: 0 0 auto;
+  min-height: 44px;
+  min-width: 80px;
+  white-space: nowrap;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.epic-shop-tabs .tab small {
+  font-size: 10px;
+  color: inherit;
+}
+.epic-shop-body {
+  min-width: 0;
+}
+.epic-shop-roster-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: #655438;
+  font-size: 12px;
+  margin-bottom: 9px;
+}
+.epic-shop-roster-title h2 {
+  margin: 0 auto 0 0;
+  color: #51432d;
+  font-size: 17px;
+}
+.epic-shop-body .magic-item-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 315px), 1fr));
+  align-items: start;
+}
+.epic-shop-body .epic-shop-card {
+  min-width: 0;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.epic-shop-card[data-epic-state='owned'] {
+  border-color: #9dac78;
+}
+.epic-shop-art {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  min-height: 56px;
+  background: #ded2b5;
+  border-radius: 9px;
+}
+.epic-shop-body .epic-shop-art img {
+  width: 49px;
+  height: 49px;
+  object-fit: contain;
+}
+.epic-shop-title {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.epic-shop-body .epic-shop-title h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 8px;
+  font-size: 16px;
+}
+.epic-shop-title h3 b {
+  white-space: nowrap;
+}
+.epic-shop-title h3:focus-visible {
+  outline: 2px solid #9b7026;
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.epic-shop-owner {
+  color: #655438;
+  font-size: 12px;
+}
+.epic-shop-status {
+  font-size: 11px;
+  color: #655438;
+}
+.epic-shop-card[data-epic-state='owned'] .epic-shop-status {
+  color: #476324;
+}
+.epic-shop-card-details {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 7px;
+  border-top: 1px solid #d3c49c;
+  padding-top: 8px;
+  min-width: 0;
+}
+.epic-shop-body .epic-shop-card-details p {
+  margin: 0;
+}
+.epic-shop-attributes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 86px), 1fr));
+  gap: 5px;
+  margin: 0;
+}
+.epic-shop-attributes > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  align-content: start;
+  padding: 6px;
+  background: #e6d9ba;
+  border-radius: 7px;
+  color: #51432d;
+}
+.epic-shop-attributes dt {
+  font-size: 10px;
+  color: #655438;
+}
+.epic-shop-attributes dd {
+  font-size: 13px;
+  font-weight: 800;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.epic-shop-body .epic-shop-cap {
+  color: #655438;
+  font-size: 12px;
+}
+.epic-shop-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 6px;
+}
+.epic-shop-body .epic-shop-actions .game-btn {
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.epic-shop-note {
+  color: #655438;
+  font-size: 12px;
+  line-height: 1.35;
+  margin: 8px 0 0;
+}
+.epic-shop-card[data-epic-state='gems'] .epic-shop-note,
+.epic-shop-card[data-epic-state='forge'] .epic-shop-note,
+.epic-shop-card[data-epic-state='constructing'] .epic-shop-note {
+  color: #884627;
+}
+.epic-shop-gate,
+.epic-shop-empty {
+  display: grid;
+  gap: 7px;
+  padding: 10px;
+  margin-bottom: 10px;
+  border: 1px solid #c4ae78;
+  border-radius: 8px;
+  background: #f0e2bf;
+  color: #594628;
+  font-size: 12px;
+}
+.epic-shop-gate p,
+.epic-shop-empty p {
+  margin: 0;
+}
+.epic-shop-gate .game-btn,
+.epic-shop-empty .game-btn {
+  min-height: 44px;
+  justify-self: start;
+}
+.epic-shop-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  flex-shrink: 0;
+  align-items: center;
+}
+.epic-shop-footer .game-btn {
+  min-height: 44px;
+  min-width: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.epic-shop-footer > span {
+  color: #655438;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 380px) {
+  .modal[data-panel='trader-equipment'] .modal-header h1 {
+    font-size: 22px;
+    line-height: 1.1;
+  }
+  .epic-shop-toolbar {
+    padding: 6px 8px 3px;
+  }
+  .epic-shop-body .epic-shop-card {
+    padding: 9px;
+    grid-template-columns: 48px minmax(0, 1fr);
+  }
+  .epic-shop-art {
+    width: 48px;
+    min-height: 48px;
+  }
+  .epic-shop-body .epic-shop-art img {
+    width: 42px;
+    height: 42px;
+  }
+  .epic-shop-attributes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .modal[data-panel='trader-equipment'] .modal-header {
+    padding-block: 3px;
+  }
+  .modal[data-panel='trader-equipment'] .modal-header h1 {
+    font-size: 24px;
+  }
+  .modal[data-panel='trader-equipment'] .modal-header p {
+    display: none;
+  }
+  .epic-shop-toolbar {
+    padding: 4px 8px 2px;
+    gap: 4px;
+  }
+  .epic-shop-toolbar .epic-shop-tabs {
+    padding-bottom: 2px;
+  }
+  .epic-shop-footer {
+    padding: 4px 10px;
+  }
+}
+.epic-shop-summary .trader-wallet {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .epic-shop-footer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .epic-shop-footer > span {
+    display: none;
+  }
+}

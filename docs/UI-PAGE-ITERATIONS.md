@@ -45,7 +45,7 @@ unverified native screen is described as an exact match.
 | 26 | Crafting Station | Complete |
 | 27 | Magic items | Complete |
 | 28 | Weekly Deals | Complete |
-| 29 | Epic Equipment | Pending |
+| 29 | Epic Equipment | Complete |
 | 30 | Treasury | Pending |
 | 31 | Treasure purchase confirmation | Pending |
 | 32 | Resource shortfall confirmation | Pending |
@@ -1569,3 +1569,54 @@ Clan design. The production build was not rerun.
 Commit: `Refine Weekly Deals quotes, live restock and storage routes`.
 
 **Next:** 29 — Epic Equipment.
+
+
+### 29 — Epic Equipment
+
+The retained [Trader](TRADER.md) and [Blacksmith](BLACKSMITH.md) evidence
+establish the permanent 1,500-gem Epic unlock, all 18 playable Epic items,
+their six hero assignments, levels, ability rows, forge caps and equipment
+slots. This page is the local permanent catalogue, not the live server's
+changing Epic offers; weekly purchases remain separate.
+
+- The collection summary and all recruited hero tabs show actual ownership
+  counts. Tabs use the visible hero's exact catalogue, retain the active
+  selection, reset the content scroll when switching heroes, and remain
+  touch/keyboard-reachable. An empty roster points to Hero Hall, and the
+  missing, locked or constructing Blacksmith offers Requirements, Town Hall
+  progression or the actual Locate action.
+- Each Epic card labels the intended hero, active/passive ability, current
+  level or level-one preview, selected equipment slot, and actual forge cap
+  or maximum. The compact effect preview uses the same authored descriptions
+  and typed source-row attributes as the Blacksmith details. A retained level
+  above the forge cap is not presented as an available upgrade.
+- Price and eligibility use the Blacksmith's existing view/model rules. Ready
+  offers show exact remaining gems and explicitly state that purchase does
+  not alter the equipped slots. Missing gems and forge status have distinct
+  reasons; owned items cannot be bought twice. Wallet, eligibility and counts
+  patch in place; purchase focuses the owned card. An old catalogue action is
+  rejected if its hero has left the displayed roster or the selection changed.
+- Details opens the named item's existing Blacksmith screen, both before and
+  after ownership. Back restores the hero, card, scroll and Details control;
+  buying from Details or equipping there is reflected on return. Epic purchase
+  leaves the weekly record, ores and loadout unchanged until the user explicitly
+  equips an item. Weekly Deals remains the fixed footer route, including short
+  portrait and landscape layouts.
+
+**Verified:** 177 states × five viewport sizes (885 before/after presentations),
+12,300 baseline and 12,480 final control observations. All 885 undersized
+Close controls were corrected; no inaccessible controls or horizontal overflow
+remain in the tested states. The 97 focused unit tests compare all 18 purchases,
+all 486 level previews, every forge/wallet gate, ownership and slots with the
+actual model and Blacksmith. The browser suite exercises every hero tab,
+all 18 purchases, all unowned and owned Details routes, equipment actions,
+exact gem quotes, stale hero selection, facility/navigation routes and compact
+footer checks, including the existing Epic and Weekly Deals regressions. All
+six focused Chromium browser cases, strict/test typechecking and Markdown
+link validation passed. Evidence is in `output/ui-page-iterations/29-epic-equipment/`.
+Exact original-client visual and full-text parity remain unverified; the UI
+retains its authored Crown & Clan design. The production build was not rerun.
+
+Commit: `Refine Epic Equipment catalogue, previews and purchase readiness`.
+
+**Next:** 30 — Treasury.

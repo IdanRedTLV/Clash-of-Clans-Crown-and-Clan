@@ -47,6 +47,8 @@ ownership level, price and a Details link to the existing equipment screen. Purc
 existing `buyEpicItem` command: 1,500 gems, a completed Blacksmith, a level 1 unlock, no duplicate
 purchases and no purchase during a battle. Buying an item leaves the current loadout intact.
 
+The catalogue lists all 18 playable Epic items for the recruited roster, per-hero ownership counts, current or level-one effect previews, forge caps and equipped slots. It uses the Blacksmith’s actual purchase eligibility, live gem balance and the same detailed equipment route; returning preserves the selected hero and card. Missing facilities and the empty roster have navigation routes. See the [Epic Equipment page audit](UI-PAGE-ITERATIONS.md#29--epic-equipment).
+
 This catalog is separate from weekly quantities and rotation. Opening it or buying equipment
 does not change this week's deals or purchase record; ownership is saved in the existing hero
 gear record. The pinned [Spiky Ball](../reference/official-wiki/heroes-pets/spiky-ball.md) and
