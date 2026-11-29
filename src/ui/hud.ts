@@ -24,6 +24,7 @@ import { flameFlingerBurstStats } from '../game/native-flame-flinger';
 import { troopLauncherStats } from '../game/native-troop-launcher';
 import { superDragonBurstStats } from '../game/native-super-dragon';
 import { spellCombatGuide } from './spell-combat-guide';
+import { troopDetailAvailability, troopDetailDescription } from './troop-details';
 import { isSiege, superOriginal, superMinimum, superLicence } from '../game/special-troops';
 import { phoenixLifeFraction } from '../game/native-status';
 import { nativeUnitStats } from '../game/native-units';
@@ -408,6 +409,7 @@ const PANEL_SECTION: Record<NonNullable<Panel>, string> = {
 // already own their return behavior and are not treated as new destinations.
 const PANEL_DETAIL_LINKS: Partial<Record<NonNullable<Panel>, readonly NonNullable<Panel>[]>> = {
   'spell-info': ['research'],
+  'troop-info': ['research'],
   research: ['progression'],
   builders: ['heroes', 'buildings'],
   heroes: ['blacksmith', 'pets'],
@@ -1791,8 +1793,13 @@ export class HUD {
     if (overflow > 0) list.scrollTop += overflow;
     attack.focus({ preventScroll: true });
   }
+  private modalScrollBody() {
+    return (
+      this.modalEl.querySelector('.troop-info-scroll') ?? this.modalEl.querySelector('.modal-body')
+    );
+  }
   private capturePanel(panel: NonNullable<Panel>): PanelReturn {
-    const body = this.modalEl.querySelector('.modal-body');
+    const body = this.modalScrollBody();
     return {
       panel,
       scroll: [body?.scrollLeft ?? 0, body?.scrollTop ?? 0],
@@ -1809,7 +1816,7 @@ export class HUD {
         ? previous.selected
         : null;
     this.show(previous.panel, true);
-    this.modalEl.querySelector('.modal-body')?.scrollTo(...previous.scroll);
+    this.modalScrollBody()?.scrollTo(...previous.scroll);
     restoreFocusMark(previous.focus);
   }
   private panelBack() {
@@ -2735,6 +2742,10 @@ export class HUD {
           this.revealShopTile(`[data-pack="${arg}-10"]`);
         break;
       case 'army': {
+        if (this.panel === 'troop-info') {
+          this.returnToTroopArmy(this.inspectedTroop);
+          break;
+        }
         const family = this.actionSource?.dataset.armyFamily as ArmyFamily | undefined;
         if (family && ['all', 'elixir', 'dark', 'siege', 'spells'].includes(family))
           this.armyFilter = { query: '', show: 'all', family };
@@ -4048,7 +4059,7 @@ export class HUD {
       return;
     }
     const drawerBody = this.drawerEl.querySelector('.drawer-body');
-    const modalScroll = this.modalEl.querySelector('.modal-body')?.scrollTop ?? 0;
+    const modalScroll = this.modalScrollBody()?.scrollTop ?? 0;
     const armyDrawer = this.drawerPanel === 'army';
     let drawerScroll = armyDrawer ? 0 : (drawerBody?.scrollLeft ?? 0);
     let drawerScrollY = armyDrawer ? 0 : (drawerBody?.scrollTop ?? 0);
@@ -4157,7 +4168,7 @@ export class HUD {
       if (this.panel === 'research') this.patchResearchFilter();
       // A different window starts at its own beginning; a live update must
       // not move the reader. Back/confirmation routes restore their own view.
-      root.querySelector('.modal-body')?.scrollTo(0, updatingOpenDialog ? modalScroll : 0);
+      this.modalScrollBody()?.scrollTo(0, updatingOpenDialog ? modalScroll : 0);
       rebuilt = true;
     }
     if (rebuilt) this.liveRefs = null;
@@ -7496,6 +7507,46 @@ export class HUD {
         : `<div class="empty-log">${icon('ScrollText', 48)}<h2>Your story starts here</h2><p>Complete a campaign or practice attack to record its result and the army you deployed.</p>${button('practice', 'Practice your defense', 'game-btn blue', this.model.armyReady ? '' : 'disabled')}</div>`
     }</div>`;
   }
+  /** Return to the actual inspected tile, preserving a compatible catalog filter and scroll. */
+  private returnToTroopArmy(kind: TroopKind) {
+    if (this.drawerBefore?.panel === 'army' && !this.model.battle) this.closePanel();
+    else this.showDrawer('army');
+    if (!this.armyShown(kind, false)) {
+      this.armyFilter = { query: '', show: 'all', family: 'all' };
+      this.render();
+    }
+    const info = this.drawerEl.querySelector<HTMLButtonElement>(
+      `[data-action="troop-info:${kind}"]`,
+    );
+    info?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    info?.focus({ preventScroll: true });
+  }
+  private troopInfoResearch(kind: TroopKind) {
+    const m = this.model;
+    const original = superOriginal(kind);
+    const base = original ?? kind;
+    const name = TROOPS[base].name;
+    const q = this.researchQuote(base);
+    const available = m.laboratory;
+    const requiredTownHall = unlockTownHall('laboratory');
+    const buildingLab = m.state.buildings.some((b) => b.kind === 'laboratory' && b.constructing);
+    const note = q.max
+      ? 'Maximum permanent level reached.'
+      : q.active
+        ? `Research in progress · ${name} level ${q.nextLevel}`
+        : !available
+          ? m.townhallLevel < requiredTownHall
+            ? `Research unlocks at Town Hall ${requiredTownHall}.`
+            : buildingLab
+              ? 'Complete Laboratory construction to begin research.'
+              : 'Build a Laboratory to research this troop.'
+          : q.gated
+            ? q.reason
+            : m.state.research
+              ? 'The Laboratory is busy.'
+              : 'Open the Laboratory to review this upgrade.';
+    return `<section class="troop-detail-research" data-troop-research-kind="${base}"><span class="eyebrow">PERMANENT RESEARCH</span><strong>${html(original ? name + ' · ' : '')}Level ${q.level}${q.max ? ' · Max' : ` → ${q.nextLevel}`}</strong><small>${html(note)}${q.active && m.state.research ? ` · <b data-research>${time((m.state.research.end - m.clock) / 1000)}</b> remaining` : ''}</small>${q.max || q.active ? '' : `<span class="troop-research-quote">${resource(q.researchResource)} <b>${n(q.cost)} ${q.currency}</b> · ${time(m.researchSeconds(base))} · Lab level ${q.requiredLab}</span>`}</section>`;
+  }
   private troopInfo() {
     const kind = this.inspectedTroop,
       level = this.model.battle ? this.model.troopLevel(kind) : this.model.armyLevel(kind),
@@ -7542,9 +7593,7 @@ export class HUD {
         level > this.model.troopLevel(kind)
           ? `<p class="hero-stats-note potion-level">Power Potion · Researched ${original ? `${TROOPS[original].name} ` : ''}level ${this.model.troopLevel(original ?? kind)} · <b data-boost-end="${this.model.state.boosts!.army!.end}">${time(this.model.boostLeft('army'))}</b> left</p>`
           : '',
-      description = original
-        ? `Activate a Super Troop boost to train this enhanced ${TROOPS[original].name}.`
-        : d.description;
+      description = troopDetailDescription(kind, d.description);
     const healingStats = d.healer ? native : undefined;
     const heroHealingScale =
       kind === 'healer' && this.model.battle && !this.model.battle.nativeHealerHeroScaling
@@ -7617,7 +7666,7 @@ export class HUD {
           ] as [string, string][])
         : []),
       ['Hitpoints', n(d.hp)],
-      ['Housing space', `${d.space}`],
+      [isSiege(kind) ? 'Siege reserve space' : 'Housing space', `${d.space}`],
       ['Movement', troopMovement(native)],
       ['Movement speed', `${d.speed} tiles/s`],
       ...(direct
@@ -7639,8 +7688,10 @@ export class HUD {
           ] as [string, string][])
         : []),
     ];
-    rows.splice(2, 0, ...guide.facts);
     if (!d.healer) rows.splice(2, 0, ['Attack targets', troopAttackTargets(native)]);
+    // Keep the main health and combat stats ahead of longer ability detail lists.
+    const healthRow = rows.findIndex(([label]) => label === 'Hitpoints');
+    if (healthRow >= 0) rows.splice(d.healer ? 2 : 3, 0, rows.splice(healthRow, 1)[0]);
     if (d.splash) rows.push([d.healer ? 'Healing radius' : 'Attack splash', `${d.splash} tiles`]);
     if (d.healer)
       rows.push(['Hero healing per second', damageNumber((d.heal! / d.rate) * heroHealingScale)]);
@@ -7663,7 +7714,13 @@ export class HUD {
         rows.push(['Combined blast damage vs walls', damageNumber(attackDamage + deathDamage)]);
       }
     }
-    return `<div class="modal-body troop-info-body"><div class="troop-info-hero"><img src="${asset(kind)}" alt="${d.name}"><div><span class="eyebrow">${direct ? d.role : 'SUMMONER'} · LEVEL ${displayLevel}</span><h2>${d.name}</h2><p>${description}</p></div></div>${boostNote}<dl class="troop-stats">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl><p class="troop-tactic">${icon('Info', 20)}<span>${tactic}</span></p>${button('army', `${icon('Swords', 18)} Train troops`, 'game-btn green')}</div>`;
+    const core = rows.length;
+    rows.push(...guide.facts);
+    const availability = this.model.battle ? '' : (() => {
+      const view = troopDetailAvailability(this.model, kind);
+      return `<div class="troop-availability" data-troop-availability="${view.state}"><strong>${icon(view.state === 'ready' ? 'Check' : view.state === 'locked' ? 'LockKeyhole' : 'Info', 15)} ${html(view.label)}</strong><span>${html(view.detail)}</span><small>${n(view.prepared)} prepared${view.boostEnd ? ` · Boost active · <b data-boost-end="${view.boostEnd}">${time((view.boostEnd - this.model.clock) / 1000)}</b> left` : ''}</small></div>`;
+    })();
+    return `<div class="modal-body troop-info-body" data-troop-kind="${kind}"><div class="troop-info-scroll" id="troop-details-scroll" role="region" aria-label="Troop statistics and requirements" tabindex="0"><div class="troop-info-hero"><img src="${asset(kind)}" alt="${html(d.name)}"><div><span class="eyebrow">${direct ? d.role : 'SUMMONER'} · LEVEL ${displayLevel}</span><h2>${html(d.name)}</h2><p>${html(description)}</p>${availability}</div></div>${boostNote}<dl class="troop-stats">${rows.map(([label, value], i) => `<div data-troop-stat-group="${i < core ? 'core' : 'ability'}"><dt>${html(label)}</dt><dd>${html(value)}</dd></div>`).join('')}</dl><p class="troop-tactic">${icon('Info', 20)}<span>${html(tactic)}</span></p>${this.model.battle ? '' : this.troopInfoResearch(kind)}</div><div class="troop-info-actions">${button('army', `${icon('Swords', 18)} Train troops`, 'game-btn green', `title="Return to ${html(d.name)} in the Army catalog" aria-description="Opens the Army catalog at this troop"`)}${this.model.battle ? '' : button(`research-view:${original ?? kind}`, `${icon('FlaskConical', 18)} ${original ? 'Research base troop' : 'Research troop'}`, 'game-btn blue', `aria-label="${original ? 'Research base troop' : 'Research troop'}: ${html(TROOPS[original ?? kind].name)}"`)}</div></div>`;
   }
   private spellInfo() {
     const kind = this.inspectedSpell,

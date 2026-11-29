@@ -302,3 +302,13 @@ live health bar. Tapping it destroys that machine and keeps the siege slot used.
 Already released troops, barrels, shots and burn areas continue; unspawned stock
 is lost. Blimp and Stone Slammer retain their ordinary delayed death blasts.
 This control is unavailable while watching a recording. See [manual siege ending](../reference/manual-siege-release/README.md).
+
+
+The [troop details UI follow-up](UI-PAGE-ITERATIONS.md#14--troop-details)
+adds the live training/boost requirement, prepared count and capacity to
+every troop. It places the existing core combat rows before ability facts
+and adds permanent research quotes and a direct route to the correct
+Laboratory entry (base troop for Super Troops). Train returns to the
+inspected Army tile, with fixed actions below the scrollable details.
+The descriptions are authored summaries of the existing combat behavior,
+not a claim of matching proprietary native UI text.

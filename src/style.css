@@ -7757,3 +7757,244 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     letter-spacing: -0.4px;
   }
 }
+
+/* Troop details: an authored overview, combat rows and reachable return/research actions. */
+.modal[data-panel='troop-info'] .troop-info-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 0;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.troop-info-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 24px;
+}
+.modal[data-panel='troop-info'] .modal-header > div {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='troop-info'] .troop-info-hero {
+  align-items: flex-start;
+}
+.modal[data-panel='troop-info'] .troop-info-hero > img {
+  flex-shrink: 0;
+}
+.modal[data-panel='troop-info'] .troop-info-hero > div {
+  min-width: 0;
+  flex: 1;
+}
+.modal[data-panel='troop-info'] .troop-info-hero h2,
+.modal[data-panel='troop-info'] .troop-info-hero p {
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='troop-info'] .troop-info-hero h2 {
+  line-height: 1.1;
+}
+.troop-availability {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid #c8baa0;
+  border-radius: 8px;
+  background: #eee5d5;
+  font-size: 12px;
+  color: #544735;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.troop-availability > strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.troop-availability > strong svg {
+  flex-shrink: 0;
+}
+.troop-availability[data-troop-availability='ready'] {
+  background: #e0e9d6;
+  border-color: #9db18f;
+}
+.troop-availability[data-troop-availability='ready'] > strong {
+  color: #3c6943;
+}
+.troop-availability[data-troop-availability='locked'] > strong,
+.troop-availability[data-troop-availability='full'] > strong {
+  color: #80542d;
+}
+.troop-availability > small {
+  color: #70604a;
+  font-size: 10px;
+  font-weight: 700;
+}
+.modal[data-panel='troop-info'] .troop-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.modal[data-panel='troop-info'] .troop-stats > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='troop-info'] .troop-stats dd {
+  line-height: 1.22;
+}
+.modal[data-panel='troop-info'] .troop-stats > [data-troop-stat-group='ability'] {
+  border-left: 3px solid #b6a77c;
+}
+.troop-detail-research {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  padding: 12px;
+  margin: 12px 0;
+  border: 1px solid #c7bba6;
+  border-radius: 9px;
+  background: #ece3d1;
+  overflow-wrap: anywhere;
+  color: #504330;
+}
+.troop-detail-research .eyebrow {
+  color: #78694e;
+  text-shadow: none;
+  font-size: 10px;
+}
+.troop-detail-research > strong {
+  font-size: 16px;
+}
+.troop-detail-research > small {
+  font-size: 12px;
+  line-height: 1.3;
+}
+.troop-research-quote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.troop-research-quote .resource-icon {
+  flex-shrink: 0;
+  width: 15px;
+  height: 18px;
+}
+.troop-info-actions {
+  display: grid;
+  width: 100%;
+  flex-shrink: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 24px;
+  border-top: 1px solid #cabc9f;
+  background: #e8dec9;
+}
+.troop-info-actions:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.troop-info-actions .game-btn {
+  min-height: 44px;
+  min-width: 0;
+  width: 100%;
+  padding: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.2;
+  gap: 5px;
+}
+.troop-info-actions .game-btn svg {
+  flex-shrink: 0;
+}
+@media (max-width: 700px) {
+  .troop-info-scroll {
+    padding: 16px;
+  }
+  .troop-info-actions {
+    padding: 8px 16px;
+  }
+  .modal[data-panel='troop-info'] .troop-info-hero > img {
+    width: 78px;
+    height: 110px;
+  }
+  .modal[data-panel='troop-info'] .troop-info-hero h2 {
+    font-size: 22px;
+  }
+  .troop-availability {
+    padding: 6px 7px;
+    font-size: 11px;
+  }
+  .troop-availability > strong {
+    font-size: 11px;
+  }
+  .troop-info-actions .game-btn {
+    font-size: 12px;
+  }
+}
+@media (max-height: 600px) and (min-aspect-ratio: 4/3) {
+  .troop-info-scroll {
+    display: grid;
+    grid-template-columns: minmax(130px, 0.8fr) minmax(0, 2fr);
+    align-items: start;
+    gap: 12px 16px;
+    padding: 12px 16px;
+  }
+  .modal[data-panel='troop-info'] .troop-info-hero {
+    grid-row: 1 / span 5;
+    align-items: center;
+  }
+  .modal[data-panel='troop-info'] .troop-info-hero > div {
+    width: 100%;
+  }
+  .modal[data-panel='troop-info'] .troop-info-hero > img {
+    width: 78px;
+    height: 84px;
+  }
+  .modal[data-panel='troop-info'] .hero-stats-note,
+  .troop-detail-research {
+    grid-column: 2;
+    min-width: 0;
+  }
+  .troop-availability {
+    text-align: left;
+    margin-top: 8px;
+    padding: 6px;
+    font-size: 10px;
+  }
+  .troop-availability > strong {
+    font-size: 10px;
+  }
+  .troop-availability > small {
+    font-size: 9px;
+  }
+  .troop-detail-research {
+    margin: 0;
+    padding: 8px;
+  }
+  .troop-info-actions {
+    padding: 5px 16px;
+  }
+  .troop-info-actions .game-btn {
+    font-size: 11px;
+    padding: 5px;
+  }
+}
+@media (max-width: 360px) {
+  .modal[data-panel='troop-info'] .modal-header {
+    padding: 14px 12px 12px;
+  }
+  .modal[data-panel='troop-info'] .modal-header h1 {
+    font-size: 22px;
+  }
+  .troop-info-actions .game-btn {
+    font-size: 11px;
+  }
+}

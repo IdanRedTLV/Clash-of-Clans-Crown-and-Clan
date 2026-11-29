@@ -30,7 +30,7 @@ unverified native screen is described as an exact match.
 | 11 | Builders | Complete |
 | 12 | Town Hall progression | Complete |
 | 13 | Laboratory | Complete |
-| 14 | Troop details | Pending |
+| 14 | Troop details | Complete |
 | 15 | Spell details | Pending |
 | 16 | Quick armies | Pending |
 | 17 | Cookbook | Pending |
@@ -761,4 +761,55 @@ unverified.
 
 Commit: `Refine Laboratory research controls and upgrade feedback`.
 
-**Next:** 14 — Troop details.
+## 14 — Troop details
+
+The detailed troop screen now includes live training availability,
+the actual prepared count, room for additional units (or the first missing
+facility/boost requirement), and the troop's permanent research quote.
+The earlier layout fit the tested screens but lacked these state facts and
+a direct research route. Thirty late troop and siege descriptions were
+facility-name placeholders; all are replaced by concise authored summaries
+of the supported behaviors. The 17 Super Troop descriptions distinguish
+their individual abilities from the active boost/base-research requirement.
+
+- All 57 troop variants retain the model's current or Power Potion combat
+  levels and existing combat-guide facts. Health and ordinary combat
+  rows precede longer special-ability lists. Siege machines identify their
+  separate reserve space rather than claiming ordinary Army Camp capacity.
+  The research section uses the permanent level, proper currency, time,
+  required Laboratory, and progress or maximum-level state. An active
+  research timer updates independently of a temporary army boost.
+- Train troops returns to the actual inspected catalog tile, preserving
+  compatible Army filters, drawer scroll and focus. Research troop opens
+  the exact Laboratory entry; for a Super Troop it opens the base troop
+  entry instead. Back returns to the original details, including the
+  reader's scroll position and the launching button. Close retains the
+  Army drawer return route. Locked starter villages can follow the same
+  research link to the Laboratory construction or Town Hall requirement.
+- The details have a focusable scroll region and a separate fixed action
+  footer so Train and Research do not obscure the combat rows. Both
+  remain reachable without scrolling; narrow portrait and landscape
+  layouts wrap names, requirements and long ability facts. The shared
+  Spell details layout is unchanged.
+
+**Verified:** the baseline and comparable final sweep include 1,140 troop
+presentations, 17,280 stat row observations, and 2,280 before / 3,420 after
+control observations. The final regression adds the full-capacity fixture
+for 1,425 presentations, 21,600 stat row observations and 4,275 control
+observations across five screens. All control and row fit checks passed
+with no duplicate labels, card overflow, or small/unreachable actions.
+The 600 placeholder-description observations and 1,140 missing training
+status observations fell to zero in the comparable sweep. All 57 Info,
+Research, Back, Train and Close action sequences reached the correct
+target and restored their focus. Focused browser coverage includes
+source-level ability facts, researched previews, Power Potion, Super Troop
+boosts, siege/summoner facts, filtered and gated returns, and portrait and
+landscape safe-area insets. 41 distinct focused browser cases and 144 unit
+tests passed. Evidence is in
+`output/ui-page-iterations/14-troop-details/`. No new artwork or gameplay
+rules were introduced; the production build was not rerun. Exact
+original-client visual and text parity remains unverified.
+
+Commit: `Refine troop details, research navigation and training feedback`.
+
+**Next:** 15 — Spell details.
