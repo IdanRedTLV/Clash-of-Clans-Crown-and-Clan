@@ -7455,50 +7455,297 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   min-height: 44px;
 }
 
-.practice-cargo-body p {
-  margin: 0 0 10px;
+/* Local siege cargo: keep capacity, readiness and the review actions outside the scrolling roster. */
+.modal[data-panel='practice-cargo'] .modal-header > div:first-child {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.modal[data-panel='practice-cargo'] .close-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.practice-cargo-summary {
+  display: grid;
+  flex-shrink: 0;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 20px 8px;
+  background: #e9dec5;
+  border-bottom: 1px solid #cfba91;
+}
+.cargo-summary-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.cargo-summary-main > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .practice-cargo-capacity {
-  position: sticky;
-  z-index: 1;
-  top: 0;
-  padding: 8px;
-  background: #fff5db;
+  margin: 0 0 3px;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #51432d;
+}
+.cargo-summary-main small {
+  display: block;
+  font-size: 11px;
+  color: #685639;
+  line-height: 1.3;
+}
+.cargo-summary-main .game-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 5px 9px;
+  font-size: 12px;
+  gap: 4px;
+}
+.cargo-meter {
+  height: 9px;
+  background: #c7b899;
+  border: 1px solid #ae9873;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.cargo-meter i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(#8cbe63, #527942);
+}
+.practice-cargo-summary[data-capacity-state='over'] .cargo-meter i {
+  background: #ad633d;
+}
+.cargo-status {
   font-weight: 700;
+  font-size: 12px;
+  line-height: 1.3;
+  color: #685639;
+  overflow-wrap: anywhere;
+}
+.practice-cargo-summary[data-capacity-state='over'] .cargo-status {
+  color: #884627;
+}
+.practice-cargo-body {
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 20px;
+}
+.cargo-context {
+  display: grid;
+  gap: 3px;
+  margin: 0 0 9px;
+  color: #51432d;
+  overflow-wrap: anywhere;
+}
+.cargo-context small {
+  font-size: 11px;
+  font-weight: 700;
+  color: #796548;
+}
+.cargo-context p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.cargo-context .cargo-note {
+  font-size: 12px;
+  color: #685639;
+}
+.cargo-empty {
+  padding: 12px;
+  margin: 0;
+  background: #e6dac1;
+  color: #685639;
+  border-radius: 7px;
+  font-size: 13px;
 }
 .practice-cargo-rows {
   display: grid;
-  gap: 6px;
+  gap: 5px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .practice-cargo-rows li {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) 44px 2ch 44px;
+  grid-template-columns: 40px minmax(0, 1fr) 44px 2.6ch 44px;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  min-width: 0;
+  min-height: 52px;
+  border: 1px solid #d6c8a8;
+  background: #e8ddc4;
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+.practice-cargo-rows li[data-cargo-selected='true'] {
+  background: #e1e9cb;
+  border-color: #a1b784;
+}
+.practice-cargo-rows li[data-cargo-available='false'] {
+  background: #eee0cc;
+  border-color: #bd9875;
 }
 .practice-cargo-rows img {
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   object-fit: contain;
+}
+.cargo-troop-copy {
+  min-width: 0;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.cargo-troop-copy b {
+  display: block;
+  color: #51432d;
+  font-size: 14px;
 }
 .practice-cargo-rows small {
   display: block;
+  font-size: 11px;
+  color: #685639;
+  line-height: 1.25;
+}
+.practice-cargo-rows [data-cargo-note] {
+  color: #884627;
+  margin-top: 2px;
+}
+.practice-cargo-rows [data-cargo-note][hidden] {
+  display: none;
 }
 .practice-cargo-rows .game-btn,
 .practice-cargo-footer .game-btn {
   min-height: 44px;
+  min-width: 44px;
 }
 .practice-cargo-rows .game-btn {
   padding: 0;
+  font-size: 21px;
 }
 .practice-cargo-rows output {
+  font-weight: 800;
   text-align: center;
+  color: #51432d;
 }
 .practice-cargo-footer {
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px 20px;
+  margin-top: 0;
+  flex-shrink: 0;
+}
+@media (max-width: 700px) {
+  .practice-cargo-summary {
+    padding: 8px 10px;
+  }
+  .practice-cargo-body {
+    padding: 8px 10px;
+  }
+  .practice-cargo-rows li {
+    grid-template-columns: 34px minmax(0, 1fr) 44px 2.4ch 44px;
+    gap: 5px;
+    padding: 5px;
+  }
+  .practice-cargo-rows img {
+    width: 34px;
+    height: 34px;
+  }
+  .practice-cargo-footer {
+    padding: 7px 10px;
+  }
+  .practice-cargo-capacity {
+    font-size: 14px;
+  }
+}
+@media (max-width: 360px) and (orientation: portrait) {
+  .modal[data-panel='practice-cargo'] .modal-header {
+    padding: 8px 12px;
+    align-items: center;
+  }
+  .modal[data-panel='practice-cargo'] .modal-header h1 {
+    font-size: 24px;
+    margin: 0;
+  }
+  .modal[data-panel='practice-cargo'] .modal-header p {
+    display: none;
+  }
+  .cargo-summary-main .game-btn {
+    padding: 4px 6px;
+  }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .modal[data-panel='practice-cargo'] .modal-header {
+    padding: 3px 12px;
+    align-items: center;
+  }
+  .modal[data-panel='practice-cargo'] .modal-header h1 {
+    font-size: 25px;
+    margin: 0;
+  }
+  .modal[data-panel='practice-cargo'] .modal-header p,
+  .modal[data-panel='practice-cargo'] .modal-header small {
+    display: none;
+  }
+  .practice-cargo-summary {
+    padding: 4px 10px;
+    gap: 3px 10px;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .cargo-summary-main {
+    display: contents;
+  }
+  .cargo-summary-main > div {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    align-items: baseline;
+    gap: 2px 8px;
+    flex-wrap: wrap;
+  }
+  .cargo-summary-main > button {
+    grid-column: 2;
+    grid-row: 1 / 4;
+    align-self: center;
+  }
+  .cargo-meter {
+    height: 6px;
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .cargo-status {
+    font-size: 11px;
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .practice-cargo-body {
+    padding: 5px 10px;
+  }
+  .cargo-context {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    align-items: baseline;
+    margin-bottom: 5px;
+  }
+  .cargo-context p,
+  .cargo-context .cargo-note {
+    font-size: 11px;
+  }
+  .cargo-context .cargo-note {
+    flex-basis: 100%;
+  }
+  .practice-cargo-footer {
+    padding: 4px 10px;
+  }
 }
 
 .xbow-mode-options {

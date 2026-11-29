@@ -18,7 +18,8 @@ import { buildingPortrait } from './building-portrait-art';
 import { heroRosterIcon, petRosterIcon, rosterIcon } from './roster-art';
 import { eternalTomeRemaining } from './eternal-tome-feedback';
 import { rageVialRemaining } from './rage-vial-feedback';
-import { siegeCargoCapacity, type SiegeCargoEntry } from '../game/siege-cargo';
+import type { SiegeCargoEntry } from '../game/siege-cargo';
+import { canOpenPracticeCargo, practiceCargoView, changePracticeCargo } from './practice-cargo-view';
 import { armyFromLink, armyLink, decodeSharedArmy } from '../game/army-share';
 import { flameFlingerBurstStats } from '../game/native-flame-flinger';
 import { troopLauncherStats } from '../game/native-troop-launcher';
@@ -2096,6 +2097,7 @@ export class HUD {
       }
     }
     if (this.panel === 'treasure') this.treasureConfirm = null;
+    if (this.panel === 'practice-cargo') this.practiceCargo = [];
     if (this.panel === 'campaign-scout') {
       this.scoutLogReturn = undefined;
       this.scoutCampaignFocus = null;
@@ -3820,46 +3822,44 @@ export class HUD {
         this.render();
         break;
       case 'practice-cargo':
-        if (m.battle || !m.siegeCount || !m.clanCastle) break;
+        if (this.panel !== 'campaign' || !canOpenPracticeCargo(m)) break;
         this.practiceCargo = [];
         this.show('practice-cargo');
         break;
       case 'practice-cargo-back':
-        this.show('campaign');
-        this.modalEl.querySelector<HTMLElement>('[data-action="practice-cargo"]')?.focus();
+        if (this.panel === 'practice-cargo') this.returnFromPracticeCargo();
+        break;
+      case 'practice-cargo-clear':
+        if (this.panel !== 'practice-cargo' || !practiceCargoView(m, this.practiceCargo).canClear)
+          break;
+        this.practiceCargo = [];
+        this.render();
         break;
       case 'practice-cargo-add':
       case 'practice-cargo-remove': {
         if (this.panel !== 'practice-cargo' || m.battle) break;
-        const kind = arg as TroopKind;
-        if (!this.practiceCargoTroops().includes(kind)) break;
-        const entry = this.practiceCargo.find((troop) => troop.kind === kind);
-        if (verb === 'practice-cargo-add') {
-          if (
-            this.practiceCargoHousing() + TROOPS[kind].space >
-            siegeCargoCapacity(m.clanCastle?.level ?? 0)
-          )
-            break;
-          if (entry) entry.count++;
-          else this.practiceCargo.push({ kind, level: m.troopLevel(kind), count: 1 });
-        } else if (entry && --entry.count === 0) {
-          this.practiceCargo = this.practiceCargo.filter((troop) => troop !== entry);
-        }
+        const next = changePracticeCargo(
+          m,
+          this.practiceCargo,
+          arg as TroopKind,
+          verb === 'practice-cargo-add',
+        );
+        if (next) this.practiceCargo = next;
         this.render();
         break;
       }
-      case 'practice-cargo-start':
-        if (this.panel !== 'practice-cargo' || !this.practiceCargo.length) break;
-        // The existing practice entry point snapshots and validates the draft before battle.
-        m.startBattle(
-          0,
-          true,
-          'valley-v1',
-          undefined,
-          this.practiceCargo.map((entry) => ({ ...entry, level: m.troopLevel(entry.kind) })),
-        );
+      case 'practice-cargo-start': {
+        if (this.panel !== 'practice-cargo') break;
+        const view = practiceCargoView(m, this.practiceCargo);
+        if (!view.setup) {
+          this.render();
+          break;
+        }
+        // Revalidate the current selection, then let the practice entry snapshot the cargo.
+        m.startBattle(0, true, 'valley-v1', undefined, view.setup.troops);
         if (!m.battle) {
           m.notify('Check your Clan Castle, troop housing and prepared siege.');
+          this.render();
           break;
         }
         this.practiceCargo = [];
@@ -3868,6 +3868,7 @@ export class HUD {
         this.resultShown = false;
         this.render();
         break;
+      }
       case 'practice':
         m.startBattle(0, true);
         if (m.battle) {
@@ -4686,6 +4687,8 @@ export class HUD {
       }
       if (this.panel === 'campaign-scout') {
         this.returnFromScout();
+      } else if (this.panel === 'practice-cargo') {
+        this.returnFromPracticeCargo();
       } else if (this.panel) {
         this.closePanel();
       } else if (this.drawerPanel) {
@@ -4888,13 +4891,15 @@ export class HUD {
       const updatingOpenDialog =
         !!this.modalMarkup &&
         (result ? this.resultShown : this.panel !== null && this.panel === this.lastPanel);
-      if (
-        !updatingOpenDialog ||
-        result ||
-        this.panel !== 'campaign' ||
-        !this.patchCampaign(modalMarkup)
-      )
-        root.innerHTML = modalMarkup;
+      const patched =
+        updatingOpenDialog &&
+        !result &&
+        (this.panel === 'campaign'
+          ? this.patchCampaign(modalMarkup)
+          : this.panel === 'practice-cargo'
+            ? this.patchPracticeCargo()
+            : false);
+      if (!patched) root.innerHTML = modalMarkup;
       this.observeCampaignMaps();
       // Updating research, settings or results must not fade/shrink an already open dialog.
       if (updatingOpenDialog)
@@ -5010,6 +5015,10 @@ export class HUD {
           this.modalEl.querySelector<HTMLElement>('[data-scout-primary]:enabled') ??
           this.modalEl.querySelector<HTMLElement>('.campaign-scout-actions button:enabled')
         )?.focus({ preventScroll: true });
+      if (this.panel === 'practice-cargo' && !this.modalEl.contains(document.activeElement))
+        this.modalEl
+          .querySelector<HTMLElement>('[data-action="practice-cargo-back"]')
+          ?.focus({ preventScroll: true });
       if (this.panel === 'buildings' && document.activeElement?.matches('.building-list-item'))
         document.activeElement.scrollIntoView({ block: 'nearest' });
       if (this.panel === 'builders' && active.closest('.builder-menu')) {
@@ -10719,23 +10728,117 @@ export class HUD {
     setText(body.querySelector('[data-scout-loot-note]'), this.scoutLootNote(view));
   }
   private practiceCargo: SiegeCargoEntry[] = [];
-  private practiceCargoTroops() {
-    return TROOP_ORDER.filter(
-      (kind) => !isSiege(kind) && !superOriginal(kind) && this.model.troopUnlocked(kind),
-    );
+  private returnFromPracticeCargo() {
+    this.practiceCargo = [];
+    this.show('campaign');
+    (
+      this.modalEl.querySelector<HTMLElement>('[data-action="practice-cargo"]:enabled') ??
+      this.modalEl.querySelector<HTMLElement>('[data-action="campaign-army"]:enabled')
+    )?.focus({ preventScroll: true });
   }
-  private practiceCargoHousing() {
-    return this.practiceCargo.reduce((sum, { kind, count }) => sum + TROOPS[kind].space * count, 0);
+  private cargoCastleLabel(view: ReturnType<typeof practiceCargoView>) {
+    return view.castleLevel
+      ? `Clan Castle · Level ${view.castleLevel}`
+      : 'Clan Castle not available';
+  }
+  private cargoSiegeLabel(view: ReturnType<typeof practiceCargoView>) {
+    return view.sieges.length
+      ? `Prepared siege: ${view.sieges.map((s) => `${s.count} × ${s.name} (Level ${s.level})`).join(' · ')}`
+      : 'No Siege Machine prepared';
+  }
+  private cargoRoomLabel(view: ReturnType<typeof practiceCargoView>) {
+    return `${n(view.troopCount)} ${view.troopCount === 1 ? 'troop' : 'troops'} · ${view.over ? `${n(view.over)} over capacity` : `${n(view.free)} housing free`}`;
+  }
+  private cargoRowNote(
+    view: ReturnType<typeof practiceCargoView>,
+    row: ReturnType<typeof practiceCargoView>['rows'][number],
+  ) {
+    return row.lockReason || (!view.issue ? row.addReason : '');
   }
   private practiceCargoPanel() {
-    const capacity = siegeCargoCapacity(this.model.clanCastle?.level ?? 0);
-    const housing = this.practiceCargoHousing();
-    const rows = this.practiceCargoTroops().map((kind) => {
-      const { name, space } = TROOPS[kind];
-      const count = this.practiceCargo.find((entry) => entry.kind === kind)?.count ?? 0;
-      return `<li><img src="${hudAsset(kind)}" alt=""><span><b>${name}</b><small>Level ${this.model.troopLevel(kind)} · ${space} housing</small></span>${button(`practice-cargo-remove:${kind}`, '−', 'game-btn stone', `aria-label="Remove ${name}" ${count ? '' : 'disabled'}`)}<output aria-label="${name} in cargo">${count}</output>${button(`practice-cargo-add:${kind}`, '+', 'game-btn green', `aria-label="Add ${name}" ${housing + space <= capacity ? '' : 'disabled'}`)}</li>`;
+    const view = practiceCargoView(this.model, this.practiceCargo);
+    const attrs = (enabled: boolean, reason: string) =>
+      `${enabled ? '' : 'disabled'} aria-description="${html(reason)}" title="${html(reason)}"`;
+    const rows = view.rows.map((row) => {
+      const note = this.cargoRowNote(view, row);
+      return `<li data-cargo-row="${row.kind}" data-cargo-selected="${row.count > 0}" data-cargo-available="${row.available}"><img src="${hudAsset(row.kind)}" alt="" width="40" height="40"><span class="cargo-troop-copy"><b>${html(row.name)}</b><small data-cargo-level>Level ${row.level} · ${row.space} housing each</small><small data-cargo-note ${note ? '' : 'hidden'}>${html(note)}</small></span>${button(`practice-cargo-remove:${row.kind}`, '−', 'game-btn stone', `aria-label="Remove ${html(row.name)}" ${attrs(row.canRemove, row.canRemove ? `Remove one ${row.name} from cargo` : 'None selected')}`)}<output aria-label="${html(row.name)} in cargo" data-cargo-count>${row.count}</output>${button(`practice-cargo-add:${row.kind}`, '+', 'game-btn green', `aria-label="Add ${html(row.name)}" ${attrs(row.canAdd, row.addReason || `Add one ${row.name} · ${row.space} housing`)}`)}</li>`;
     });
-    return `<div class="modal-body practice-cargo-body"><p>Deploy a siege to carry these troops. End the siege to release them, or wait for it to fall.</p><p role="status" class="practice-cargo-capacity">${housing} / ${capacity} troop housing</p><ul class="practice-cargo-rows">${rows.join('')}</ul></div><footer class="modal-footer practice-cargo-footer">${button('practice-cargo-back', 'Back', 'game-btn stone')}${button('practice-cargo-start', 'Start practice', 'game-btn green', housing && housing <= capacity && this.model.siegeCount ? '' : 'disabled')}</footer>`;
+    return `<section class="practice-cargo-summary" data-capacity-state="${view.capacityState}"><div class="cargo-summary-main"><div><p role="status" class="practice-cargo-capacity">${view.housing} / ${view.capacity} troop housing</p><small data-cargo-room>${html(this.cargoRoomLabel(view))}</small></div>${button('practice-cargo-clear', `${icon('RotateCcw', 16)} Clear cargo`, 'game-btn stone', attrs(view.canClear, view.canClear ? 'Empty this practice cargo only' : 'Cargo is empty'))}</div><div class="cargo-meter" role="progressbar" aria-label="Cargo housing" aria-valuemin="0" aria-valuemax="${Math.max(1, view.capacity)}" aria-valuenow="${Math.min(view.capacity, view.housing)}" aria-valuetext="${view.housing} of ${view.capacity} troop housing"><i style="width:${view.percent}%"></i></div><small class="cargo-status" data-cargo-status role="status">${html(view.status)}</small></section><div class="modal-body practice-cargo-body"><section class="cargo-context"><small data-cargo-castle>${html(this.cargoCastleLabel(view))}</small><p data-cargo-sieges>${html(this.cargoSiegeLabel(view))}</p><p class="cargo-note">One prepared siege carries these troops. End it or let it fall to release them. Practice against your village without spending your army or resources.</p></section><ul class="practice-cargo-rows" data-cargo-keys="${view.rows.map((row) => row.kind).join(',')}">${rows.join('')}</ul>${rows.length ? '' : '<p class="cargo-empty">No regular troops are available. Complete a Barracks or Dark Barracks to unlock troops.</p>'}</div><footer class="modal-footer practice-cargo-footer">${button('practice-cargo-back', 'Back', 'game-btn stone', 'aria-description="Discard this draft and return to Campaign"')}${button('practice-cargo-start', 'Start practice', 'game-btn green', attrs(view.canStart, view.status))}</footer>`;
+  }
+  /** Patch the mounted controls so repeated selection does not recreate the troop list. */
+  private patchPracticeCargo(): boolean {
+    const panel = this.modalEl.querySelector<HTMLElement>('[data-panel="practice-cargo"]');
+    if (!panel) return false;
+    const view = practiceCargoView(this.model, this.practiceCargo);
+    const list = panel.querySelector<HTMLElement>('.practice-cargo-rows');
+    if (!list || list.dataset.cargoKeys !== view.rows.map((row) => row.kind).join(','))
+      return false;
+    const focus = document.activeElement as HTMLElement | null;
+    const attr = (el: Element | null, name: string, value: string) => {
+      if (el && el.getAttribute(name) !== value) el.setAttribute(name, value);
+    };
+    const control = (el: HTMLButtonElement | null, enabled: boolean, reason: string) => {
+      if (!el) return;
+      if (el.disabled === enabled) el.disabled = !enabled;
+      attr(el, 'aria-description', reason);
+      attr(el, 'title', reason);
+    };
+    const get = (action: string) =>
+      panel.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+    setText(
+      panel.querySelector('.practice-cargo-capacity'),
+      `${view.housing} / ${view.capacity} troop housing`,
+    );
+    setText(panel.querySelector('[data-cargo-room]'), this.cargoRoomLabel(view));
+    setText(panel.querySelector('[data-cargo-status]'), view.status);
+    setText(panel.querySelector('[data-cargo-castle]'), this.cargoCastleLabel(view));
+    setText(panel.querySelector('[data-cargo-sieges]'), this.cargoSiegeLabel(view));
+    attr(panel.querySelector('.practice-cargo-summary'), 'data-capacity-state', view.capacityState);
+    const meter = panel.querySelector('.cargo-meter');
+    attr(meter, 'aria-valuemax', String(Math.max(1, view.capacity)));
+    attr(meter, 'aria-valuenow', String(Math.min(view.capacity, view.housing)));
+    attr(meter, 'aria-valuetext', `${view.housing} of ${view.capacity} troop housing`);
+    const fill = meter?.querySelector<HTMLElement>('i');
+    if (fill && fill.style.width !== `${view.percent}%`) fill.style.width = `${view.percent}%`;
+    control(
+      get('practice-cargo-clear'),
+      view.canClear,
+      view.canClear ? 'Empty this practice cargo only' : 'Cargo is empty',
+    );
+    control(get('practice-cargo-start'), view.canStart, view.status);
+    for (const row of view.rows) {
+      const el = list.querySelector<HTMLElement>(`[data-cargo-row="${row.kind}"]`);
+      if (!el) continue;
+      attr(el, 'data-cargo-selected', String(row.count > 0));
+      attr(el, 'data-cargo-available', String(row.available));
+      setText(
+        el.querySelector('[data-cargo-level]'),
+        `Level ${row.level} · ${row.space} housing each`,
+      );
+      setText(el.querySelector('[data-cargo-count]'), String(row.count));
+      const note = el.querySelector<HTMLElement>('[data-cargo-note]');
+      const reason = this.cargoRowNote(view, row);
+      setText(note, reason);
+      if (note && note.hidden === !!reason) note.hidden = !reason;
+      control(
+        get(`practice-cargo-remove:${row.kind}`),
+        row.canRemove,
+        row.canRemove ? `Remove one ${row.name} from cargo` : 'None selected',
+      );
+      control(
+        get(`practice-cargo-add:${row.kind}`),
+        row.canAdd,
+        row.addReason || `Add one ${row.name} · ${row.space} housing`,
+      );
+    }
+    if (focus?.matches('button:disabled') && panel.contains(focus)) {
+      const row = focus.closest('[data-cargo-row]');
+      (
+        row?.querySelector<HTMLElement>('button:enabled') ??
+        panel.querySelector<HTMLElement>('[data-action="practice-cargo-back"]')
+      )?.focus({ preventScroll: true });
+    }
+    return true;
   }
   /** Campaign list filter and position; kept between visits. */
   private campaignFilter: CampaignFilter = 'all';
@@ -11814,6 +11917,8 @@ export class HUD {
       setText(el, time(Math.max(0, Number(el.dataset.boostEnd) - m.clock) / 1000));
     if (this.panel === 'achievements') this.patchStarBonus();
     if (this.panel === 'campaign-scout') this.patchScout();
+    if (this.panel === 'practice-cargo' && !this.patchPracticeCargo() && !this.pressedActions.size)
+      this.render();
     if (this.panel === 'starter') this.patchStarter();
     if (refs.obstacleTimes.length) {
       const byId = new Map(m.obstacles.map((o) => [o.id, o]));

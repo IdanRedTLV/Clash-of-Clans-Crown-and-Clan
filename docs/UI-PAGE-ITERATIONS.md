@@ -53,7 +53,7 @@ unverified native screen is described as an exact match.
 | 34 | Starter Pass | Complete |
 | 35 | Campaign | Complete |
 | 36 | Scout village preview | Complete |
-| 37 | Practice siege cargo | Pending |
+| 37 | Practice siege cargo | Complete |
 | 38 | Battle scouting HUD | Pending |
 | 39 | Live battle / deployment HUD | Pending |
 | 40 | Surrender confirmation | Pending |
@@ -2022,3 +2022,58 @@ was not rerun.
 Commit: `Refine Scout preview, loot room and stage-specific actions`.
 
 **Next:** 37 — Practice siege cargo.
+
+### 37 — Practice siege cargo
+
+The [local cargo rules](CAMPAIGN-RULES.md#local-practice-siege-cargo),
+[retained Clan Castle table](../reference/official-wiki/spells-siege-super/clan-castle.md)
+and shipping siege-cargo validator supply the capacity and availability
+semantics. All 14 Castle levels (10–55 troop housing), all 32 regular troop
+types, their current research levels, housing costs and all applicable
+Add/Remove buttons are covered. This is a local own-village practice
+loadout, not the original client's server donation/reinforcement screen.
+
+- The fixed summary shows actual selected troops, used/free housing,
+  capacity meter and exact start blocker. The body identifies the Castle
+  and prepared siege machines by name, count and actual deployment level,
+  explains release and distinguishes local practice from the home army.
+  Selected and unavailable rows are visually distinct. Each Add/Remove
+  control exposes its current purpose or disabled reason. The ready,
+  empty, full, over-capacity and no-available-troop states are explicit.
+- The shared editor view and dispatch use current Castle, siege, ordinary
+  troop eligibility, local levels and `prepareSiegeCargo` validation.
+  Selected troops losing eligibility remain visible and removable rather
+  than becoming an invisible payload. Start cannot accept a stale or
+  invalid selection. Clear empties only the local draft; Add and Remove
+  keep mounted rows and controls while updating their counts and gates.
+- The Close target is 44 CSS pixels, capacity and Clear remain visible
+  when scrolling, and Back and Start stay fixed. Compact landscape uses
+  a smaller header and single-row summary grouping to expose a complete
+  roster row before scrolling. Back and Escape discard the draft and
+  return to the same Campaign list and focused launcher; if it is now
+  unavailable, focus moves to the Army launcher. Close dismisses both.
+
+**Verified:** 78 states × six viewport sizes (468 before and 468 after
+presentations), 26,040 baseline and 26,532 final control observations.
+All 468 undersized Close controls were corrected. No final control sizing,
+reachability, horizontal overflow or body-height failures (the smallest
+scrolling body measured 106 CSS pixels). All 228 focused
+unit tests passed, including the 448 Castle-level/ordinary-troop
+combinations, validation/replay tests, and existing Campaign rules. The
+focused browser checks include all 448 mounted row states (794 enabled
+Add/Remove dispatches), touch capacity fill and cleanup, clear, Back,
+Escape, Close, a stale Start race, live research and Castle changes,
+missing siege recovery and the real practice launch preserving home
+army/resources/trophies. All seven focused Chromium browser cases passed,
+including the existing Campaign-mode navigation and Stone Slammer cargo
+and Battle Drill manual-release/replay regressions. Strict and test
+typechecking and Markdown link validation passed. Before/after
+screenshots and control data are in `output/ui-page-iterations/37-practice-cargo/`.
+
+Exact original-client visual and full-text parity remain unverified; this
+practice configuration is a local feature, not a native-client screen.
+The production build was not rerun.
+
+Commit: `Refine Practice siege cargo validation, controls and responsive review`.
+
+**Next:** 38 — Battle scouting HUD.

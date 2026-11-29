@@ -1,6 +1,7 @@
 import { NATIVE_CAMPAIGN, nativeCampaignPending } from '../game/native-campaign';
 import { practiceLevelAt } from '../game/practice-mode';
 import type { GameModel } from '../game/model';
+import { canOpenPracticeCargo } from './practice-cargo-view';
 
 export type CampaignFilter = 'all' | 'open' | 'stars' | 'done';
 export const CAMPAIGN_FILTERS: readonly CampaignFilter[] = ['all', 'open', 'stars', 'done'];
@@ -99,7 +100,7 @@ export function campaignView(model: GameModel, filter: CampaignFilter = 'all') {
     complete: rows.filter((r) => r.score === 3).length,
     locked: rows.filter((r) => !r.gate.open).length,
     armyReady,
-    cargoReady: !!model.siegeCount && !!model.clanCastle,
+    cargoReady: canOpenPracticeCargo(model),
     ladder: model.ladderPreview,
   };
 }

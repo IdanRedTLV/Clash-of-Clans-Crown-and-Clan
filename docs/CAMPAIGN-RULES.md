@@ -174,3 +174,27 @@ Returning from preparation restores the preview and the appropriate
 focused action even if readiness changes. Back and Escape preserve the
 originating Campaign or Battle Log route. These Scout presentation and
 navigation choices are local rather than verified original-client screens.
+
+### Local practice siege cargo
+
+The [Practice siege cargo audit](UI-PAGE-ITERATIONS.md#37--practice-siege-cargo)
+uses the retained [Clan Castle capacity table](../reference/official-wiki/spells-siege-super/clan-castle.md)
+and the same `prepareSiegeCargo` validator used at battle entry. A completed
+Castle and an existing prepared Siege Machine open the local cargo editor.
+Capacity is the Castle's troop housing (10–55 across levels 1–14), not its
+spell or donated-siege capacity. Only locally unlocked ordinary troops can
+be added; the editor uses their actual researched levels, and cargo is
+separate from the prepared home army. It does not implement requests,
+donations, Clan Castle spell slots or online reinforcement.
+
+The live summary shows selected count, housing used/free, readiness and
+prepared siege names and levels. A previously selected troop that becomes
+unavailable stays visible and removable. A changed Castle, lost siege,
+locked troop or oversized loadout prevents Start, even if the button was
+pressed before the state changed. Clear, Back, Escape and Close only discard
+this local draft. Back/Escape preserve Campaign position and return focus
+(or the Army launcher if cargo is no longer available). Start snapshots the
+validated draft for the current own-village practice; it does not alter the
+home army, resources or trophies. The existing combat engine handles cargo
+release and recording. The layout and wording are authored rather than a
+verified original-client cargo preparation screen.
