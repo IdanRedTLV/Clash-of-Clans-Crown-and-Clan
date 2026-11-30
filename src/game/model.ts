@@ -4,7 +4,7 @@ import {
   updateJellyAttachment,
 } from './native-angry-jelly';
 import { stepSpiritFox } from './native-spirit-fox';
-import { prepareSiegeCargo, type SiegeCargoEntry } from './siege-cargo';
+import { historyPracticeCargo, prepareSiegeCargo, type SiegeCargoEntry, type SiegeCargoSetup } from './siege-cargo';
 import { nativeGlobal, nativeRow, num } from './native-data';
 import { advanceBoostedHelper } from './helper-potion-timing';
 import { encodeArmy, decodeSharedArmy } from './army-share';
@@ -686,6 +686,8 @@ export interface RaidRecord {
   /** Every hero deployed in a roster battle, in lineup order. */
   heroes?: RaidHero[];
   replay?: ReplayData;
+  /** Local Practice cargo remains part of its history even after replay retention expires. */
+  practiceCargo?: SiegeCargoSetup;
   replayUnavailable?: 'limit';
 }
 export interface RaidHero {
@@ -1633,6 +1635,7 @@ export class GameModel {
   private recordBattles = true;
   /** Keep display receipts outside the deterministic combat object and persisted saves. */
   private battleReceipts = new WeakMap<Battle, BattleReceipt>();
+  private battleCargoSetups = new WeakMap<Battle, SiegeCargoSetup>();
   get battleReceipt() {
     return this.battle ? this.battleReceipts.get(this.battle) : undefined;
   }
@@ -7006,6 +7009,7 @@ export class GameModel {
         : {}),
     };
     this.battle = replayBattle(initial);
+    if (siegeCargo) this.battleCargoSetups.set(this.battle, structuredClone(siegeCargo));
     resetPathCaches();
     this.recordingLimitReached = false;
     this.recording = this.recordBattles
@@ -8827,6 +8831,7 @@ export class GameModel {
           }
         : {}),
     });
+    const practiceCargo = this.battleCargoSetups.get(b);
     this.state.raidLog = [
       {
         id: recordId,
@@ -8834,6 +8839,7 @@ export class GameModel {
         ...(b.catalog ? { catalog: b.catalog } : {}),
         index: b.index,
         practice: b.practice,
+        ...(practiceCargo ? { practiceCargo: structuredClone(practiceCargo) } : {}),
         ...(b.ladder ? { ladder: { ...b.ladder } } : {}),
         duration: b.elapsed,
         ...(this.recordingLimitReached ? { replayUnavailable: 'limit' as const } : {}),
@@ -8847,7 +8853,11 @@ export class GameModel {
       },
       ...(this.state.raidLog ?? []),
     ].slice(0, 20);
-    for (const old of this.state.raidLog.slice(REPLAY_LIMIT)) delete old.replay;
+    for (const old of this.state.raidLog.slice(REPLAY_LIMIT)) {
+      const cargo = !old.practiceCargo && old.replay ? historyPracticeCargo(old) : undefined;
+      if (cargo) old.practiceCargo = cargo;
+      delete old.replay;
+    }
     this.advanceJourneyQuest(b);
     this.recording = null;
     this.changed();
@@ -8886,6 +8896,8 @@ export class GameModel {
     if (!this.battle || this.replay || this.battle.finished) return this.state;
     const copy = new GameModel(structuredClone(this.state), this.clock);
     copy.battle = structuredClone(this.battle);
+    const cargo = this.battleCargoSetups.get(this.battle);
+    if (cargo) copy.battleCargoSetups.set(copy.battle, structuredClone(cargo));
     copy.recording = structuredClone(this.recording);
     copy.recordingLimitReached = this.recordingLimitReached;
     copy.suspendBattle();

@@ -58,7 +58,7 @@ unverified native screen is described as an exact match.
 | 39 | Live battle / deployment HUD | Complete |
 | 40 | Surrender confirmation | Complete |
 | 41 | Battle results | Complete |
-| 42 | Battle Log | Pending |
+| 42 | Battle Log | Complete |
 | 43 | Replay transport | Pending |
 | 44 | Saved layouts | Pending |
 | 45 | Settings | Pending |
@@ -2346,3 +2346,70 @@ rerun.
 Commit: `Refine Battle results, settled reward receipts and phase-safe actions`.
 
 **Next:** 42 — Battle Log.
+
+### 42 — Battle Log
+
+The [REA retained record/replay findings](REA-FIDELITY-AUDIT.md), actual
+[history and recording rules](REPLAYS.md#battle-log-receipts-and-archived-cargo),
+and the shipped model cover the 20-result history, up to five recent
+recordings, all 154 current campaign encounters and twelve legacy valley
+encounters.
+
+- Each record displays its actual mode and outcome, opponent, timestamp,
+  stars, destruction, elapsed time, credited/lost resources, trophy
+  change including a zero Ladder loss, net troop/siege/spell use and
+  deployed heroes. Provided lessons, local practice and fan-made raids
+  are distinct; legacy catalog indices are not mapped to native ones.
+  Watch and Export appear only for compatible recordings. Missing,
+  incompatible, recording-limit and retention states explain their
+  actual gate, and the import launcher remains reachable above history.
+- Local cargo practice now stores its small, validated entry setup
+  separately from the recording, with compatible optional save
+  metadata. Checkpoint settlement, village-only backups and replay
+  pruning preserve both its identity and actual historical counts and
+  levels. Older cargo recordings retain their known loadout before
+  subsequent replay pruning or backup omission. Review cargo returns
+  to the local editor with the historical counts and current eligibility,
+  capacity and research; Back/Escape return to the originating record.
+- Every retry uses the real current gate and appropriate action. Locked
+  or pending native records show the reason rather than an ineffective
+  Attack button. Supplied-army lessons open their scout; ordinary native
+  rematches can prepare Army; Ladder reviews its current offer; local
+  practice and the empty log can prepare an empty army. A stale pressed
+  row cannot act on a removed or newly locked record. Stable record
+  IDs preserve exact focus and scroll across Scout, Army and replay
+  routes, including after rotation.
+- The fixed import/count toolbar, scrollable history, 44-pixel Close
+  and aligned record-specific action grids keep even the 20-record
+  and full-roster states reachable on small phones, landscape and
+  desktop. Exact numeric values remain readable without horizontal
+  overflow.
+
+**Verified:** 224 states × eight viewport sizes (1,792 before and 1,792
+after presentations), 12,560 control observations per pass. All 1,792
+undersized baseline Close controls were corrected. The final pass found
+no undersized, clipped or unreachable controls, horizontal history
+overflow or collapsed scroll body. All 559 focused unit tests passed,
+including every current and legacy stage, gate variants, correct cargo
+checkpoint/backup/retention behavior, replay compatibility and existing
+save/replay regression suites. Browser checks cover all mounted
+campaign records, empty and populated preparation paths, stale record
+presses, a scrolled archived cargo review with changed research and
+missing Castle requirements, actual import/export and returning from
+the exact replay/scout/Army record. All 19 distinct focused Chromium
+cases passed. The archived cargo fixture now initializes the research
+roster, and the rotation return reserves a small viewport-specific
+margin to avoid fractional-pixel clipping; both passed on retry. Strict
+and test typechecking, Markdown links and whitespace checks passed.
+
+Geometry captures are in `output/ui-page-iterations/42-battle-log/`.
+The high-volume fixture freezes the background and uses mounted history
+records; it does not load every recorded battlefield. Loaded touch
+and replay captures are in `output/battle-log-iteration-regression/`,
+`output/battle-log-iteration-final/` and
+`output/battle-log-iteration-rotation/`. Exact native history-screen visual and full-text parity remain unverified; this
+history interface is authored. The production build was not rerun.
+
+Commit: `Refine Battle Log records, archived cargo and retry navigation`.
+
+**Next:** 43 — Replay transport.

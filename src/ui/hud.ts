@@ -67,6 +67,7 @@ import {
 } from './battle-live-view';
 import { surrenderView } from './surrender-view';
 import { battleResultView, nextResultScout } from './battle-result-view';
+import { battleLogView, battleLogRow, recordedCargoDraft } from './battle-log-view';
 import { sweeperStats } from '../game/air-control-stats';
 import {
   nativeRow,
@@ -156,7 +157,6 @@ import {
 import { deliverFile } from './share-file';
 import { Fullscreen, safariTab } from './fullscreen';
 import { typingTarget } from './keyboard';
-import { compatibleReplayVersion } from '../game/replay';
 import { heroHallState, heroHallUpgradeView } from './hero-hall';
 import { journeyView, journeyRewardPreview, journeySnapshot } from './journey-view';
 import { petHouseState, petHouseView, petAssignmentView, petAttributes, PET_DESCRIPTIONS } from './pet-house';
@@ -295,7 +295,6 @@ import {
   SPELL_BOUNDARY_WARNING,
   timedBattle,
   EPIC_ITEM_GEMS,
-  raidHeroes,
   type Army,
   type SpellBook,
   type Battle,
@@ -1147,7 +1146,7 @@ const RECALL_CARD_ART = {
 } as const;
 type RepeatAttack = Pick<Battle, 'index' | 'catalog'> & { ladder: boolean };
 
-type BattleLogReturn = { scroll: number; focus: FocusMark | null; launcher: FocusMark | null };
+type BattleLogReturn = { scroll: number; focus: FocusMark | null; launcher: FocusMark | null; recordId?: number; viewport: [number, number] };
 
 export class HUD {
   private recallCardImages = new Map<string, HTMLImageElement>();
@@ -2112,7 +2111,10 @@ export class HUD {
       }
     }
     if (this.panel === 'treasure') this.treasureConfirm = null;
-    if (this.panel === 'practice-cargo') this.practiceCargo = [];
+    if (this.panel === 'practice-cargo') {
+      this.practiceCargo = [];
+      this.cargoLogReturn = undefined;
+    }
     if (this.panel === 'campaign-scout') {
       this.scoutLogReturn = undefined;
       this.scoutCampaignFocus = null;
@@ -2263,6 +2265,8 @@ export class HUD {
       scroll: this.modalEl.querySelector('.battle-log-body')?.scrollTop ?? 0,
       focus: focusMark(source),
       launcher: this.focusBefore,
+      recordId: Number(source?.closest<HTMLElement>('[data-raid-id]')?.dataset.raidId) || undefined,
+      viewport: [innerWidth, innerHeight],
     };
   }
   private returnToBattleLog(previous: BattleLogReturn) {
@@ -2271,13 +2275,23 @@ export class HUD {
     const log = this.modalEl.querySelector('.battle-log-body');
     if (log) log.scrollTop = previous.scroll;
     restoreFocusMark(previous.focus);
+    if (previous.recordId !== undefined && !log?.contains(document.activeElement)) {
+      (
+        this.modalEl.querySelector<HTMLElement>(`#raid-title-${previous.recordId}`) ??
+        this.modalEl.querySelector<HTMLElement>('#battle-log-heading')
+      )?.focus({ preventScroll: true });
+    }
     const control = document.activeElement;
     if (previous.focus && control instanceof HTMLElement && log?.contains(control)) {
       // Rotation can put the restored control outside the old scroll window.
       const bounds = control.getBoundingClientRect();
       const viewport = log.getBoundingClientRect();
-      if (bounds.top < viewport.top || bounds.bottom > viewport.bottom)
-        control.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      // A changed viewport can leave the focused action a fractional pixel
+      // outside the final clip after the dialog's opening animation.
+      const rotated = previous.viewport[0] !== innerWidth || previous.viewport[1] !== innerHeight;
+      const edge = rotated ? 8 : 0;
+      if (bounds.top < viewport.top + edge) log.scrollTop += bounds.top - viewport.top - Math.max(5, edge);
+      else if (bounds.bottom > viewport.bottom - edge) log.scrollTop += bounds.bottom - viewport.bottom + Math.max(5, edge);
     }
   }
   private returnFromScout() {
@@ -2401,6 +2415,20 @@ export class HUD {
     ) {
       this.render();
       return;
+    }
+    const logCard = this.actionSource?.closest<HTMLElement>('[data-raid-id]');
+    if (logCard) {
+      const id = Number(logCard.dataset.raidId);
+      const position = m.state.raidLog?.findIndex(record => record.id === id) ?? -1;
+      const row = position >= 0 ? battleLogRow(m, m.state.raidLog![position], position) : null;
+      const valid = this.panel === 'battle-log' && !m.battle && row &&
+        (verb === 'replay' || verb === 'replay-export'
+          ? row.canReplay && Number(arg) === id
+          : row.retry?.enabled && row.retry.action === a);
+      if (!valid) {
+        this.render();
+        return;
+      }
     }
     switch (verb) {
       case 'blacksmith':
@@ -3680,6 +3708,26 @@ export class HUD {
       case 'battle-log':
         this.show('battle-log');
         break;
+      case 'log-prepare': {
+        if (this.panel !== 'battle-log' || m.battle) break;
+        const position = m.state.raidLog?.findIndex(record => record.id === Number(arg)) ?? -1;
+        if (arg && (position < 0 || battleLogRow(m,m.state.raidLog![position],position).retry?.action !== a)) break;
+        if (!arg && m.armyReady) break;
+        this.showDrawer('army');
+        break;
+      }
+      case 'log-cargo': {
+        if (this.panel !== 'battle-log' || m.battle) break;
+        const position = m.state.raidLog?.findIndex(record => record.id === Number(arg)) ?? -1;
+        if (position < 0) break;
+        const record = m.state.raidLog![position];
+        const row = battleLogRow(m,record,position);
+        if (!row.cargo || row.retry?.action !== a) break;
+        this.cargoLogReturn = this.captureBattleLogReturn();
+        this.practiceCargo = recordedCargoDraft(m, record);
+        this.show('practice-cargo');
+        break;
+      }
       case 'army-share':
         void this.shareArmy(arg === 'current' ? undefined : Number(arg));
         break;
@@ -3789,7 +3837,8 @@ export class HUD {
         break;
       }
       case 'replay-import':
-        document.querySelector<HTMLInputElement>('#import-replay-file')!.click();
+        if (this.panel === 'battle-log' && !m.battle)
+          document.querySelector<HTMLInputElement>('#import-replay-file')!.click();
         break;
       case 'replay-exit': {
         const raid = m.goblinRaid;
@@ -3842,6 +3891,7 @@ export class HUD {
         break;
       case 'practice-cargo':
         if (this.panel !== 'campaign' || !canOpenPracticeCargo(m)) break;
+        this.cargoLogReturn = undefined;
         this.practiceCargo = [];
         this.show('practice-cargo');
         break;
@@ -3882,6 +3932,7 @@ export class HUD {
           break;
         }
         this.practiceCargo = [];
+        this.cargoLogReturn = undefined;
         this.panel = null;
         this.drawerPanel = null;
         this.resultShown = false;
@@ -5037,6 +5088,13 @@ export class HUD {
       restoreFocusMark(focused);
       if (result && !this.modalEl.contains(document.activeElement))
         this.modalEl.querySelector<HTMLElement>('#result-title')?.focus({ preventScroll: true });
+      if (this.panel === 'battle-log' && !this.modalEl.contains(document.activeElement)) {
+        const record = active.closest<HTMLElement>('[data-raid-id]')?.dataset.raidId;
+        (
+          (record ? this.modalEl.querySelector<HTMLElement>(`#raid-title-${record}`) : null) ??
+          this.modalEl.querySelector<HTMLElement>('#battle-log-heading')
+        )?.focus({ preventScroll: true });
+      }
       if (
         this.panel === 'merge-confirm' &&
         focused.action === 'merge-confirm' &&
@@ -9512,7 +9570,7 @@ export class HUD {
       'recipe-confirm': 'Review the army and hero lineup before replacing your prepared army.',
       'merge-details': 'Check the requirements and locate eligible defenses.',
       'merge-confirm': 'Check the two defenses and the cost before starting.',
-      'battle-log': 'Review your last 20 attacks and watch replays.',
+      'battle-log': 'Review your recent attacks, rewards and recorded battles.',
       blacksmith: 'Equip your heroes and upgrade their abilities.',
       heroes: 'Upgrade heroes and choose your attack lineup.',
       journey: 'Earn rewards as your heroes gain levels.',
@@ -9843,38 +9901,37 @@ export class HUD {
     return `<article class="preset-card recipe-card" data-recipe="${recipe.id}" data-recipe-state="${view.state}" data-recipe-guide="${!!recipe.guide}" aria-labelledby="recipe-heading-${recipe.id}"><div class="recipe-head"><h3 id="recipe-heading-${recipe.id}" tabindex="-1">${html(recipe.name)}</h3><small>${html(creator)} · ${armySpace(recipe.army)} troop · ${spellSpace(recipe.spells)} spell spaces${siege ? ` · ${siege} siege` : ''}</small></div><div class="recipe-state-row"><strong class="recipe-state-label">${html(stateLabel)}</strong>${view.savedSlots.length ? `<span class="recipe-saved-note">Saved in slot${view.savedSlots.length === 1 ? '' : 's'} ${view.savedSlots.map(slot => slot+1).join(', ')}</span>` : ''}</div>${this.quickCapacity(recipe.army,recipe.spells)}${view.issue ? `<p class="quick-status-message bad">${html(view.issue)} You can still save this recipe for later.</p>` : view.changes.length ? `<p class="quick-status-message">${view.changes.length} lineup or loadout ${view.changes.length === 1 ? 'note' : 'notes'} to review before using this army.</p>` : '<p class="quick-status-message">All preparation and lineup requirements are met.</p>'}<div class="preset-actions cookbook-card-actions">${button(`recipe-use:${recipe.id}`, `${icon('Check',16)} ${view.issue ? ARMY_RECIPE_TEXTS.cannotTrain : 'Use army'}`, 'game-btn green', `${view.issue ? 'disabled' : ''} aria-description="${html(view.issue ?? (view.changes.length ? 'Review lineup changes before replacing your army' : 'Replace the current prepared army'))}"`)}${recipe.guide ? `<a class="game-btn stone" href="${html(recipe.guide)}" target="_blank" rel="noopener noreferrer" title="Opens the creator’s video in a new tab">${icon('Play',16)} Watch guide</a>` : ''}${save}</div>${this.quickArmyComposition(recipe.army,recipe.spells,`recipe-${recipe.id}`)}${recipe.heroes.length ? this.presetHeroes(recipe,ARMY_RECIPE_TEXTS.autofix) : ''}${this.castleComposition(recipe.castle,true,`castle-${recipe.id}`)}</article>`;
   }
   private battleLog() {
-    const log = this.model.state.raidLog ?? [];
-    return `<div class="modal-body battle-log-body"><div class="replay-import-bar">${button('replay-import', `${icon('Upload', 17)} Open shared replay`, 'game-btn blue')}<small>Watch a replay file without replacing your village.</small></div>${
-      log.length
-        ? log
-            .map((r) => {
-              const campaign = r.catalog === 'goblin-v1' && !r.ladder && !r.practice;
-              const fixedArmy = campaign && !!practiceLevelAt(r.index);
-              const open = campaign && this.model.campaignOpen(r.index) && !campaignPending(r.index);
-              const prepare = open && !fixedArmy && !this.model.armyReady;
-              const retryReady = fixedArmy ? open : this.model.armyReady || prepare;
-              const retryAction = r.practice
-                ? 'practice'
-                : `${prepare || fixedArmy ? 'campaign-scout' : 'attack'}:${r.index}`;
-              const retryLabel = r.practice
-                ? 'Practice again'
-                : fixedArmy
-                  ? 'Scout lesson'
-                  : prepare ? 'Prepare army' : 'Attack village';
-              return `<article class="raid-record"><div class="raid-record-head"><div><small>${r.practice || fixedArmy ? 'PRACTICE' : r.ladder ? 'LADDER' : 'CAMPAIGN'} · ${new Date(r.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${new Date(r.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</small><h3>${r.practice ? 'Your village' : campaignStage(r.index, r.catalog).name}</h3></div><div class="raid-score"><b>${r.result.destruction}%</b><span aria-label="${r.result.stars} stars">${'★'.repeat(r.result.stars)}<i>${'★'.repeat(3 - r.result.stars)}</i></span></div></div><p class="raid-loot">${r.practice ? 'Practice · no army losses or rewards' : `${coin} ${n(r.result.gold)} ${elixir} ${n(r.result.elixir)}${r.result.dark !== undefined ? ` ${resource('dark')} ${n(r.result.dark)}` : ''} ${r.result.trophies ? `${icon('Trophy', 16)} ${r.result.trophies > 0 ? '+' : ''}${r.result.trophies}` : ''}`}<span>${time(r.duration)}</span></p><small class="deployed-label">TROOPS &amp; SPELLS DEPLOYED</small>${this.composition(r.deployed, r.spells)}${compatibleReplayVersion(r.replay?.version) ? button(`replay:${r.id}`, `${icon('Play', 16)} Watch replay`, 'game-btn blue replay-watch') + button(`replay-export:${r.id}`, `${icon('Download', 16)} Export replay`, 'game-btn stone') : `<p class="replay-unavailable">${r.replay ? 'Replay unavailable · Recorded before a combat update.' : r.replayUnavailable === 'limit' ? 'Replay unavailable · This attack exceeded the recording limit.' : 'Replay unavailable · Recordings kept for the latest five attacks.'}</p>`}${raidHeroes(
-                  r,
-                )
-                  .map(
-                    (h) =>
-                      `<p class="hero-log">${HERO_SOURCE[h.kind]} · Level ${h.level} · ${h.abilityUsed ? 'Ability used' : 'Ability unused'}</p>`,
-                  )
-                  .join(
-                    '',
-                  )}${r.ladder ? button('ladder', `${icon('Swords', 15)} ${this.model.armyReady ? 'Next ladder match' : 'Prepare army for Ladder'}`, 'game-btn stone') : r.practice || r.catalog === 'goblin-v1' ? button(retryAction, `${icon('Swords', 15)} ${retryLabel}`, 'game-btn stone', retryReady ? '' : 'disabled') : ''}</article>`;
-            })
-            .join('')
-        : `<div class="empty-log">${icon('ScrollText', 48)}<h2>Your story starts here</h2><p>Complete a campaign or practice attack to record its result and the army you deployed.</p>${button('practice', 'Practice your defense', 'game-btn blue', this.model.armyReady ? '' : 'disabled')}</div>`
-    }</div>`;
+    const v = battleLogView(this.model);
+    const date = (at: number) => {
+      const d = new Date(at);
+      return Number.isFinite(d.getTime())
+        ? `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
+        : 'Unknown date';
+    };
+    const row = (view: ReturnType<typeof battleLogRow>) => {
+      const r = view.record, result = r.result;
+      const loot = view.loot.length
+        ? `<div class="raid-wallet" aria-label="Raid loot received">${view.loot.map(l=>`<span data-log-loot="${l.kind}">${resource(l.kind)} <span><small>${GEM_TEXTS[l.kind]}</small><b data-log-received>${n(l.received)}</b></span></span>`).join('')}</div>`
+        : r.ladder ? '<p>No raid loot; trophy stake only.</p>' : '<p>Practice · no army losses or rewards</p>';
+      const overflow = view.lost
+        ? `<p class="raid-overflow">Loot lost to storage limits: ${view.loot.filter(l=>l.lost).map(l=>`<span data-log-lost="${l.kind}">${n(l.lost)} ${GEM_TEXTS[l.kind]}</span>`).join(' · ')}</p>`
+        : '';
+      const trophies = r.ladder || result.trophies !== 0
+        ? `<p class="raid-trophies">${icon('Trophy',17)} <b data-log-trophies>${result.trophies > 0 ? '+' : ''}${result.trophies}</b> trophies${r.ladder ? ` · opponent ${n(r.ladder.opponent)} · stake +${n(r.ladder.win)} / −${n(r.ladder.loss)}` : ' · historic record'}</p>`
+        : '';
+      const cargo = view.cargo
+        ? `<section class="raid-cargo"><h4>Practice siege cargo · Castle level ${view.cargo.castleLevel}</h4><ul>${view.cargo.troops.map(t=>`<li data-log-cargo-kind="${t.kind}"><img src="${hudAsset(t.kind)}" alt=""><span>${n(t.count)} × ${html(TROOPS[t.kind].name)} · Level ${t.level}</span></li>`).join('')}</ul><p>Recorded loadout; retry uses current village research and capacity.</p></section>`
+        : '';
+      const actions = [
+        ...(view.canReplay ? [
+          button(`replay:${r.id}`, `${icon('Play',16)} Watch replay`, 'game-btn blue replay-watch', `id="log-watch-${r.id}" aria-description="Watch this attack without changing your village"`),
+          button(`replay-export:${r.id}`, `${icon('Download',16)} Export replay`, 'game-btn stone', `id="log-export-${r.id}" aria-description="Download a portable replay file for this attack"`),
+        ] : []),
+        ...(view.retry ? [button(view.retry.action, `${icon('Swords',16)} ${html(view.retry.label)}`, 'game-btn stone', `id="log-retry-${r.id}" ${view.retry.enabled ? '' : 'disabled'} aria-description="${html(view.retry.reason)}"`)] : []),
+      ];
+      return `<article class="raid-record" data-raid-id="${r.id}" data-log-mode="${view.mode}" aria-labelledby="raid-title-${r.id}"><header class="raid-record-head"><div><span class="raid-mode-label">${view.modeLabel}</span><small class="raid-date">${html(date(r.at))}</small><h3 id="raid-title-${r.id}" tabindex="-1">${html(view.name)}</h3></div><div class="raid-score"><strong>${view.title}</strong><b>${result.destruction}%</b><span role="img" aria-label="${starCountLabel(result.stars)}">${'★'.repeat(result.stars)}<i>${'★'.repeat(3-result.stars)}</i></span></div></header><p class="raid-duration">${icon('Clock3',14)} Elapsed ${clock(r.duration)}</p><div class="raid-loot">${loot}${overflow}${trophies}</div><section class="raid-army"><h4 class="deployed-label">ARMY USED</h4><p>${n(view.troops)} troops · ${n(view.siege)} siege machines · ${n(view.spellCount)} spells</p>${view.troops || view.siege || view.spellCount ? this.composition(r.deployed,r.spells) : ''}${view.heroes.map(h=>`<p class="hero-log">${html(HERO_SOURCE[h.kind])} · Level ${h.level} · ${h.abilityUsed ? 'Ability used' : 'Ability unused'}</p>`).join('')}</section>${cargo}${view.canReplay?'':`<p class="replay-unavailable">${icon('Info',15)} <span>Replay unavailable · ${html(view.replayReason)}</span></p>`}${view.retry && !view.retry.enabled ? `<p class="raid-retry-note" data-log-retry-note>${html(view.retry.reason)}</p>` : view.mode === 'legacy' ? '<p class="raid-retry-note">Historic valley record. Replay or review this result; legacy maps are not offered in the current campaign.</p>' : ''}${actions.length ? `<div class="raid-actions">${actions.join('')}</div>` : ''}</article>`;
+    };
+    return `<div class="replay-import-bar battle-log-toolbar"><div><h2 id="battle-log-heading" tabindex="-1">${v.rows.length}/20 attacks</h2><small>${v.recordings} compatible ${v.recordings===1?'recording':'recordings'} · new attacks retain up to five recent replays</small></div>${button('replay-import', `${icon('Upload',17)} Open shared replay`, 'game-btn blue', 'id="log-import" aria-description="Watch a replay file without replacing your village"')}</div><div class="modal-body battle-log-body" id="battle-log-details" role="region" aria-label="Recorded attacks" tabindex="0">${v.rows.length ? v.rows.map(row).join('') : `<div class="empty-log">${icon('ScrollText',48)}<h2>Your story starts here</h2><p>Complete a campaign, Ladder or practice attack to record the result and army used.</p>${v.armyReady ? button('practice','Practice your defense','game-btn blue','id="log-empty-action"') : button('log-prepare','Prepare army','game-btn blue','id="log-empty-action" aria-description="Open Army and prepare for a practice attack"')}</div>`}</div>`;
   }
   /** Return to the actual inspected tile, preserving a compatible catalog filter and scroll. */
   private returnToUnitArmy(kind: ResearchKind) {
@@ -10991,8 +11048,15 @@ export class HUD {
     setText(body.querySelector('[data-scout-loot-note]'), this.scoutLootNote(view));
   }
   private practiceCargo: SiegeCargoEntry[] = [];
+  private cargoLogReturn?: BattleLogReturn;
   private returnFromPracticeCargo() {
+    const previous = this.cargoLogReturn;
+    this.cargoLogReturn = undefined;
     this.practiceCargo = [];
+    if (previous) {
+      this.returnToBattleLog(previous);
+      return;
+    }
     this.show('campaign');
     (
       this.modalEl.querySelector<HTMLElement>('[data-action="practice-cargo"]:enabled') ??
@@ -11026,7 +11090,7 @@ export class HUD {
       const note = this.cargoRowNote(view, row);
       return `<li data-cargo-row="${row.kind}" data-cargo-selected="${row.count > 0}" data-cargo-available="${row.available}"><img src="${hudAsset(row.kind)}" alt="" width="40" height="40"><span class="cargo-troop-copy"><b>${html(row.name)}</b><small data-cargo-level>Level ${row.level} · ${row.space} housing each</small><small data-cargo-note ${note ? '' : 'hidden'}>${html(note)}</small></span>${button(`practice-cargo-remove:${row.kind}`, '−', 'game-btn stone', `aria-label="Remove ${html(row.name)}" ${attrs(row.canRemove, row.canRemove ? `Remove one ${row.name} from cargo` : 'None selected')}`)}<output aria-label="${html(row.name)} in cargo" data-cargo-count>${row.count}</output>${button(`practice-cargo-add:${row.kind}`, '+', 'game-btn green', `aria-label="Add ${html(row.name)}" ${attrs(row.canAdd, row.addReason || `Add one ${row.name} · ${row.space} housing`)}`)}</li>`;
     });
-    return `<section class="practice-cargo-summary" data-capacity-state="${view.capacityState}"><div class="cargo-summary-main"><div><p role="status" class="practice-cargo-capacity">${view.housing} / ${view.capacity} troop housing</p><small data-cargo-room>${html(this.cargoRoomLabel(view))}</small></div>${button('practice-cargo-clear', `${icon('RotateCcw', 16)} Clear cargo`, 'game-btn stone', attrs(view.canClear, view.canClear ? 'Empty this practice cargo only' : 'Cargo is empty'))}</div><div class="cargo-meter" role="progressbar" aria-label="Cargo housing" aria-valuemin="0" aria-valuemax="${Math.max(1, view.capacity)}" aria-valuenow="${Math.min(view.capacity, view.housing)}" aria-valuetext="${view.housing} of ${view.capacity} troop housing"><i style="width:${view.percent}%"></i></div><small class="cargo-status" data-cargo-status role="status">${html(view.status)}</small></section><div class="modal-body practice-cargo-body"><section class="cargo-context"><small data-cargo-castle>${html(this.cargoCastleLabel(view))}</small><p data-cargo-sieges>${html(this.cargoSiegeLabel(view))}</p><p class="cargo-note">One prepared siege carries these troops. End it or let it fall to release them. Practice against your village without spending your army or resources.</p></section><ul class="practice-cargo-rows" data-cargo-keys="${view.rows.map((row) => row.kind).join(',')}">${rows.join('')}</ul>${rows.length ? '' : '<p class="cargo-empty">No regular troops are available. Complete a Barracks or Dark Barracks to unlock troops.</p>'}</div><footer class="modal-footer practice-cargo-footer">${button('practice-cargo-back', 'Back', 'game-btn stone', 'aria-description="Discard this draft and return to Campaign"')}${button('practice-cargo-start', 'Start practice', 'game-btn green', attrs(view.canStart, view.status))}</footer>`;
+    return `<section class="practice-cargo-summary" data-capacity-state="${view.capacityState}"><div class="cargo-summary-main"><div><p role="status" class="practice-cargo-capacity">${view.housing} / ${view.capacity} troop housing</p><small data-cargo-room>${html(this.cargoRoomLabel(view))}</small></div>${button('practice-cargo-clear', `${icon('RotateCcw', 16)} Clear cargo`, 'game-btn stone', attrs(view.canClear, view.canClear ? 'Empty this practice cargo only' : 'Cargo is empty'))}</div><div class="cargo-meter" role="progressbar" aria-label="Cargo housing" aria-valuemin="0" aria-valuemax="${Math.max(1, view.capacity)}" aria-valuenow="${Math.min(view.capacity, view.housing)}" aria-valuetext="${view.housing} of ${view.capacity} troop housing"><i style="width:${view.percent}%"></i></div><small class="cargo-status" data-cargo-status role="status">${html(view.status)}</small></section><div class="modal-body practice-cargo-body"><section class="cargo-context"><small data-cargo-castle>${html(this.cargoCastleLabel(view))}</small><p data-cargo-sieges>${html(this.cargoSiegeLabel(view))}</p><p class="cargo-note">One prepared siege carries these troops. End it or let it fall to release them. Practice against your village without spending your army or resources.</p></section><ul class="practice-cargo-rows" data-cargo-keys="${view.rows.map((row) => row.kind).join(',')}">${rows.join('')}</ul>${rows.length ? '' : '<p class="cargo-empty">No regular troops are available. Complete a Barracks or Dark Barracks to unlock troops.</p>'}</div><footer class="modal-footer practice-cargo-footer">${button('practice-cargo-back', 'Back', 'game-btn stone', this.cargoLogReturn ? 'aria-description="Discard this draft and return to Battle Log"' : 'aria-description="Discard this draft and return to Campaign"')}${button('practice-cargo-start', 'Start practice', 'game-btn green', attrs(view.canStart, view.status))}</footer>`;
   }
   /** Patch the mounted controls so repeated selection does not recreate the troop list. */
   private patchPracticeCargo(): boolean {

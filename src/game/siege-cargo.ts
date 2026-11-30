@@ -67,3 +67,14 @@ export function prepareSiegeCargo(value: unknown): SiegeCargoSetup | undefined {
   );
   return { castleLevel, troops: ordered };
 }
+
+/** Retain a local practice's entry cargo independently of playback retention. */
+export function historyPracticeCargo(record: {
+  practice: boolean;
+  practiceCargo?: SiegeCargoSetup;
+  replay?: { initial?: { siegeCargo?: SiegeCargoSetup } };
+}) {
+  return record.practice
+    ? prepareSiegeCargo(record.practiceCargo ?? record.replay?.initial?.siegeCargo)
+    : undefined;
+}

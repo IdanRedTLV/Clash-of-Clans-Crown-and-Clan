@@ -1,3 +1,4 @@
+import { historyPracticeCargo, prepareSiegeCargo } from './siege-cargo';
 import { validLadderMatch } from './ladder';
 import { validJourney } from './heroes-journey';
 import { validAchievements } from './achievements';
@@ -326,6 +327,12 @@ function validateVersion(input: unknown, version: GridVersion = SAVE_VERSION): i
           !finite(r.duration) ||
           r.duration > Number.MAX_SAFE_INTEGER ||
           (r.replayUnavailable !== undefined && r.replayUnavailable !== 'limit') ||
+          (r.practiceCargo !== undefined &&
+            (!r.practice ||
+              !prepareSiegeCargo(r.practiceCargo) ||
+              (r.replay !== undefined &&
+                JSON.stringify(prepareSiegeCargo(r.practiceCargo)) !==
+                  JSON.stringify(prepareSiegeCargo(r.replay?.initial?.siegeCargo))))) ||
           !armyRecord(r.deployed) ||
           !spellRecord(r.spells) ||
           (r.hero !== undefined &&
@@ -571,6 +578,12 @@ const REPLAY_KEY = (record: { id: number; at: number }) => `replay:${record.id}:
 /** Committed recordings, or a key whose recording has not been loaded into memory yet. */
 const storedReplays = new Map<string, ReplayData | undefined>();
 const pendingReplayChanges = new Set<{ added: string[]; dropped: string[] }>();
+/** Older cargo recordings also keep their history when the recording is removed. */
+function raidSummaryWithoutReplay(record: NonNullable<Save['raidLog']>[number]) {
+  const { replay: _, ...summary } = record;
+  const cargo = summary.practiceCargo ?? historyPracticeCargo(record);
+  return cargo ? { ...summary, practiceCargo: cargo } : summary;
+}
 /** The village without its recordings; the in-memory state keeps them. */
 export function villageSnapshot(state: Save): Save {
   if (!state.raidLog?.some((record) => record.replay)) return state;
@@ -578,8 +591,7 @@ export function villageSnapshot(state: Save): Save {
     ...state,
     raidLog: state.raidLog.map((record) => {
       if (!record.replay) return record;
-      const { replay: _, ...rest } = record;
-      return rest;
+      return raidSummaryWithoutReplay(record);
     }),
   };
 }
@@ -836,13 +848,15 @@ export function saveFileText(state: Save, recordings = true): SaveFile {
   const log = state.raidLog ?? [];
   const recorded = log.filter((record) => record.replay).length;
   let copy: Save = state;
-  if (!recordings && recorded) copy = { ...state, raidLog: log.map(({ replay: _, ...r }) => r) };
+  if (!recordings && recorded) copy = villageSnapshot(state);
   let text = JSON.stringify(copy);
   let dropped = recordings ? 0 : recorded;
   if (byteLength(text) > MAX_SAVE_FILE_BYTES) {
     const trimmed = structuredClone(copy);
     for (const record of [...(trimmed.raidLog ?? [])].reverse()) {
       if (!record.replay) continue;
+      const cargo = !record.practiceCargo ? historyPracticeCargo(record) : undefined;
+      if (cargo) record.practiceCargo = cargo;
       delete record.replay;
       dropped++;
       text = JSON.stringify(trimmed);
@@ -885,8 +899,7 @@ export async function keepReplacedVillage(state: Save): Promise<boolean> {
   let recordings = 0;
   const raidLog = state.raidLog?.map((record) => {
     if (!record.replay || ++recordings <= REPLAY_LIMIT) return record;
-    const { replay: _, ...summary } = record;
-    return summary;
+    return raidSummaryWithoutReplay(record);
   });
   const at = Math.max(Date.now(), (replacedVillage()?.at ?? 0) + 1);
   const village = saveFileText({ ...state, raidLog });

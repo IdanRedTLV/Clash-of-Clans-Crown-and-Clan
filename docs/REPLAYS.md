@@ -12,6 +12,43 @@ also bounds panel height at 190 pixels in narrow portrait and 136 pixels in
 landscape, leaving more of the recorded battlefield visible. Desktop controls
 retain their text labels. This presentation change adds no recording version.
 
+
+## Battle Log receipts and archived cargo
+
+The [Battle Log audit](UI-PAGE-ITERATIONS.md#42--battle-log) distinguishes the
+current native campaign, fan-made raids, provided-army lessons, Ladder,
+local practice and legacy valley records. Actual historic score, elapsed
+time, credited/lost loot, trophy changes, net army use and hero abilities
+remain visible after a recording is no longer available. The 20-result
+limit and five-recording retention rule are unchanged. Watch and Export
+operate on the exact compatible record; older, discarded, limited and
+no-longer-retained recordings have an explanation instead. Open shared
+replay is always reachable above the scrolling history.
+
+New local siege-cargo practice records include the optional
+`RaidRecord.practiceCargo` setup independently of replay data. Its Castle
+level and ordered troop counts/levels are captured at entry, including a
+checkpoint settlement and a battle that cannot retain its recording.
+The optional field is validated against the pinned siege-cargo rules and,
+when a replay exists, must agree with that replay's setup. Older records
+with cargo data in the recording display it and retain it when the
+recording is subsequently pruned or omitted from a backup; records with
+neither source do not invent historical cargo. Backups without replays preserve
+the new field. No combat/replay version change is needed.
+
+Review cargo reopens the local editor with the historical troop counts,
+using the current village's research, Castle capacity and prepared siege
+for the next practice. Missing or locked requirements remain visible;
+the review changes no home stock, and Start practice rechecks the gate
+without spending the home army. Back and Escape return to the
+originating history record. Campaign and lesson retries share the current
+campaign gate, Ladder uses a current opponent offer, and an empty army
+can be prepared before practice. Stable record-specific actions preserve
+scroll and focus after Scout, Army and replay returns. Historic legacy
+valley summaries never retry against a coincidentally numbered current
+native stage. These are local interface and routing choices; exact native
+history-screen presentation remains unverified.
+
 ## Reproduction and isolation
 
 `src/game/replay.ts` defines a versioned initial snapshot containing the actual enemy layout, defense levels and upgrade state, original army/spells, troop and spell research levels, King level/Town Hall, and starting unit identifier. A compact event stream records successful troop deployments, spell casts, hero deployment, manual hero activation, and battle termination, in order at simulation-step boundaries. Failed inputs and selection/camera movements are not recorded. The actual simulation deltas are preserved, including scouting time. Automatic hero activation, traps, mortar impacts, and combat outcomes are reproduced by the normal simulation.
