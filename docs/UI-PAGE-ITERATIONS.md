@@ -2722,3 +2722,17 @@ checks in each individual iteration; it is not an assertion that all possible
 parameter permutations were clicked or that every original-client pixel or
 string was matched. Retained REA facts establish the supported rules and
 relationships; Crown & Clan's UI layout and copy remain authored.
+
+The packaged Chromium release check also passed, including actual startup,
+layout-link recovery, Shop, collection, research, saved-village tab handoff,
+replay, and a real offline reload with Army and replay still usable. The
+report has no page errors (`output/playtest/production-report.json`); the
+worker cache matched the newly built release. WebKit was not run in this
+environment because that browser was not installed.
+
+All five cross-page browser cases passed after updating the aggregate test's
+Epic hero-tab selector to the newly reviewed accessible name (the separate
+Blacksmith tab retains its own name). The actual navigation cases cover
+Shop/Army/Epic keyboard selection and return, merge Details, and 28 named
+village/facility launch routes. The final startup update and save-failure
+regressions were rerun after the last visual adjustments, both passing.

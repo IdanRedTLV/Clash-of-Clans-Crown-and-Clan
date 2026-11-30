@@ -449,7 +449,7 @@ test('Shop, Quick Armies and Equipment tabs use the same keyboard selection and 
   await page.locator('.context-actions [data-action="magic-items"]').tap();
   await page.getByRole('button', { name: 'Weekly Deals', exact: true }).tap();
   await page.getByRole('button', { name: 'Epic Equipment', exact: true }).tap();
-  const heroTabs = page.getByRole('tablist', { name: 'Hero equipment' });
+  const heroTabs = page.getByRole('tablist', { name: 'Epic equipment by hero' });
   const first = heroTabs.getByRole('tab').first();
   await first.focus();
   await page.keyboard.press('ArrowRight');
