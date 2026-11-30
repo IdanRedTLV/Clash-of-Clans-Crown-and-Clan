@@ -56,6 +56,15 @@ import {
 import { CAMPAIGN_RANGES, CAMPAIGN_FILTERS, campaignView, type CampaignFilter, type CampaignStageView } from './campaign-view';
 import { scoutView } from './scout-view';
 import { battleScoutView } from './battle-scout-view';
+import {
+  battleLiveView,
+  battleTroopView,
+  battleSpellView,
+  battleHeroView,
+  battleHeroHotkey,
+  battleLegacyHeroView,
+  heroRevivalPending,
+} from './battle-live-view';
 import { sweeperStats } from '../game/air-control-stats';
 import {
   nativeRow,
@@ -121,7 +130,6 @@ import {
   type BuilderJob,
 } from '../game/builder-menu';
 import Phaser from 'phaser';
-import { pendingHeroRevive } from '../game/revive-targets';
 import { TROOP_ORDER, SPELL_ORDER, spellUnlockLabel } from './army-roster';
 import {
   troopAttackTargets,
@@ -228,7 +236,7 @@ import {
   type CraftedKind,
 } from '../game/crafted-defenses';
 import { LEGACY_ITEM } from '../game/native-hero-village';
-import { heroAbilityHeal, heroStatsFor, type NativeBattleHero } from '../game/native-heroes';
+import { heroAbilityHeal, heroStatsFor } from '../game/native-heroes';
 import { requiredTownHall } from '../game/progression';
 import {
   townHallLadder,
@@ -291,7 +299,6 @@ import {
   type Battle,
   type Building,
   type Save,
-  type Unit,
 } from '../game/model';
 import {
   spellTowerModes,
@@ -1139,9 +1146,6 @@ const RECALL_CARD_ART = {
   superrider: 'assets/recall-cards/superrider.png',
 } as const;
 type RepeatAttack = Pick<Battle, 'index' | 'catalog'> & { ladder: boolean };
-function heroRevivalPending(battle: Battle, hero: NativeBattleHero, unit?: Unit) {
-  return !!hero.phoenix?.pending || (!!unit && unit.hp <= 0 && pendingHeroRevive(battle, unit.id));
-}
 
 type BattleLogReturn = { scroll: number; focus: FocusMark | null; launcher: FocusMark | null };
 
@@ -3304,58 +3308,47 @@ export class HUD {
         break;
       }
       case 'hero-select': {
-        if (m.battle) this.scene.interruptDeploymentInput();
-        // Native battles (v51+) carry the whole roster; legacy battles carry one King.
-        if (arg && (HERO_KINDS as string[]).includes(arg)) {
-          const kind = arg as HeroKind;
-          const hero = m.battle?.nativeHeroes?.find((h) => h.kind === kind);
-          if (!hero) break;
-          if (m.activeSpell === 'revive' && m.battle?.nativeReviveTargets) {
-            m.castReviveOnHero(kind);
-            break;
-          }
-          if (hero.unitId === null) m.selectNativeHero(kind);
-          else void m.activateNativeHeroAbility(kind);
-          break;
-        }
-        if (m.battle?.nativeHeroes?.length) {
-          const heroes = m.battle.nativeHeroes;
-          if (m.activeSpell === 'revive' && m.battle.nativeReviveTargets) {
-            const target = heroes.find((hero) => m.canReviveHero(hero.kind));
-            if (target) m.castReviveOnHero(target.kind);
-            break;
-          }
-          const ready = heroes.filter((h) => {
-            const unit = m.battle!.units.find((u) => u.id === h.unitId);
-            return h.unitId === null || (!!unit && unit.hp > 0 && !h.abilityUsed);
-          });
-          if (!ready.length) break;
-          // H cycles through ready heroes; a second press on a deployed hero fires its ability.
-          const current = heroes.find((h) => h.kind === m.activeHeroKind);
-          const currentUnit = m.battle.units.find((u) => u.id === current?.unitId);
+        if (!m.battle || m.battle.finished || m.replay) break;
+        if (m.battle.nativeHeroes?.length) {
+          const kind = arg
+            ? (HERO_KINDS as string[]).includes(arg)
+              ? (arg as HeroKind)
+              : null
+            : battleHeroHotkey(m);
+          const view = kind ? battleHeroView(m, kind) : null;
           if (
-            current &&
-            current.unitId !== null &&
-            currentUnit &&
-            currentUnit.hp > 0 &&
-            !current.abilityUsed
+            !view?.enabled ||
+            (this.actionSource?.dataset.heroIntent !== undefined &&
+              this.actionSource.dataset.heroIntent !== view.intent)
           ) {
-            void m.activateNativeHeroAbility(current.kind);
+            this.updateLive();
             break;
           }
-          const at = current ? ready.findIndex((h) => h.kind === current.kind) : -1;
-          const next = ready[(at + 1) % ready.length];
-          if (next.unitId === null) m.selectNativeHero(next.kind);
-          else void m.activateNativeHeroAbility(next.kind);
+          this.scene.interruptDeploymentInput();
+          if (view.intent === 'revive') m.castReviveOnHero(view.kind);
+          else if (view.intent === 'deploy') m.selectNativeHero(view.kind);
+          else if (view.intent === 'ability') m.activateNativeHeroAbility(view.kind);
+          this.hudEl
+            .querySelector(`[data-action="hero-select:${view.kind}"]`)
+            ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
           break;
         }
-        if (!m.battle?.hero) break;
-        if (m.battle.hero.unitId === null) {
+        const view = battleLegacyHeroView(m);
+        if (
+          !view?.enabled ||
+          (this.actionSource?.dataset.heroIntent !== undefined &&
+            this.actionSource.dataset.heroIntent !== view.intent)
+        ) {
+          this.updateLive();
+          break;
+        }
+        this.scene.interruptDeploymentInput();
+        if (view.intent === 'deploy') {
           m.activeHero = true;
           m.activeHeroKind = null;
           m.activeSpell = null;
           m.changed();
-        } else m.activateHeroAbility();
+        } else if (view.intent === 'ability') m.activateHeroAbility();
         break;
       }
       case 'shop':
@@ -3750,7 +3743,7 @@ export class HUD {
         this.updateLive();
         break;
       case 'battle-speed':
-        m.cycleBattleSpeed();
+        if (m.battle && !m.battle.finished && !m.replay) m.cycleBattleSpeed();
         break;
       case 'replay-speed':
         m.setReplaySpeed(Number(arg));
@@ -4193,10 +4186,20 @@ export class HUD {
         break;
       }
       case 'siege-end':
-        m.endSiege();
+        if (
+          m.deployedSiege &&
+          (!this.actionSource?.dataset.siegeId ||
+            Number(this.actionSource.dataset.siegeId) === m.deployedSiege.id)
+        )
+          m.endSiege();
         break;
       case 'troop':
-        if (!m.battle || !m.troopRemaining(arg as DeployTroopKind)) break;
+        if (
+          !m.battle ||
+          !Object.hasOwn(TROOPS, arg) ||
+          !battleTroopView(m, arg as DeployTroopKind).canSelect
+        )
+          break;
         this.scene.interruptDeploymentInput();
         m.activeHero = false;
         m.activeHeroKind = null;
@@ -4209,7 +4212,12 @@ export class HUD {
           ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         break;
       case 'spell':
-        if (!m.battle || !m.battle.spells[arg as SpellKind]) break;
+        if (
+          !m.battle ||
+          !Object.hasOwn(SPELLS, arg) ||
+          !battleSpellView(m, arg as SpellKind).canSelect
+        )
+          break;
         this.scene.interruptDeploymentInput();
         m.activeHero = false;
         m.activeHeroKind = null;
@@ -4220,7 +4228,7 @@ export class HUD {
           ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         break;
       case 'surrender':
-        this.show('surrender');
+        if (m.battle?.started && !m.battle.finished && !m.replay) this.show('surrender');
         break;
       case 'end':
         this.panel = null;
@@ -5439,8 +5447,13 @@ export class HUD {
     const siege = action.startsWith('troop:') ? this.model.deployedSiege : undefined;
     if (siege?.kind === k) return this.siegeReleaseCard(siege);
     const flying = TROOPS[k].flying ? '<span class="air-tag">AIR</span>' : '';
-    const siegeBlocked = action.startsWith('troop:') && this.siegeUnavailable(k);
-    const unavailable = count === 0 || siegeBlocked;
+    const battleView = action.startsWith('troop:') ? battleTroopView(this.model, k) : null;
+    const siegeBlocked = battleView?.restricted ?? false;
+    const unavailable = battleView ? !battleView.canSelect : count === 0;
+    if (battleView) {
+      count = battleView.count;
+      selected = battleView.selected;
+    }
     const hotkey = isSplitHog(k) ? undefined : TROOP_HOTKEYS[TROOP_ORDER.indexOf(k)];
     const image = isSplitHog(k) ? RECALL_CARD_ART[k] : hudAsset(k);
     const bonus =
@@ -5448,21 +5461,26 @@ export class HUD {
     const level = this.model.troopDisplayLevel(k) + bonus;
     const levelHint = bonus > 0 ? `aria-description="Level ${level} with Power Potion"` : '';
     const state = deploymentCardState(count, siegeBlocked, selected);
-    const battleState = action.startsWith('troop:')
-      ? `aria-pressed="${selected}" data-card-state="${state}"`
+    const battleState = battleView
+      ? `aria-pressed="${selected}" data-card-state="${state}" aria-description="Level ${level} · ${html(battleView.reason)}"${hotkey ? ` aria-keyshortcuts="${hotkey.toUpperCase()}"` : ''}`
       : '';
     return `<button class="troop-card ${isSplitHog(k) ? 'recalled-card' : ''} ${selected ? 'selected' : ''} ${unavailable ? 'empty' : ''}" data-action="${action}" ${battleState} aria-label="${this.troopCardLabel(k, count, siegeBlocked)}" ${levelHint} ${isSplitHog(k) ? 'title="Recalled unit · this attack"' : ''} ${action.startsWith('troop') && unavailable ? 'disabled' : ''}><span class="troop-count">x${count}</span>${action.startsWith('troop:') && hotkey ? `<kbd class="troop-key">${hotkey.toUpperCase()}</kbd>` : ''}<img src="${image}" alt="" draggable="false">${flying}<span class="troop-level"${bonus > 0 ? ' title="Power Potion"' : ''}>★ ${level}</span><span class="troop-name">${TROOPS[k].name}</span></button>`;
   }
   private spellCard(k: SpellKind, count: number, action: string, selected = false) {
+    const battleView = action.startsWith('spell:') ? battleSpellView(this.model, k) : null;
+    if (battleView) {
+      count = battleView.count;
+      selected = battleView.selected;
+    }
     const recordedLevel = this.model.spellLevel(k);
     const level = this.model.battle ? recordedLevel : this.model.armySpellLevel(k);
     const boosted = level > recordedLevel;
     const levelHint = boosted ? `aria-description="Level ${level} with Power Potion"` : '';
     const state = deploymentCardState(count, false, selected);
-    const battleState = action.startsWith('spell:')
-      ? `aria-pressed="${selected}" data-card-state="${state}"`
+    const battleState = battleView
+      ? `aria-pressed="${selected}" data-card-state="${state}" aria-description="Level ${level} · ${html(battleView.reason)}"${SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)] ? ` aria-keyshortcuts="${SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)]}"` : ''}`
       : '';
-    return `<button class="troop-card spell-card ${selected ? 'selected' : ''} ${count === 0 ? 'empty' : ''}" data-action="${action}" ${battleState} aria-label="${SPELLS[k].name}, ${count} available" ${levelHint} ${action.startsWith('spell') && count === 0 ? 'disabled' : ''}><span class="troop-count">x${count}</span>${action.startsWith('spell:') && SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)] ? `<kbd class="troop-key">${SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)]}</kbd>` : ''}<img src="${hudAsset(k)}" alt="" draggable="false"><span class="troop-level"${boosted ? ' title="Power Potion"' : ''}>★ ${level}</span><span class="troop-name">${SPELLS[k].name.replace(' Spell', '')}</span></button>`;
+    return `<button class="troop-card spell-card ${selected ? 'selected' : ''} ${count === 0 ? 'empty' : ''}" data-action="${action}" ${battleState} aria-label="${SPELLS[k].name}, ${count} available" ${levelHint} ${battleView && !battleView.canSelect ? 'disabled' : ''}><span class="troop-count">x${count}</span>${action.startsWith('spell:') && SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)] ? `<kbd class="troop-key">${SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)]}</kbd>` : ''}<img src="${hudAsset(k)}" alt="" draggable="false"><span class="troop-level"${boosted ? ' title="Power Potion"' : ''}>★ ${level}</span><span class="troop-name">${SPELLS[k].name.replace(' Spell', '')}</span></button>`;
   }
 
   private siegeHasCargo(id: number) {
@@ -5474,10 +5492,14 @@ export class HUD {
       level = unit.level ?? this.model.troopLevel(unit.kind as TroopKind);
     const loaded = this.siegeHasCargo(unit.id);
     const label = loaded ? 'Release cargo' : 'End siege';
-    const title = loaded
-      ? `Destroy ${name} now and deploy its cargo.`
-      : `Destroy ${name} now. Already released troops and shots remain active.`;
-    return `<button class="troop-card siege-release-card" data-action="siege-end" data-siege-kind="${unit.kind}" aria-label="End ${name}${loaded ? ' and release cargo' : ''}" title="${title}"><span class="troop-count">${icon('Bomb', 14)}</span><img src="${hudAsset(unit.kind)}" alt="" draggable="false"><span class="troop-level">★ ${level}</span><span class="hero-health"><i style="width:${pct((unit.hp / unit.maxHp) * 100)}"></i></span><span class="troop-name">${label}</span></button>`;
+    const issue = this.model.guideAbilityIssue({ troop: unit.kind as TroopKind });
+    const title =
+      issue ??
+      (loaded
+        ? `Destroy ${name} now and deploy its cargo.`
+        : `Destroy ${name} now. Already released troops and shots remain active.`);
+    const health = Math.max(0, Math.min(100, (unit.hp / unit.maxHp) * 100));
+    return `<button class="troop-card siege-release-card" data-action="siege-end" data-siege-kind="${unit.kind}" data-siege-id="${unit.id}" data-card-state="${issue ? 'guide-locked' : loaded ? 'cargo-ready' : 'siege-active'}" aria-label="End ${name}${loaded ? ' and release cargo' : ''}" aria-description="${html(title)}" title="${html(title)}" ${issue ? 'disabled' : ''}><span class="tray-identity">${html(name.split(' ').at(-1)!)}</span><img src="${hudAsset(unit.kind)}" alt="" draggable="false"><span class="troop-level">★ ${level}</span><span class="hero-health" role="progressbar" aria-label="${html(name)} health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(health)}"><i style="width:${pct(health)}"></i></span><span class="troop-name">${issue ? 'Follow guide' : label}</span></button>`;
   }
   /** Town Hall 18: Guardian choice and upgrades. */
   /** The Crafting Station card opens its panel. */
@@ -6750,6 +6772,7 @@ export class HUD {
       !b.started && !b.finished && !m.replay
         ? battleScoutView(m, this.scene.scoutingArtNotice())
         : null;
+    const live = battleLiveView(m);
     const lootKeys = campaignResourceKeys(v);
     if (b.nativeSplitRecall && typeof Image !== 'undefined')
       for (const asset of Object.values(RECALL_CARD_ART)) {
@@ -6768,14 +6791,18 @@ export class HUD {
       lootKeys.some((k) => (b.lootRoom?.[k] ?? campaignAmount(v, k)) < campaignAmount(v, k));
     const lootBar = (k: CampaignResource) => {
       const quote = scout?.loot.find((row) => row.kind === k);
+      const actual = live?.loot.find((row) => row.kind === k);
       const name = k === 'dark' ? 'Dark Elixir' : k === 'gold' ? 'Gold' : 'Elixir';
       const detail = quote
         ? `Maximum fitting loot: ${n(quote.maxFits)} ${name} of ${n(quote.available)} available`
-        : '';
-      return `<div class="loot-row ${k}" aria-label="${name} remaining"${quote ? ` data-scout-loot-fit="${quote.maxFits}" aria-description="${html(detail)}" title="${html(detail)}"` : ''}>${resource(k)}<div class="loot-track"><i data-lootbar="${k}" style="transform:${fillScale((lootLeft(k) / Math.max(1, campaignAmount(v, k))) * 100)}"></i></div><b data-loot="${k}">${n(lootLeft(k))}</b></div>`;
+        : actual
+          ? this.liveLootDescription(actual)
+          : '';
+      return `<div class="loot-row ${k}" aria-label="${name} remaining"${quote ? ` data-scout-loot-fit="${quote.maxFits}"` : ''}${actual ? ` data-live-loot-taken="${actual.taken}" data-live-loot-lost="${actual.lost}"` : ''}${detail ? ` aria-description="${html(detail)}" title="${html(detail)}"` : ''}>${resource(k)}<div class="loot-track"><i data-lootbar="${k}" style="transform:${fillScale((lootLeft(k) / Math.max(1, campaignAmount(v, k))) * 100)}"></i></div><b data-loot="${k}">${n(actual?.remaining ?? lootLeft(k))}</b>${actual ? `<b class="live-loot-keep" data-live-loot-keep="${k}">${n(actual.keep)}</b>` : ''}</div>`;
     };
     const eyebrow =
       scout?.modeLabel ??
+      live?.modeLabel ??
       (m.goblinRaid
         ? 'GOBLIN RAID'
         : m.replay
@@ -6788,24 +6815,31 @@ export class HUD {
               ? 'LADDER MATCH'
               : 'ENEMY VILLAGE');
     const scoutNote =
-      scout?.mode === 'provided'
+      (scout ?? live)?.mode === 'provided'
         ? '<small class="scout-mode-note">Your army stays home</small>'
         : '';
-    const warning = limitedStorage
-      ? `<small class="loot-capacity-note">${scout ? 'Storage limited · excess loot lost.' : 'Loot beyond your storage capacity will be lost.'}</small>`
-      : '';
-    const header = `<div class="battle-enemy"><span class="eyebrow">${eyebrow}</span><h2>${html(v.name)}</h2>${m.goblinRaid ? '<small class="practice-note">Watch your defenses fight back.<br>No resources or troops are spent.</small>' : m.replay ? '<small class="practice-note">Recorded attack · Watch &amp; learn</small>' : b.practice ? '<small class="practice-note">Your village and army are safe.<br>No loot or trophies at stake.</small>' : b.ladder ? `<small class="ladder-stake">${icon('Trophy', 15)} ${n(b.ladder.opponent)} · Win <b>+${b.ladder.win}</b> · Defeat <b>−${b.ladder.loss}</b></small><small class="practice-note">No loot at stake.</small>` : `<small>AVAILABLE LOOT</small><div class="loot-bars">${lootKeys.map(lootBar).join('')}</div>${warning}${scoutNote}`}</div>
- <div class="battle-clock ${b.started ? '' : 'prep'}"${scout ? ` aria-description="${html(scout.clockNote)}" title="${html(scout.clockNote)}"` : ''}><span>${battleClockLabel(b)}</span><b id="battle-timer">${battleClockValue(b)}</b>${scout ? `<small data-scout-clock-note>${scout.artNotice && scout.timed ? 'Paused · art pending' : 'Scouting · 1×'}</small>` : ''}</div>
+    const warning = live
+      ? `<small class="loot-capacity-note" data-live-overflow ${limitedStorage || live.lost ? '' : 'hidden'}>${live.lost ? 'Excess loot lost · keep shown' : 'Storage limited · keep capped'}</small>`
+      : limitedStorage
+        ? `<small class="loot-capacity-note">${scout ? 'Storage limited · excess loot lost.' : 'Loot beyond your storage capacity will be lost.'}</small>`
+        : '';
+    const lootHeading = live
+      ? '<div class="live-loot-head"><span>Loot remaining</span><span>Keep now</span></div>'
+      : '<small>AVAILABLE LOOT</small>';
+    const header = `<div class="battle-enemy"><span class="eyebrow">${eyebrow}</span><h2>${html(v.name)}</h2>${m.goblinRaid ? '<small class="practice-note">Watch your defenses fight back.<br>No resources or troops are spent.</small>' : m.replay ? '<small class="practice-note">Recorded attack · Watch &amp; learn</small>' : b.practice ? '<small class="practice-note">Your village and army are safe.<br>No loot or trophies at stake.</small>' : b.ladder ? `<small class="ladder-stake">${icon('Trophy', 15)} ${n(b.ladder.opponent)} · Win <b>+${b.ladder.win}</b> · Defeat <b>−${b.ladder.loss}</b></small><small class="practice-note">No loot at stake.</small>${live?.ladderDelta !== undefined ? `<small data-live-ladder>If ended now: ${this.signedTrophies(live.ladderDelta)} trophies</small>` : ''}` : `${lootHeading}<div class="loot-bars">${lootKeys.map(lootBar).join('')}</div>${warning}${scoutNote}`}</div>
+ <div class="battle-clock ${b.started ? '' : 'prep'}"${scout ? ` aria-description="${html(scout.clockNote)}" title="${html(scout.clockNote)}"` : ''}><span>${battleClockLabel(b)}</span><b id="battle-timer">${battleClockValue(b)}</b>${scout ? `<small data-scout-clock-note>${scout.artNotice && scout.timed ? 'Paused · art pending' : 'Scouting · 1×'}</small>` : live ? `<small data-live-clock-note>${this.liveClockNote(live)}</small>` : ''}</div>
  <div class="destruction"><span>Total destruction</span><div id="battle-stars" class="battle-stars" role="img" aria-label="${starCountLabel(b.stars)}" data-stars="${b.stars}">${'★'.repeat(b.stars)}<span>${'★'.repeat(3 - b.stars)}</span></div><b id="destruction-value">${b.destruction}%</b><div class="destruction-bar" role="progressbar" aria-label="Village destruction" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${b.destruction}"><i id="destruction-fill" style="transform:${fillScale(b.destruction)}"></i><span class="notch half" style="left:50%"></span><span class="notch full" style="left:100%"></span></div><small>★ 50% <i>·</i> ★ Town Hall <i>·</i> ★ 100%</small></div>
  ${m.practiceGuide && !m.replay ? this.practiceGuideBanner(scout?.artNotice) : scout ? this.scoutingBanner(scout) : ''}`;
     const clockedHeader = scout
       ? `<div class="scouting-hud-top" data-scout-mode="${scout.mode}" data-scout-art="${scout.artNotice ? 'waiting' : 'ready'}">${header}</div>`
-      : header;
+      : live
+        ? `<div class="battle-live-top" data-live-mode="${live.mode}">${header}</div>`
+        : header;
     return `${clockedHeader}
   ${
     m.replay
       ? this.replayControls()
-      : `<div class="battle-bottom"><button id="battle-exit" class="game-btn ${scout ? 'stone' : 'red'} end-battle" data-action="${b.started ? 'surrender' : 'home'}"${scout ? ` aria-description="${html(scout.exitNote)}"` : ''}>${icon(scout ? 'House' : 'Flag', 23)} ${b.started ? 'Surrender' : 'Return home'}</button>${button('battle-speed', `${icon('FastForward', 20)} ${scout ? `<span class="scout-speed-content"><b>${m.battleSpeed}×</b><small>Battle</small></span>` : `<b>${m.battleSpeed}×</b>`}`, `game-btn ${m.battleSpeed > 1 ? 'green' : 'stone'} battle-speed`, `aria-label="Battle speed ${m.battleSpeed}×, tap to change"${scout ? ` aria-description="${html(scout.speedNote)}" title="${html(scout.speedNote)}"` : ''}`)}<div class="deploy-tray"><div class="deploy-label">${this.deployHint()}</div><div class="army-tray">${this.battleHeroCards()}${TROOP_ORDER.filter(
+      : `<div class="battle-bottom"><button id="battle-exit" class="game-btn ${scout ? 'stone' : 'red'} end-battle" data-action="${b.started ? 'surrender' : 'home'}"${scout ? ` aria-description="${html(scout.exitNote)}"` : live ? ' aria-description="Review the current attack before ending it"' : ''}>${icon(scout ? 'House' : 'Flag', 23)} ${b.started ? 'Surrender' : 'Return home'}</button>${button('battle-speed', `${icon('FastForward', 20)} ${scout ? `<span class="scout-speed-content"><b>${m.battleSpeed}×</b><small>Battle</small></span>` : `<b>${m.battleSpeed}×</b>`}`, `game-btn ${m.battleSpeed > 1 ? 'green' : 'stone'} battle-speed`, `aria-label="Battle speed ${m.battleSpeed}×, tap to change"${scout ? ` aria-description="${html(scout.speedNote)}" title="${html(scout.speedNote)}"` : live ? ' aria-description="Change combat speed between 1×, 2× and 4×"' : ''}`)}<div class="deploy-tray"><div class="deploy-label" role="status">${this.deployHint()}</div><div class="army-tray" role="group" aria-label="Deployment army">${this.battleHeroCards()}${TROOP_ORDER.filter(
           (k) => b.carriedArmy[k] > 0,
         )
           .map((k) =>
@@ -6843,6 +6877,50 @@ export class HUD {
   }`;
   }
 
+  private liveClockNote(view: NonNullable<ReturnType<typeof battleLiveView>>) {
+    return this.scene.scoutingArtNotice()
+      ? 'Paused · art pending'
+      : view.timed
+        ? `Combat · ${this.model.battleSpeed}×`
+        : `Elapsed ${clock(view.elapsed)}`;
+  }
+  private signedTrophies(value: number) {
+    return value > 0 ? `+${n(value)}` : value < 0 ? `−${n(-value)}` : '0';
+  }
+  private liveLootDescription(row: NonNullable<ReturnType<typeof battleLiveView>>['loot'][number]) {
+    const name = row.kind === 'dark' ? 'Dark Elixir' : row.kind === 'gold' ? 'Gold' : 'Elixir';
+    return `${name}: ${n(row.remaining)} remaining, ${n(row.taken)} removed, ${n(row.keep)} can be kept if ended now${row.lost ? `, ${n(row.lost)} lost to storage limits` : ''}`;
+  }
+  private patchLiveBattle() {
+    const top = this.hudEl.querySelector<HTMLElement>('.battle-live-top');
+    if (!top) return;
+    const view = battleLiveView(this.model);
+    if (!view) return;
+    setText(top.querySelector('[data-live-clock-note]'), this.liveClockNote(view));
+    if (view.ladderDelta !== undefined)
+      setText(
+        top.querySelector('[data-live-ladder]'),
+        `If ended now: ${this.signedTrophies(view.ladderDelta)} trophies`,
+      );
+    for (const row of view.loot) {
+      const el = top.querySelector<HTMLElement>(`.loot-row.${row.kind}`);
+      if (!el) continue;
+      setText(el.querySelector('[data-loot]'), n(row.remaining));
+      setText(el.querySelector('[data-live-loot-keep]'), n(row.keep));
+      el.dataset.liveLootTaken = String(row.taken);
+      el.dataset.liveLootLost = String(row.lost);
+      const description = this.liveLootDescription(row);
+      for (const key of ['aria-description', 'title'])
+        if (el.getAttribute(key) !== description) el.setAttribute(key, description);
+    }
+    const note = top.querySelector<HTMLElement>('[data-live-overflow]');
+    if (note) {
+      const b = this.model.battle!;
+      const limited = view.loot.some((r) => (b.lootRoom?.[r.kind] ?? r.total) < r.total);
+      note.hidden = !limited && !view.lost;
+      setText(note, view.lost ? 'Excess loot lost · keep shown' : 'Storage limited · keep capped');
+    }
+  }
   // ----------------------------------------------------------------- drawer
   private replayStatusText() {
     const r = this.model.replay!;
@@ -6944,83 +7022,74 @@ export class HUD {
       .join('');
   }
   private nativeHeroHotkey(kind: HeroKind) {
-    const m = this.model,
-      heroes = m.battle?.nativeHeroes ?? [],
-      first =
-        m.activeSpell === 'revive' && m.battle?.nativeReviveTargets
-          ? heroes.find((h) => m.canReviveHero(h.kind))
-          : heroes[0];
-    return first?.kind === kind;
-  }
-  private reviveTrayState(kind: HeroKind) {
-    const m = this.model;
-    if (m.activeSpell !== 'revive' || !m.battle?.nativeReviveTargets) return 'off';
-    return m.canReviveHero(kind) ? 'eligible' : 'ineligible';
+    return battleHeroHotkey(this.model) === kind;
   }
   private nativeHeroCard(kind: HeroKind, hotkey = false) {
-    const m = this.model,
-      battle = m.battle!,
-      hero = battle.nativeHeroes!.find((h) => h.kind === kind)!;
-    const unit = battle.units.find((u) => u.id === hero.unitId);
-    const pending = heroRevivalPending(battle, hero, unit);
-    const phoenixLife = unit
-      ? phoenixLifeFraction(unit, battle.elapsed)
-      : hero.phoenix?.pausedRevive
-        ? hero.phoenix.pausedRevive / hero.phoenix.reviveDuration!
-        : undefined;
-    const defeated = !!unit && unit.hp <= 0 && !pending;
-    const ready = hero.unitId === null;
-    const recalledHp = ready ? hero.recalledHp : undefined;
-    const health = unit
-      ? unit.hp / unit.maxHp
-      : recalledHp !== undefined
-        ? recalledHp / heroStatsFor(hero, battle.townhall ?? m.townhallLevel).hp
-        : 1;
-    const revive = this.reviveTrayState(kind);
-    const disabled =
-      revive === 'ineligible' ||
-      (revive === 'off' && (defeated || (!ready && !!hero.abilityUsed))) ||
-      pending ||
-      !!m.replay;
-    const tome = eternalTomeRemaining(battle, hero, unit);
-    const vial = rageVialRemaining(battle, unit);
-    const name = HERO_SOURCE[hero.kind];
-    const short = name
-      .replace('Barbarian ', '')
-      .replace('Archer ', '')
-      .replace('Grand ', '')
-      .replace('Royal ', '')
-      .replace('Minion ', '')
-      .replace('Dragon ', '');
-    const label =
-      revive === 'eligible'
-        ? `Revive ${short}`
-        : pending
-          ? 'Reviving'
-          : revive === 'ineligible'
-            ? 'Cannot revive'
-            : ready
-              ? `${recalledHp === undefined ? 'Deploy' : 'Redeploy'} ${short}`
-              : defeated
-                ? 'Defeated'
-                : hero.abilityUsed
-                  ? phoenixLife !== undefined
-                    ? 'Phoenix revival'
-                    : tome
-                      ? `Tome ${tome}s`
-                      : vial
-                        ? `Vial ${vial}s`
-                        : 'Ability used'
-                  : 'Activate ability';
-    const selected = m.activeHeroKind === hero.kind;
-    const vialActive = !!vial && revive === 'off' && phoenixLife === undefined;
-    const accessibleLabel =
-      tome && revive === 'off'
-        ? `Eternal Tome active, ${tome} seconds remaining`
-        : vialActive
-          ? `Rage Vial active, ${vial} seconds remaining`
-          : label;
-    return `<button class="troop-card hero-card${tome ? ' tome-active' : vialActive ? ' vial-active' : ''} ${selected ? 'selected' : ''}" data-hero-state="${hero.kind}:${ready}:${defeated}:${!!hero.abilityUsed}:${selected}${pending ? '|reviving' : ''}${phoenixLife === undefined ? '' : '|phoenix'}|tome:${!!tome}|vial:${!!vial}|revive:${revive}|key:${hotkey}" data-action="hero-select:${hero.kind}" aria-pressed="${selected}" aria-label="${name}, ${accessibleLabel}" ${disabled ? 'disabled' : ''}>${hotkey ? '<kbd class="troop-key">H</kbd>' : ''}<img src="${heroRosterIcon(hero.kind)}" alt=""><span class="troop-level">★ ${hero.level}</span><span class="hero-health"><i style="width:${pct((phoenixLife ?? health) * 100)}${phoenixLife === undefined ? '' : ';background:#fff2bf'}"></i></span><span class="troop-name">${label}</span></button>`;
+    const view = battleHeroView(this.model, kind);
+    return view ? this.battleHeroCardMarkup(view, hotkey, `hero-select:${kind}`) : '';
+  }
+  private battleHeroCardMarkup(
+    view:
+      | NonNullable<ReturnType<typeof battleHeroView>>
+      | NonNullable<ReturnType<typeof battleLegacyHeroView>>,
+    hotkey: boolean,
+    action: string,
+  ) {
+    const health = Math.round(view.fraction * 100);
+    return `<button class="troop-card hero-card${view.tome ? ' tome-active' : view.vialActive ? ' vial-active' : ''} ${view.selected ? 'selected' : ''}" data-hero-state="${view.state}" data-card-state="${view.state}" data-hero-intent="${view.intent}" data-action="${action}" aria-pressed="${view.selected}" aria-label="${html(view.name)}, ${html(view.accessibleLabel)}" aria-description="Level ${view.level} · ${html(view.reason)} · ${view.phoenix ? 'Phoenix revival' : 'Health'} ${health}%" ${hotkey ? 'aria-keyshortcuts="H"' : ''} ${view.enabled ? '' : 'disabled'}><span class="tray-identity">${html(view.short)}</span><kbd class="troop-key" ${hotkey ? '' : 'hidden'}>H</kbd><img src="${heroRosterIcon(view.kind)}" alt=""><span class="troop-level">★ ${view.level}</span><span class="hero-health" role="progressbar" aria-label="${html(view.name)} ${view.phoenix ? 'Phoenix revival remaining' : 'health'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${health}"><i style="width:${pct(view.fraction * 100)}${view.phoenix ? ';background:#fff2bf' : ''}"></i></span><span class="troop-name">${html(view.label)}</span></button>`;
+  }
+  /** Keep the actual card mounted; never change a held card into a different action. */
+  private patchBattleHeroCard(
+    card: HTMLElement,
+    view:
+      | NonNullable<ReturnType<typeof battleHeroView>>
+      | NonNullable<ReturnType<typeof battleLegacyHeroView>>,
+    hotkey: boolean,
+  ) {
+    if (
+      this.pressedActions.size &&
+      (card.dataset.heroIntent !== view.intent || card.dataset.heroState !== view.state)
+    ) {
+      this.renderPending = true;
+      return;
+    }
+    const attr = (el: Element | null, key: string, value: string) => {
+      if (el && el.getAttribute(key) !== value) el.setAttribute(key, value);
+    };
+    card.dataset.heroState = view.state;
+    card.dataset.cardState = view.state;
+    card.dataset.heroIntent = view.intent;
+    card.classList.toggle('selected', view.selected);
+    card.classList.toggle('tome-active', !!view.tome);
+    card.classList.toggle('vial-active', view.vialActive);
+    (card as HTMLButtonElement).disabled = !view.enabled;
+    attr(card, 'aria-pressed', String(view.selected));
+    attr(card, 'aria-label', `${view.name}, ${view.accessibleLabel}`);
+    attr(
+      card,
+      'aria-description',
+      `Level ${view.level} · ${view.reason} · ${view.phoenix ? 'Phoenix revival' : 'Health'} ${Math.round(view.fraction * 100)}%`,
+    );
+    if (hotkey) attr(card, 'aria-keyshortcuts', 'H');
+    else card.removeAttribute('aria-keyshortcuts');
+    const badge = card.querySelector<HTMLElement>('.troop-key');
+    if (badge) badge.hidden = !hotkey;
+    setText(card.querySelector('.troop-name'), view.label);
+    setText(card.querySelector('.troop-level'), `★ ${view.level}`);
+    const health = card.querySelector('.hero-health');
+    attr(health, 'aria-valuenow', String(Math.round(view.fraction * 100)));
+    attr(
+      health,
+      'aria-label',
+      `${view.name} ${view.phoenix ? 'Phoenix revival remaining' : 'health'}`,
+    );
+    const fill = health?.querySelector<HTMLElement>('i');
+    if (fill) {
+      const width = pct(view.fraction * 100);
+      if (fill.style.width !== width) fill.style.width = width;
+      const color = view.phoenix ? '#fff2bf' : '';
+      if (!!fill.style.background !== view.phoenix) fill.style.background = color;
+    }
   }
   /** Home village tray: the saved lineup with levels; opens the Hero Hall. */
   private rosterCards() {
@@ -7038,26 +7107,9 @@ export class HUD {
       .join('');
   }
   private heroCard() {
-    const m = this.model,
-      h = m.battle?.hero;
-    if (m.battle) {
-      if (!h) return '';
-    } else {
-      // Home village uses the roster preview instead of a single King card.
-      return this.rosterCards();
-    }
-    const u = m.battle!.units.find((u) => u.id === h!.unitId);
-    const defeated = !!u && u.hp <= 0;
-    const ready = h!.unitId === null;
-    const disabled = defeated || (!ready && h!.abilityUsed);
-    const label = ready
-      ? 'Deploy King'
-      : defeated
-        ? 'Defeated'
-        : h!.abilityUsed
-          ? 'Ability used'
-          : 'Activate ability';
-    return `<button class="troop-card hero-card ${m.activeHero ? 'selected' : ''}" data-hero-state="${ready}:${defeated}:${h!.abilityUsed}:${m.activeHero}" data-action="hero-select" aria-pressed="${m.activeHero}" aria-label="Barbarian King, ${label}" ${disabled ? 'disabled' : ''}><kbd class="troop-key">H</kbd><img src="${heroRosterIcon('king')}" alt=""><span class="troop-level">★ ${h!.level}</span><span class="hero-health"><i style="width:${u ? pct((u.hp / u.maxHp) * 100) : '100%'}"></i></span><span class="troop-name">${label}</span></button>`;
+    if (!this.model.battle) return this.rosterCards();
+    const view = battleLegacyHeroView(this.model);
+    return view ? this.battleHeroCardMarkup(view, view.enabled, 'hero-select') : '';
   }
   /** Builder shortcuts open the exact Shop card and return keyboard focus to the counter. */
   private openBuilderShop(kind: BuildingKind) {
@@ -11736,6 +11788,7 @@ export class HUD {
       }
     }
     this.patchBattleScout();
+    this.patchLiveBattle();
     // Legacy King and per-hero upgrade timers in the roster panel.
     for (const el of refs.heroTimers) {
       const kind = el.dataset.heroTimer;
@@ -11779,70 +11832,18 @@ export class HUD {
     }
     // Native battle cards: refresh state transitions, otherwise just the health bars.
     if (m.battle?.nativeHeroes?.length) {
-      let replaced = false;
+      const hotkey = battleHeroHotkey(m);
       for (const card of refs.nativeHeroCards) {
         if (!card.isConnected) continue;
         const kind = card.dataset.action!.slice('hero-select:'.length) as HeroKind;
-        const hero = m.battle.nativeHeroes.find((h) => h.kind === kind);
-        if (!hero) continue;
-        const unit = m.battle.units.find((u) => u.id === hero.unitId);
-        const pending = heroRevivalPending(m.battle, hero, unit);
-        const phoenixLife = unit
-          ? phoenixLifeFraction(unit, m.battle.elapsed)
-          : hero.phoenix?.pausedRevive
-            ? hero.phoenix.pausedRevive / hero.phoenix.reviveDuration!
-            : undefined;
-        const tome = eternalTomeRemaining(m.battle, hero, unit);
-        const vial = rageVialRemaining(m.battle, unit);
-        const revive = this.reviveTrayState(kind);
-        const state = `${hero.kind}:${hero.unitId === null}:${!!unit && unit.hp <= 0 && !pending}:${!!hero.abilityUsed}:${m.activeHeroKind === hero.kind}${pending ? '|reviving' : ''}${phoenixLife === undefined ? '' : '|phoenix'}|tome:${!!tome}|vial:${!!vial}|revive:${revive}|key:${this.nativeHeroHotkey(kind)}`;
-        if (card.dataset.heroState !== state) {
-          const focused = document.activeElement === card;
-          card.outerHTML = this.nativeHeroCard(kind, this.nativeHeroHotkey(kind));
-          replaced = true;
-          if (focused)
-            this.hudEl
-              .querySelector<HTMLElement>(`[data-action="hero-select:${kind}"]`)
-              ?.focus({ preventScroll: true });
-          setText(refs.deployLabel, this.deployHint());
-        } else {
-          if (tome && revive === 'off') {
-            setText(card.querySelector('.troop-name'), `Tome ${tome}s`);
-            const label = `${HERO_SOURCE[kind]}, Eternal Tome active, ${tome} seconds remaining`;
-            if (card.getAttribute('aria-label') !== label) card.setAttribute('aria-label', label);
-          }
-          if (vial && revive === 'off' && phoenixLife === undefined) {
-            setText(card.querySelector('.troop-name'), `Vial ${vial}s`);
-            const label = `${HERO_SOURCE[kind]}, Rage Vial active, ${vial} seconds remaining`;
-            if (card.getAttribute('aria-label') !== label) card.setAttribute('aria-label', label);
-          }
-          const health = card.querySelector<HTMLElement>('.hero-health i');
-          if (health && unit) {
-            const width = pct((phoenixLife ?? unit.hp / unit.maxHp) * 100);
-            if (health.style.width !== width) health.style.width = width;
-          }
-        }
+        const view = battleHeroView(m, kind);
+        if (view) this.patchBattleHeroCard(card, view, hotkey === kind);
       }
-      if (replaced) refs = this.liveRefs = this.collectLiveRefs();
     }
     const heroCard = refs.legacyHeroCard;
     if (heroCard?.isConnected && m.battle?.hero && !m.battle.nativeHeroes?.length) {
-      const h = m.battle.hero;
-      const u = m.battle.units.find((u) => u.id === h.unitId);
-      const state = `${h.unitId === null}:${!!u && u.hp <= 0}:${h.abilityUsed}:${m.activeHero}`;
-      if (heroCard.dataset.heroState !== state) {
-        const focused = document.activeElement === heroCard;
-        heroCard.outerHTML = this.heroCard();
-        refs = this.liveRefs = this.collectLiveRefs();
-        if (m.activeHero) setText(refs.deployLabel, this.kingDeploymentHint());
-        if (focused) refs.legacyHeroCard?.focus({ preventScroll: true });
-      } else {
-        const health = heroCard.querySelector<HTMLElement>('.hero-health i');
-        if (health && u) {
-          const width = pct((u.hp / u.maxHp) * 100);
-          if (health.style.width !== width) health.style.width = width;
-        }
-      }
+      const view = battleLegacyHeroView(m);
+      if (view) this.patchBattleHeroCard(heroCard, view, view.enabled);
     }
     // Deploy tray counts: patched live so each deploy doesn't rebuild the whole
     // HUD. Mirrors troopCard/spellCard state (count, empty, disabled, selected).
@@ -11870,12 +11871,43 @@ export class HUD {
         const action = el.dataset.action!;
         if (action === 'siege-end') {
           if (!siege || siege.kind !== el.dataset.siegeKind) {
+            if (this.pressedActions.size) {
+              this.renderPending = true;
+              continue;
+            }
             const kind = el.dataset.siegeKind as TroopKind;
             el.outerHTML = this.troopCard(kind, m.troopRemaining(kind), `troop:${kind}`);
             siegeCardsChanged = true;
           } else {
             const health = el.querySelector<HTMLElement>('.hero-health i');
             if (health) health.style.width = pct((siege.hp / siege.maxHp) * 100);
+            el.querySelector('.hero-health')?.setAttribute(
+              'aria-valuenow',
+              String(Math.max(0, Math.min(100, Math.round((siege.hp / siege.maxHp) * 100)))),
+            );
+            const issue = m.guideAbilityIssue({ troop: siege.kind as TroopKind });
+            const label = issue
+              ? 'Follow guide'
+              : this.siegeHasCargo(siege.id)
+                ? 'Release cargo'
+                : 'End siege';
+            if (!this.pressedActions.size) {
+              el.disabled = !!issue;
+              setText(el.querySelector('.troop-name'), label);
+              el.dataset.cardState = issue
+                ? 'guide-locked'
+                : this.siegeHasCargo(siege.id)
+                  ? 'cargo-ready'
+                  : 'siege-active';
+              const name = TROOPS[siege.kind].name;
+              const reason =
+                issue ??
+                (this.siegeHasCargo(siege.id)
+                  ? `Destroy ${name} now and deploy its cargo.`
+                  : `Destroy ${name} now. Already released troops and shots remain active.`);
+              for (const key of ['title', 'aria-description'])
+                if (el.getAttribute(key) !== reason) el.setAttribute(key, reason);
+            }
           }
           continue;
         }
@@ -11883,22 +11915,25 @@ export class HUD {
           ? (action.slice('troop:'.length) as DeployTroopKind)
           : null;
         if (troop && siege?.kind === troop) {
+          if (this.pressedActions.size) {
+            this.renderPending = true;
+            continue;
+          }
           el.outerHTML = this.siegeReleaseCard(siege);
           siegeCardsChanged = true;
           continue;
         }
         const spell = troop ? null : (action.slice('spell:'.length) as SpellKind);
-        const count = troop ? m.troopRemaining(troop) : (b.spells[spell!] ?? 0);
-        const name = troop ? TROOPS[troop].name : SPELLS[spell!].name;
-        const siegeBlocked = !!troop && this.siegeUnavailable(troop);
-        const unavailable = count === 0 || siegeBlocked;
-        const selected = troop
-          ? m.troopSelected &&
-            !m.activeHero &&
-            !m.activeHeroKind &&
-            !m.activeSpell &&
-            m.activeTroop === troop
-          : m.activeSpell === spell;
+        const view = troop ? battleTroopView(m, troop) : battleSpellView(m, spell!);
+        const count = view.count,
+          name = troop ? TROOPS[troop].name : SPELLS[spell!].name;
+        const siegeBlocked = !!troop && this.siegeUnavailable(troop),
+          unavailable = !view.canSelect,
+          selected = view.selected;
+        setText(el.querySelector('.troop-level'), `★ ${view.level}`);
+        const description = `Level ${view.level} · ${view.reason}`;
+        if (el.getAttribute('aria-description') !== description)
+          el.setAttribute('aria-description', description);
         setText(el.querySelector('.troop-count'), `x${count}`);
         const state = deploymentCardState(count, siegeBlocked, selected);
         if (el.dataset.cardState !== state) el.dataset.cardState = state;
@@ -11913,8 +11948,8 @@ export class HUD {
         if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label);
       }
       if (siegeCardsChanged) refs = this.liveRefs = this.collectLiveRefs();
-      setText(refs.deployLabel, this.deployHint());
     }
+    if (m.battle && !m.replay) setText(refs.deployLabel, this.deployHint());
     for (const el of refs.resources) {
       const amount = m.state[el.dataset.resource as 'gold' | 'elixir' | 'dark' | 'gems'];
       setText(el, n(amount));

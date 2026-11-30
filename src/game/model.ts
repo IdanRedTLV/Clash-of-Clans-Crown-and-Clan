@@ -6822,11 +6822,17 @@ export class GameModel {
     if (step.exact && ('spell' in unit || !this.deployBlocked(spot.x, spot.y))) return { ...spot };
     return { x, y };
   }
-  /** A forced UseAbility row accepts only the named hero or siege action. */
-  private guideAllowsAbility(unit: PracticeUnit) {
+  /** The ability control and dispatch use the same forced Practice step. */
+  guideAbilityIssue(unit: PracticeUnit): string | null {
     const step = this.guideStep;
-    if (!step?.ability || !step.forceType || !step.unit || sameUnit(step.unit, unit)) return true;
-    this.notify(`Follow the guide: use ${practiceUnitName(step.unit)}’s ability now.`);
+    return !step?.ability || !step.forceType || !step.unit || sameUnit(step.unit, unit)
+      ? null
+      : `Follow the guide: use ${practiceUnitName(step.unit)}’s ability now.`;
+  }
+  private guideAllowsAbility(unit: PracticeUnit) {
+    const issue = this.guideAbilityIssue(unit);
+    if (!issue) return true;
+    this.notify(issue);
     return false;
   }
   /** Counts a deploy toward the guide's step and moves on when it is met. */

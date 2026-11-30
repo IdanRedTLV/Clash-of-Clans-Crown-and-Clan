@@ -1,20 +1,11 @@
 import { campaignStage } from '../game/campaign-catalog';
 import { campaignAmount, campaignResourceKeys } from '../game/campaign-loot';
 import { SPELLS } from '../game/data';
-import { timedBattle, type GameModel } from '../game/model';
+import { timedBattle, type Battle, type GameModel } from '../game/model';
 import { NATIVE_CAMPAIGN } from '../game/native-campaign';
 import { battleDefenseInspection } from '../game/battle-inspection';
 
-/** Scout state is distinct from a commenced battle or a replay. */
-export function battleScoutView(model: GameModel, artNotice: string | null = null) {
-  const battle = model.battle;
-  if (!battle || battle.started || battle.finished || model.replay) return null;
-  const timed = timedBattle(battle);
-  const guided = !!model.practiceGuide;
-  const inspection = battleDefenseInspection(
-    model,
-    battle.buildings.find((b) => b.id === model.selected),
-  );
+export function battleModeInfo(battle: Battle) {
   const mode = battle.ladder
     ? 'ladder'
     : battle.practice
@@ -39,6 +30,20 @@ export function battleScoutView(model: GameModel, artNotice: string | null = nul
               ? 'FAN-MADE RAID'
               : 'CAMPAIGN RAID';
   const name = battle.practice ? 'Your village' : campaignStage(battle.index, battle.catalog).name;
+  return { mode, modeLabel, name };
+}
+
+/** Scout state is distinct from a commenced battle or a replay. */
+export function battleScoutView(model: GameModel, artNotice: string | null = null) {
+  const battle = model.battle;
+  if (!battle || battle.started || battle.finished || model.replay) return null;
+  const timed = timedBattle(battle);
+  const guided = !!model.practiceGuide;
+  const inspection = battleDefenseInspection(
+    model,
+    battle.buildings.find((b) => b.id === model.selected),
+  );
+  const { mode, modeLabel, name } = battleModeInfo(battle);
   const loot =
     battle.practice || battle.ladder
       ? []

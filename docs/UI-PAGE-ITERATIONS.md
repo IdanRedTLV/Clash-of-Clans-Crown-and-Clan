@@ -55,7 +55,7 @@ unverified native screen is described as an exact match.
 | 36 | Scout village preview | Complete |
 | 37 | Practice siege cargo | Complete |
 | 38 | Battle scouting HUD | Complete |
-| 39 | Live battle / deployment HUD | Pending |
+| 39 | Live battle / deployment HUD | Complete |
 | 40 | Surrender confirmation | Pending |
 | 41 | Battle results | Pending |
 | 42 | Battle Log | Pending |
@@ -2141,3 +2141,70 @@ build was not rerun.
 Commit: `Refine battle scouting HUD, inspection and phase-safe controls`.
 
 **Next:** 39 — Live battle / deployment HUD.
+
+### 39 — Live battle / deployment HUD
+
+The [live battle rules](CAMPAIGN-RULES.md#live-battle-hud), retained roster
+and campaign/Practice data, and actual settlement model supply all 154
+encounters, 57 troop/siege/super types, 18 spells, recalled split cards,
+six hero kinds and battle-mode states. The Surrender confirmation and
+results are the next individual surfaces.
+
+- Combat keeps the mode label from scouting. The opponent panel separates
+  remaining loot from the amount collectible if the raid ends now; each
+  resource exposes actual removed and excess figures. This uses the
+  entry-room cap plus the same current-storage calculation as the result.
+  Local Ladder reports the actual if-ended-now trophy change, local
+  practice has no stake, timed battles retain the countdown, and untimed
+  combat shows infinity plus elapsed time; the clock reports a pause when
+  required art is pending. Backed information panels do not cast a
+  selected spell through the clock.
+- Every troop and spell card's mounted stock, displayed level, selected,
+  depleted or restricted state and action description agree with the
+  model. Recalled split levels refresh as their first stock changes.
+  A stale dispatch cannot select a restricted second Siege Machine.
+  The active siege shows its identity, health, release/end action and
+  guide restriction; the carrier identity is checked at activation.
+- Hero cards share one state presentation and action gate for deploy,
+  redeploy, ability, used, defeated, reviving, temporary Phoenix, Tome,
+  Vial, and Revive targeting. Their identity, health or temporary-life
+  meter and current action remain visible. The H badge identifies the
+  actual target of the next shortcut, including eligible Revive targets.
+  A held Deploy control cannot turn into an ability activation when the
+  model changes underneath it. The pending render respects the press.
+- The responsive combat header reuses the scoped scouting layout and
+  maintains a playable field. The shared deployment cards reserve
+  distinct caption, level and health space; large counts do not obscure
+  assigned keys. Long unit names and action labels are readable. The
+  scrolling tray, Surrender and battle speed stay reachable across all
+  eight sizes; narrower fallback notifications can fit beside a crowded
+  guided Practice HUD; the next iteration reviews the confirmation itself.
+
+**Verified:** 243 states × eight viewport sizes (1,944 before and 1,944
+after presentations), 18,712 control observations in each pass. The 515
+baseline overlapping-panel presentations and 524 card-content collisions
+were corrected, with no final panel, card-content, sizing or control
+reachability failures. All 342 focused unit tests passed, including
+actual settlement for all 154 stage snapshots, all troop/spell gates,
+six hero kinds, recalled level change, and campaign/scout/cargo rules.
+Browser checks cover all 154 mounted live headers, H and held-action
+transitions, actual siege release and blocked reserve selection, live
+loot updates, and safe clock and Surrender taps. All 18 distinct focused
+Chromium cases passed, including depletion/rematch, three Revive targeting
+paths, active Vial and hero-only defeat, recalled split redeployment,
+manual siege release, and notification/guide layouts. The expanded pass
+found and corrected the compact toast and hero-only live hint. The older
+King assertion now recognizes the real active Vial label, and the recall
+hold fixture captures an actual pointer-down instead of testing a
+held-input predicate without a pointer. Strict/test typechecking and
+Markdown link validation passed. Geometry captures are
+in `output/ui-page-iterations/39-live-battle/`; the frozen full-catalog
+fixture does not wait for each late canvas to finish loading. Loaded
+combat screenshots are in `output/live-battle-iteration-browser/`.
+
+Exact original-client visual and full-text parity remain unverified;
+this combat frame is authored and the production build was not rerun.
+
+Commit: `Refine live battle HUD, deployment cards and actionable hero state`.
+
+**Next:** 40 — Surrender confirmation.

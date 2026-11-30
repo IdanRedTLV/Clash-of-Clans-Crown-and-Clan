@@ -119,9 +119,9 @@ test('TH4 King can activate both default items by touch while permanent upgrades
   await page.touchscreen.tap(p.x, p.y);
   await expect(page.locator('.deploy-label')).toContainText('Tap his card or press H to activate');
   await page.getByRole('button', { name: 'Barbarian King, Activate ability', exact: true }).tap();
-  await expect(
-    page.getByRole('button', { name: 'Barbarian King, Ability used', exact: true }),
-  ).toBeDisabled();
+  const usedKing = page.locator('[data-action="hero-select:king"]');
+  await expect(usedKing).toBeDisabled();
+  await expect(usedKing).toHaveAccessibleName(/Barbarian King, (Rage Vial active|Ability used)/);
   await expect
     .poll(() =>
       page.evaluate(() => window.__game.model.battle.units.filter((u) => u.summoned).length),
@@ -131,7 +131,7 @@ test('TH4 King can activate both default items by touch while permanent upgrades
     await page.evaluate(() => window.__game.model.battle.units.find((u) => u.hero).maxHp),
   ).toBe(877);
   await expect(page.locator('.deploy-label')).toHaveText(
-    'Barbarian King · Ability used · Fighting',
+    /Barbarian King · (Rage Vial active|Ability used · Fighting)/,
   );
   await page.screenshot({ path: `output/playtest/king-early-ability-${browserName}.png` });
   await page.evaluate(() => {

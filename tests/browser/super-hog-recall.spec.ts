@@ -142,8 +142,13 @@ for (const c of [
       path: `output/playtest/super-hog-recall-stock-${c.level}-${c.width}.png`,
     });
     await hogCard.click();
-    expect(await page.evaluate(() => window.__game.scene.canHoldDeploy())).toBe(true);
-    await clickGrid(page, 14.5, 11.5);
+    // The hold gate compares the guide step captured by a real pointer-down.
+    await page.waitForFunction(() => !window.__game.scene.battleArtPending());
+    const blocked = await point(page, 14.5, 11.5);
+    await page.mouse.move(blocked.x, blocked.y);
+    await page.mouse.down();
+    await expect.poll(() => page.evaluate(() => window.__game.scene.canHoldDeploy())).toBe(true);
+    await page.mouse.up();
     await expect(hogCard.locator('.troop-count')).toHaveText('x1');
     await page.locator('[data-action="spell:freeze"]').click();
     await clickGrid(page, 14.5, 11.5);

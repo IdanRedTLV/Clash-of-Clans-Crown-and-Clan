@@ -225,3 +225,27 @@ The compact HUD groups the opponent, clock, score and guide/inspection
 panels without overlap, retaining the playable center and the scrolling
 army. The UI wording, placement and inspection-mode control are local
 choices, not a captured original-client screen.
+
+### Live battle HUD
+
+The [live deployment audit](UI-PAGE-ITERATIONS.md#39--live-battle--deployment-hud)
+continues the scouting phase without changing the opponent's mode identity.
+The live loot columns distinguish finite remaining village loot from what
+can be kept if the raid ends now. The kept amount follows the battle's
+entry-room cap and the same current-storage calculation as final
+settlement; the per-resource descriptions identify removed and excess
+amounts. Ladder shows the current trophy change if ended, without claiming
+loot; own-village practice has no stake. Timed combat keeps its countdown
+and untimed raids retain infinity with an elapsed clock.
+
+All deployed army cards retain their slots and current counts, displayed
+levels, selection, depletion and one-siege-per-attack restrictions. The
+hero action label, health/temporary Phoenix remaining meter, ability and
+revive states and H shortcut resolve the current actionable hero. A held
+deploy card cannot activate a newly available ability when released; the
+actual current action is checked independently of its rendered state.
+Forced guide ability restrictions also appear on the affected hero/siege
+controls. The live score, guide and loot panels keep distinct touch-safe
+positions, and the shared deck caption reserves separate space for level,
+name, health and key badges. These visual and textual treatments are
+local; the native source rules and battle/replay mechanics are unchanged.

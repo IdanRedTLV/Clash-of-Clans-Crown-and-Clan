@@ -75,7 +75,7 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
   for (const blockers of priorities)
     for (const width of new Set([
       originalWidth,
-      ...[320, 260, 200, 180, 160].map((n) => Math.min(n, originalWidth)),
+      ...[320, 260, 200, 180, 160, 140, 128, 120, 112].map((n) => Math.min(n, originalWidth)),
     ])) {
       toast.style.setProperty('--toast-width', `${width}px`);
       const height = toast.getBoundingClientRect().height;
