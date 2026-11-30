@@ -352,7 +352,8 @@ import { offlineStatus, retryOfflineWarm, watchOfflineStatus } from '../offline'
 import { achievementView, starBonusView } from './achievements-view';
 import type { StarBonusReview } from '../game/leagues';
 import { musicScene, MUSIC_VOLUME } from '../game/music';
-import { decodeLayout, layoutFromLink, layoutLink } from '../game/layout-share';
+import { layoutLink } from '../game/layout-share';
+import { layoutSlotView, sharedLayoutView } from './layout-slot-view';
 import {
   STARTER_END_TEXT,
   STARTER_MAX_POINTS,
@@ -1191,6 +1192,9 @@ export class HUD {
   private presetNames = new Map<number, { name: string; preset: ArmyPreset | null }>();
   /** A shared layout link or code waiting to be copied into a slot (pasted or opened). */
   private layoutCode = '';
+  private layoutReviewState?: Save;
+  private layoutReviewSlots: string[] = [];
+  private layoutShareTicket = 0;
   private sharedArmyCode = '';
   private sharedArmyCopy = false;
   private quickArmyOpenCurrent = false;
@@ -1586,17 +1590,8 @@ export class HUD {
         }
         if (t.id === 'layout-code') {
           this.layoutCode = t.value;
-          // Re-rendering would drop the caret: update the summary and buttons in place.
-          const code = layoutFromLink(t.value) ?? t.value.trim(),
-            shared = code ? decodeLayout(code) : null;
-          const summary = document.querySelector('.layout-import-summary');
-          if (summary) {
-            summary.textContent = this.layoutSummary(code, shared);
-            summary.classList.toggle('bad', !!code && !shared);
-          }
-          document
-            .querySelectorAll<HTMLButtonElement>('[data-action^="layout-import:"]')
-            .forEach((b) => (b.disabled = !shared));
+          this.layoutShareTicket++;
+          this.patchLayoutImport();
         }
         if (t.id === 'campaign-filter' && CAMPAIGN_FILTERS.includes(t.value as CampaignFilter)) {
           this.campaignFilter = t.value as CampaignFilter;
@@ -1935,6 +1930,7 @@ export class HUD {
     if (previous && !this.model.battle) this.restorePanel(previous);
   }
   private show(panel: Panel, returning = false) {
+    if (this.panel === 'layouts' || panel === 'layouts') this.layoutShareTicket++;
     if (panel === 'surrender') {
       const battle = this.model.battle;
       if (!battle?.started || battle.finished || this.model.replay) return;
@@ -2048,6 +2044,7 @@ export class HUD {
     }
   }
   private closePanel() {
+    if (this.panel === 'layouts') this.layoutShareTicket++;
     if (this.panel === 'surrender') this.surrenderBattle = undefined;
     const closingBuildings = this.panel === 'buildings';
     const closingShortfall = this.panel === 'shortfall';
@@ -2454,6 +2451,15 @@ export class HUD {
           ? row.canReplay && Number(arg) === id
           : row.retry?.enabled && row.retry.action === a);
       if (!valid) {
+        this.render();
+        return;
+      }
+    }
+    if (verb.startsWith('layout-')) {
+      const index = Number(arg);
+      if (this.panel !== 'layouts' || m.battle || !Number.isInteger(index) || index < 0 || index > 2) return;
+      // A held action belongs to the village and slot it displayed, not a replacement.
+      if (this.layoutReviewState !== m.state || this.layoutReviewSlots[index] !== JSON.stringify(m.layouts[index] ?? null)) {
         this.render();
         return;
       }
@@ -4089,8 +4095,15 @@ export class HUD {
         void this.shareLayout(Number(arg));
         break;
       case 'layout-import': {
-        const code = layoutFromLink(this.layoutCode) ?? this.layoutCode.trim();
-        if (m.importLayout(code, Number(arg)) !== false) this.layoutCode = '';
+        const review = sharedLayoutView(m, this.layoutCode);
+        if (review.canCopy && m.importLayout(review.code, Number(arg)) !== false) {
+          this.layoutCode = '';
+          this.layoutShareTicket++;
+          this.render();
+          const next = this.modalEl.querySelector<HTMLElement>(`[data-action="layout-load:${arg}"]`);
+          next?.scrollIntoView({ block: 'nearest' });
+          next?.focus({ preventScroll: true });
+        }
         break;
       }
       case 'edit':
@@ -9760,7 +9773,7 @@ export class HUD {
       achievements: 'Track progress and collect achievement rewards.',
       help: 'Build, prepare an army and attack.',
       info: 'Current stats and next-level upgrades.',
-      layouts: 'Save or restore one of your three village layouts.',
+      layouts: 'Save, share or restore your village arrangements.',
       surrender: 'This review does not pause combat.',
     };
     const bodies: Record<NonNullable<Panel>, () => string> = {
@@ -10612,42 +10625,36 @@ export class HUD {
   }
   private layoutPanel() {
     const m = this.model;
-    const code = layoutFromLink(this.layoutCode) ?? this.layoutCode.trim();
-    const shared = code ? decodeLayout(code) : null;
-    const summary = this.layoutSummary(code, shared);
-    return `<div class="modal-body layouts-body"><p class="layouts-note">Save the arrangement you are happy with, then experiment freely. Restoring a layout can be undone.</p>${[
-      0, 1, 2,
-    ]
-      .map((i) => {
-        const layout = m.layouts[i];
-        const filled = !!layout?.slots.length;
-        return `<article class="layout-row"><div class="layout-icon">${icon('LayoutGrid', 24)}</div><div><h3>${html(layout?.name ?? `Layout ${i + 1}`)}</h3><p>${filled ? `${layout!.slots.length} buildings stored` : 'Empty slot'}</p></div><div class="layout-actions">${button(`layout-save:${i}`, `${icon('Save', 16)} Save`, 'game-btn stone')}${m.canUndoSlot('layout', i) ? button(`layout-undo:${i}`, `${icon('RotateCcw', 16)} Undo save`, 'game-btn stone') : ''}${button(`layout-share:${i}`, `${icon('Upload', 16)} Share`, 'game-btn stone', filled ? '' : 'disabled')}${button(`layout-load:${i}`, `${icon('RotateCcw', 16)} Restore`, 'game-btn green', filled ? '' : 'disabled')}</div></article>`;
-      })
-      .join(
-        '',
-      )}<section class="layout-import"><h3>${icon('Download', 18)} Shared layout</h3><label for="layout-code">Layout link</label><input id="layout-code" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Paste a layout link" value="${html(this.layoutCode)}"><p class="layout-import-summary${code && !shared ? ' bad' : ''}">${html(summary)}</p><div class="layout-actions">${[
-      0, 1, 2,
-    ]
-      .map((i) =>
-        button(
-          `layout-import:${i}`,
-          `Copy to ${html(m.layouts[i]?.name ?? `Layout ${i + 1}`)}`,
-          'game-btn blue',
-          shared ? '' : 'disabled',
-        ),
-      )
-      .join('')}</div></section></div>`;
+    const slots = [0, 1, 2].map(i => layoutSlotView(m, i));
+    const preview = sharedLayoutView(m, this.layoutCode);
+    this.layoutReviewState = m.state;
+    this.layoutReviewSlots = slots.map(({ index }) => JSON.stringify(m.layouts[index] ?? null));
+    return `<div class="modal-body layouts-body"><section class="layout-overview"><div><h2>Village layouts</h2><p>Save building positions and defense settings. Restoring a layout can be undone in Edit mode.</p></div><strong>${slots.filter(s => s.stored).length} / 3 saved</strong></section><div class="layout-slots">${slots.map(v => {
+      const { index: i, name } = v;
+      const note = `layout-slot-note-${i}`;
+      const attrs = (label: string, enabled = true) => `aria-label="${html(label)}" aria-describedby="${note}" ${enabled ? '' : 'disabled'}`;
+      return `<article class="layout-row" data-layout-slot="${i}" data-layout-state="${v.status.toLowerCase().replaceAll(' ', '-')}"><div class="layout-slot-head"><div class="layout-icon" aria-hidden="true">${icon('LayoutGrid',24)}</div><div class="layout-slot-title"><h3>${html(name)}</h3><p>${v.stored ? `${n(v.stored)} buildings stored` : 'Empty slot'}</p></div><span class="layout-state">${html(v.status)}</span></div><p class="layout-slot-note" id="${note}">${html(v.detail)}${v.undo ? ' You can undo the last slot overwrite this session.' : ''}</p><div class="layout-actions">${button(`layout-save:${i}`,`${icon('Save',16)} ${v.stored ? 'Overwrite' : 'Save current'}`,'game-btn stone',attrs(v.stored ? `Overwrite ${name} with current village` : `Save current village to ${name}`))}${v.undo ? button(`layout-undo:${i}`,`${icon('RotateCcw',16)} Undo overwrite`,'game-btn stone',attrs(`Undo last overwrite of ${name}`)) : ''}${button(`layout-share:${i}`,`${icon('Upload',16)} Share`,'game-btn stone',attrs(`Share ${name}`,v.canShare))}${button(`layout-load:${i}`,`${icon('RotateCcw',16)} Restore`,'game-btn '+(v.issue ? 'stone' : 'green'),attrs(`Restore ${name}`,!!v.stored))}</div></article>`;
+    }).join('')}</div><section class="layout-import" data-layout-import-state="${preview.state}"><h2>${icon('Download',18)} Shared layout</h2><label for="layout-code">Layout link or code</label><input id="layout-code" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Paste a layout link or code" value="${html(this.layoutCode)}" aria-describedby="layout-import-summary layout-import-detail" aria-invalid="${preview.state === 'invalid'}"><div class="layout-preview" role="status"><p id="layout-import-summary" class="layout-import-summary${preview.state === 'invalid' || preview.state === 'blocked' ? ' bad' : ''}">${html(preview.summary)}</p><p id="layout-import-detail">${html(preview.detail)}</p></div><div class="layout-actions">${slots.map(v => button(`layout-import:${v.index}`,`Copy to ${html(v.name)}`, 'game-btn blue',`aria-label="${html(`Copy to ${v.name}${v.stored ? ' (overwrite saved slot)' : ''}`)}" aria-describedby="layout-import-detail" ${preview.canCopy ? '' : 'disabled'}`)).join('')}</div><p class="layout-import-foot">Copying never moves the village. Overwriting a saved slot can be undone on its card.</p></section></div>`;
   }
-  private layoutSummary(code: string, shared: ReturnType<typeof decodeLayout>) {
-    if (!code) return 'Paste a layout link someone shared, then copy it into a slot.';
-    if (!shared) return 'This layout link is damaged.';
-    const count = Object.values(shared.positions).reduce((t, list) => t + (list?.length ?? 0), 0);
-    return `Town Hall ${shared.townhall} layout · ${n(count)} buildings`;
+  private patchLayoutImport() {
+    const section = this.modalEl.querySelector<HTMLElement>('.layout-import');
+    if (!section) return;
+    const v = sharedLayoutView(this.model, this.layoutCode);
+    section.dataset.layoutImportState = v.state;
+    const summary = section.querySelector('#layout-import-summary');
+    setText(summary, v.summary);
+    summary?.classList.toggle('bad', v.state === 'invalid' || v.state === 'blocked');
+    setText(section.querySelector('#layout-import-detail'), v.detail);
+    section.querySelector('#layout-code')?.setAttribute('aria-invalid', String(v.state === 'invalid'));
+    section.querySelectorAll<HTMLButtonElement>('[data-action^="layout-import:"]').forEach(b => b.disabled = !v.canCopy);
   }
   /** A saved layout as a link: the share sheet on phones, else the clipboard, else the field. */
   private async shareLayout(slot: number) {
     const code = this.model.layoutShareCode(slot);
-    if (!code) return;
+    if (!code || !layoutSlotView(this.model, slot).canShare) return;
+    const ticket = ++this.layoutShareTicket;
+    const state = this.model.state;
+    const current = () => ticket === this.layoutShareTicket && this.panel === 'layouts' && this.model.state === state && this.model.layoutShareCode(slot) === code;
     const link = layoutLink(location.origin, code);
     try {
       if (navigator.share) {
@@ -10655,13 +10662,14 @@ export class HUD {
         return;
       }
       await navigator.clipboard.writeText(link);
-      this.model.notify('Layout link copied.');
+      if (current()) this.model.notify('Layout link copied.');
       return;
     } catch (error) {
       // A dismissed share sheet needs nothing more.
       if (error instanceof DOMException && error.name === 'AbortError') return;
     }
     // Neither works (an insecure page, a denied permission): show it to copy by hand.
+    if (!current()) return;
     this.layoutCode = link;
     this.render();
     const field = document.querySelector<HTMLInputElement>('#layout-code');
@@ -10671,6 +10679,7 @@ export class HUD {
   }
   /** A layout link the page was opened with: offer it in the layouts panel. */
   receiveLayout(code: string) {
+    this.layoutShareTicket++;
     this.layoutCode = code;
     if (this.model.battle) {
       this.model.notify('Shared layout ready. Return home and open Layouts to use it.');

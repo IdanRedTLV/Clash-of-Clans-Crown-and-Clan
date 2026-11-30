@@ -60,7 +60,7 @@ unverified native screen is described as an exact match.
 | 41 | Battle results | Complete |
 | 42 | Battle Log | Complete |
 | 43 | Replay transport | Complete |
-| 44 | Saved layouts | Pending |
+| 44 | Saved layouts | Complete |
 | 45 | Settings | Pending |
 | 46 | Backup import review | Pending |
 | 47 | How to play | Pending |
@@ -2479,3 +2479,47 @@ transport is authored. The production build was not rerun.
 Commit: `Refine replay transport, recorded context and seek-safe controls`.
 
 **Next:** 44 — Saved layouts.
+
+
+### 44 — Saved layouts
+
+The retained [layout-sharing notes](LAYOUT-SHARING.md) establish the copy-link
+workflow and the difference between a stored arrangement and the active village.
+The three local slots, placement fitting and local backup behavior are this
+project’s implementation, not a captured native dialog.
+
+- Each slot now names its saved/empty/older/needs-attention state, the exact
+  building count, and the consequence of Save current, Overwrite, Undo
+  overwrite, Share and Restore. The slot overwrite history is session-scoped;
+  restoring positions can be undone in the editor. A read-only restore preflight
+  uses the same model fit checks, including blocked obstacles, newly placed
+  buildings and village features. A blocked Restore can explain the issue
+  without moving anything.
+- The shared link/code preview reports the source Town Hall and building count,
+  actual fitted village count and buildings that will use free tiles. Damaged
+  and unfittable links cannot be copied. Copying stores only a slot, explicitly
+  warns about an overwrite, and after success reveals and focuses its Restore
+  control. Defense modes remain local.
+- Held slot actions are checked against the village and current slot; late
+  rejected share sheets cannot replace a newer pasted link or changed village.
+  The input preserves its caret during preview updates. The slot cards wrap
+  names and actions, include text state badges and 44-pixel close/action targets,
+  and keep the original editor-return path.
+
+**Verified:** nine states × nine phone/landscape/desktop viewport sizes (81
+ before and 81 after presentations, 1,296 controls each). The baseline had
+ 89 target issues (81 undersized Close buttons and eight off-screen controls
+ under long-name stress), and four horizontal overflows. Final: zero. All 88
+ focused unit tests and 11 distinct Chromium scenarios passed, including actual
+ saves, overwrite/undo, loading and undoing layouts, fitting around the Trader
+ and new buildings, valid/damaged link startup, clipboard and manual copy
+ fallbacks, pending link during a raid, held actions and stale share completion.
+ The close-size assertion was rerun with motion reduced to measure settled
+ geometry. TypeScript and documentation links passed. Captures: `output/ui-page-iterations/44-layouts/`.
+
+No new assets or save schema changes. Exact native screen and full-text parity
+remain unverified. The production build was not rerun for this iteration.
+
+Commit: `Refine saved layout slots, fit previews and safe sharing`.
+
+**Next:** 45 — Settings.

@@ -17212,3 +17212,52 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     line-height: 1.15;
   }
 }
+
+/* Saved layouts: every slot has its own status and explicit action group. */
+.modal[data-panel='layouts'] { width: min(760px, 100%); }
+.modal[data-panel='layouts'] .modal-header > div { min-width: 0; flex: 1; }
+.modal[data-panel='layouts'] .close-btn { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+.layouts-body { min-width: 0; display: grid; align-content: start; gap: 12px; }
+.layout-overview { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #bead84; border-radius: 10px; background: #e9dfc4; }
+.layout-overview h2, .layout-import h2 { font-size: 16px; margin: 0 0 3px; }
+.layout-overview p { font-size: 12px; line-height: 1.35; margin: 0; color: #68583c; }
+.layout-overview strong { font-size: 12px; color: #5f532e; white-space: nowrap; }
+.layout-slots { display: grid; min-width: 0; gap: 9px; }
+.layouts-body .layout-row { display: grid; grid-template-columns: minmax(0,1fr); gap: 7px; min-width: 0; margin: 0; padding: 10px; }
+.layout-slot-head { display: grid; grid-template-columns: 40px minmax(0,1fr) auto; align-items: center; gap: 9px; min-width: 0; }
+.layout-slot-head .layout-icon { width: 40px; height: 40px; }
+.layout-slot-title { min-width: 0; overflow-wrap: anywhere; }
+.layout-slot-title h3 { font-size: 16px; line-height: 1.2; }
+.layout-slot-title p { font-size: 12px; }
+.layout-state { background: #e4d8b8; color: #594c32; border-radius: 5px; font-size: 11px; font-weight: 700; padding: 4px 6px; max-width: 100px; text-align: center; }
+.layout-row[data-layout-state='saved'] .layout-state { background: #e0eec8; color: #3c5c23; }
+.layout-row[data-layout-state='needs-attention'] .layout-state { background: #f3d4ac; color: #843514; }
+.layouts-body .layout-slot-note { min-width: 0; margin: 0; overflow-wrap: anywhere; color: #6d5d41; font-size: 12px; line-height: 1.35; }
+.layout-row[data-layout-state='needs-attention'] .layout-slot-note { color: #8c3820; }
+.layouts-body .layout-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); width: 100%; margin: 0; gap: 6px; }
+.layouts-body .layout-actions:has([data-action^='layout-undo:']) { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.layouts-body .layout-actions .game-btn { min-width: 0; width: 100%; min-height: 44px; padding: 7px 6px; justify-content: center; text-align: center; overflow-wrap: anywhere; white-space: normal; line-height: 1.15; }
+.layouts-body .layout-actions .game-btn svg { flex-shrink: 0; }
+.layouts-body .layout-import { min-width: 0; margin: 0; padding: 10px; border-style: solid; }
+.layout-import h2 { display: flex; align-items: center; gap: 6px; }
+.layouts-body .layout-import label { color: #68583c; font-size: 12px; }
+.layouts-body #layout-code { box-sizing: border-box; min-width: 0; max-width: 100%; }
+.layout-preview { background: #eee5ce; border-radius: 7px; padding: 8px; }
+.layout-preview p { overflow-wrap: anywhere; margin: 0; font-size: 12px; line-height: 1.35; }
+.layout-preview #layout-import-detail { margin-top: 3px; color: #695a40; }
+.layout-import[data-layout-import-state='ready'] .layout-preview { background: #e7efd2; }
+.layout-import[data-layout-import-state='blocked'] .layout-preview, .layout-import[data-layout-import-state='invalid'] .layout-preview { background: #f6dfce; }
+.layout-import-foot { margin: 0; color: #6d5d41; font-size: 12px; line-height: 1.35; }
+@media (max-width: 440px) and (orientation: portrait) {
+  .layouts-body .layout-actions:has([data-action^='layout-undo:']) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .layouts-body .layout-actions:not(:has([data-action^='layout-undo:'])) .game-btn { flex-direction: column; gap: 3px; }
+  .layout-slot-head { grid-template-columns: 34px minmax(0,1fr) auto; gap: 6px; }
+  .layout-slot-head .layout-icon { width: 34px; height: 34px; }
+  .layout-overview { padding: 8px; }
+}
+@media (orientation: landscape) and (max-height: 450px) {
+  .modal[data-panel='layouts'] .modal-header { padding: 7px 12px; }
+  .modal[data-panel='layouts'] .modal-header h1 { margin: 0; font-size: 22px; }
+  .modal[data-panel='layouts'] .modal-header p { margin: 2px 0 0; }
+  .layouts-body { padding: 10px 14px; }
+}

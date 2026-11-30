@@ -67,7 +67,7 @@ import {
   type MagicItems,
   type MagicTarget,
 } from './magic-items';
-import { decodeLayout, encodeLayout, fitLayout } from './layout-share';
+import { decodeLayout, encodeLayout, fitLayout, type SharedLayout } from './layout-share';
 import {
   challengeBuilding,
   challengeUnavailable,
@@ -4148,7 +4148,7 @@ export class GameModel {
    * about buildings raised since it was saved, so applying it blindly can stack two
    * structures on the same tiles — a corruption that survives saving and reloading.
    */
-  private applyPositions(slots: Layout['slots']) {
+  private layoutPositions(slots: Layout['slots']) {
     const moved = new Map(slots.map((s) => [s.id, s]));
     const placed = this.state.buildings.map((b) => {
       const slot = moved.get(b.id);
@@ -4169,6 +4169,12 @@ export class GameModel {
           return false;
       }
     }
+    return { moved, placed };
+  }
+  private applyPositions(slots: Layout['slots']) {
+    const fit = this.layoutPositions(slots);
+    if (!fit) return false;
+    const { moved, placed } = fit;
     for (const [i, b] of this.state.buildings.entries()) {
       b.x = placed[i].x;
       b.y = placed[i].y;
@@ -4337,7 +4343,7 @@ export class GameModel {
     return this.state.layouts ?? [];
   }
   saveLayout(slot: number) {
-    if (!Number.isInteger(slot) || slot < 0 || slot > 2) return;
+    if (this.battle || !Number.isInteger(slot) || slot < 0 || slot > 2) return;
     this.state.layouts ??= [];
     while (this.state.layouts.length < 3)
       this.state.layouts.push({
@@ -4401,6 +4407,15 @@ export class GameModel {
     });
     return encodeLayout(this.townhallLevel, placed);
   }
+  /** Read-only preview uses exactly the same fit as copying the link. */
+  layoutImportFit(shared: SharedLayout) {
+    return fitLayout(
+      shared,
+      this.state.buildings.filter((b) => !b.npc),
+      (x, y, size) =>
+        overlapsObstacle(this.obstacles, x, y, size) || this.overlapsVillageObject(x, y, size),
+    );
+  }
   /**
    * Copies a shared layout into a slot, mapped onto this village's buildings; it is applied with
    * Restore, which can be undone. Returns how many buildings it had no place for, or false.
@@ -4412,12 +4427,7 @@ export class GameModel {
       this.notify('This layout link is damaged.');
       return false;
     }
-    const fitted = fitLayout(
-      shared,
-      this.state.buildings.filter((b) => !b.npc),
-      (x, y, size) =>
-        overlapsObstacle(this.obstacles, x, y, size) || this.overlapsVillageObject(x, y, size),
-    );
+    const fitted = this.layoutImportFit(shared);
     if (!fitted) {
       this.notify('This layout has no room for every building of your village.');
       return false;
@@ -4439,23 +4449,26 @@ export class GameModel {
     this.changed();
     return fitted.setAside;
   }
-  loadLayout(slot: number) {
+  /** Check the saved layout against today's village without moving a building. */
+  layoutRestoreIssue(slot: number): string | null {
+    if (this.battle) return 'Return to your village to restore a layout.';
     const layout = this.state.layouts?.[slot];
-    if (!layout?.slots.length) return this.notify('That layout slot is still empty.');
+    if (!layout?.slots.length) return 'That layout slot is still empty.';
     if (this.layoutOverlapsObstacles(layout.slots))
-      return this.notify('Clear the obstacles beneath this layout before restoring it.');
+      return 'Clear the obstacles beneath this layout before restoring it.';
     const buildings = new Map(this.state.buildings.map((b) => [b.id, b]));
-    if (
-      layout.slots.some(({ id, x, y }) => {
-        const b = buildings.get(id);
-        return (
-          b && (b.x !== x || b.y !== y) && this.overlapsVillageObject(x, y, BUILDINGS[b.kind].size)
-        );
-      })
-    )
-      return this.notify(
-        'This layout would cover a village feature. Share and reimport it to fit it again.',
-      );
+    if (layout.slots.some(({ id, x, y }) => {
+      const b = buildings.get(id);
+      return b && (b.x !== x || b.y !== y) && this.overlapsVillageObject(x, y, BUILDINGS[b.kind].size);
+    })) return 'This layout would cover a village feature. Share and reimport it to fit it again.';
+    if (!this.layoutPositions(layout.slots))
+      return `${layout.name} does not fit your village any more. Save it again to update it.`;
+    return null;
+  }
+  loadLayout(slot: number) {
+    const issue = this.layoutRestoreIssue(slot);
+    if (issue) return this.notify(issue);
+    const layout = this.state.layouts![slot];
     const before = this.positions();
     if (!this.applyPositions(layout.slots))
       return this.notify(

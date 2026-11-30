@@ -45,3 +45,14 @@ The mapping works kind by kind. A village's buildings of each kind, in the order
 - broken URL escapes on startup and in the pasted link, with recovery after a valid link;
 - a damaged pasted link;
 - the page's own width.
+
+## Saved slot review
+
+The web slot cards distinguish Empty, Saved, Older layout and Needs attention.
+Save current and Overwrite store the current positions and defense settings;
+Undo overwrite recovers the previous slot within the session. Restore checks
+the entire current village before moving buildings and remains undoable in Edit.
+The shared-link preview uses the same fit calculation as Copy, identifies
+missing positions and free-tile placement, and keeps the current layout unchanged
+until Restore. Invalid or unfittable links disable copying. A delayed share
+fallback never overwrites newer text in the link field.
