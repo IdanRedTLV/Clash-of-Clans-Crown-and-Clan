@@ -346,7 +346,7 @@ import {
 } from '../game/save';
 import { STAR_BONUS_STARS, TOWN_HALL_BOOST_MULTIPLIER, TREASURY_RESOURCES, type Treasury } from '../game/leagues';
 import { TREASURY_DARK_TOWN_HALL, TREASURY_NAMES, treasuryView } from './treasury-view';
-import { icon, resource, coin, elixir, gem } from './icons';
+import { icon, resource, coin, gem } from './icons';
 import { applyMotionPreference } from './motion';
 import { offlineStatus, retryOfflineWarm, watchOfflineStatus } from '../offline';
 import { achievementView, starBonusView } from './achievements-view';
@@ -355,6 +355,7 @@ import { musicScene, MUSIC_VOLUME } from '../game/music';
 import { layoutLink } from '../game/layout-share';
 import { layoutSlotView, sharedLayoutView } from './layout-slot-view';
 import { settingsRows, settingsSaveStatus, offlineSettingsView, type SettingRow } from './settings-view';
+import { backupReviewView } from './backup-review-view';
 import {
   STARTER_END_TEXT,
   STARTER_MAX_POINTS,
@@ -1942,6 +1943,8 @@ export class HUD {
     if (previous && !this.model.battle) this.restorePanel(previous);
   }
   private show(panel: Panel, returning = false) {
+    if (this.applyingVillage && panel !== 'import-confirm') return;
+    if (this.panel !== panel) this.backupImportTicket++;
     if (this.panel === 'layouts' || panel === 'layouts') this.layoutShareTicket++;
     if (panel === 'surrender') {
       const battle = this.model.battle;
@@ -2056,6 +2059,8 @@ export class HUD {
     }
   }
   private closePanel() {
+    if (this.applyingVillage) return;
+    this.backupImportTicket++;
     if (this.panel === 'layouts') this.layoutShareTicket++;
     if (this.panel === 'surrender') this.surrenderBattle = undefined;
     const closingBuildings = this.panel === 'buildings';
@@ -4473,30 +4478,32 @@ export class HUD {
         this.render();
         break;
       case 'import-cancel':
+        if (this.applyingVillage) break;
+        this.backupImportTicket++;
         this.pendingImport = null;
+        this.pendingImportName = '';
         this.show('settings');
         this.modalEl.querySelector('.settings-body')?.scrollTo(0, this.backupSettingsScroll);
         this.modalEl.querySelector<HTMLButtonElement>('[data-action="import"]')?.focus();
         break;
       case 'import-confirm': {
         const data = this.pendingImport;
+        if (this.panel !== 'import-confirm' || this.applyingVillage || !data || m.battle || data !== this.importReviewData || this.importReviewVillage !== m.state) {
+          this.render();
+          break;
+        }
         this.pendingImport = null;
-        if (!data || m.battle) break;
-        const kept = keepReplacedVillage(m.state);
-        void this.applyVillage(
-          data,
-          kept.then((ok) =>
-            ok
-              ? 'Village restored successfully. Undo it from Settings.'
-              : 'Village restored successfully.',
-          ),
-        );
+        this.startVillageApply('Keeping your previous village and restoring the backup…');
+        void keepReplacedVillage(m.state).catch(() => false).then(kept => this.applyVillage(data,
+          kept ? 'Village restored successfully. Undo it from Settings.' : 'Village restored successfully. The previous village could not be kept for Undo.',
+        ));
         break;
       }
       case 'import-undo': {
         const replaced = replacedVillage();
-        if (!replaced || m.battle || replaced.at !== this.settingsRollbackAt) { this.render(); break; }
-        void this.applyVillage(replaced.state, 'Your previous village is back.').then((saved) => {
+        if (!replaced || m.battle || this.applyingVillage || replaced.at !== this.settingsRollbackAt) { this.render(); break; }
+        this.startVillageApply('Restoring your previous village…');
+        void this.applyVillage(replaced.state, 'Your previous village is back.').then(saved => {
           if (saved && replacedVillage()?.at === replaced.at) forgetReplacedVillage();
         });
         break;
@@ -4567,38 +4574,61 @@ export class HUD {
   }
   /** A parsed backup waiting for the player to confirm it replaces this village. */
   private pendingImport: Save | null = null;
+  private pendingImportName = '';
   private backupSettingsScroll = 0;
+  private backupImportTicket = 0;
+  private importReviewData: Save | null = null;
+  private importReviewVillage?: Save;
+  private applyingVillage = false;
+  private applyingVillageMessage = '';
   private async import(file: File) {
+    // Read requests are bound to the selected file and village. A later choice or
+    // leaving the review must not let an older file reopen or replace the page.
+    document.querySelector<HTMLInputElement>('#import-file')!.value = '';
+    if (this.applyingVillage) return;
+    if (this.model.battle) { this.toast('Return to your village before importing a backup.'); return; }
+    const ticket = ++this.backupImportTicket;
+    const current = this.model.state;
+    const panel = this.panel;
+    if (panel === 'import-confirm') {
+      this.pendingImport = null;
+      this.pendingImportName = '';
+      this.render();
+    }
     let data: Save | null = null;
     try {
       if (file.size <= MAX_SAVE_FILE_BYTES) data = parseSaveFile(await file.text());
-    } catch {
-      data = null;
-    } finally {
-      document.querySelector<HTMLInputElement>('#import-file')!.value = '';
-    }
+    } catch { data = null; }
+    if (ticket !== this.backupImportTicket || current !== this.model.state || panel !== this.panel || this.model.battle) return;
     if (!data) {
-      this.toast('That backup is not a valid Crown & Clan village.');
+      this.toast(file.size > MAX_SAVE_FILE_BYTES ? 'That backup exceeds the 16 MB file limit.' : 'That backup is not a valid Crown & Clan village.');
       return;
     }
     // Review before anything is replaced.
-    this.backupSettingsScroll = this.modalEl.querySelector('.settings-body')?.scrollTop ?? 0;
+    this.backupSettingsScroll = this.modalEl.querySelector('.settings-body')?.scrollTop ?? this.backupSettingsScroll;
     this.pendingImport = data;
+    this.pendingImportName = file.name;
     this.show('import-confirm');
   }
   /** What a backup holds, beside the village it would replace. */
   private importConfirm() {
     const data = this.pendingImport;
-    if (!data) return `<div class="modal-body">${button('settings', 'Back to settings')}</div>`;
-    const summary = (state: Save) => {
-      const th = state.buildings.find((b) => b.kind === 'townhall')?.level ?? 1;
-      return `Town Hall ${th} · ${n(state.buildings.length)} buildings · ${coin} ${n(state.gold)} ${elixir} ${n(state.elixir)} ${gem} ${n(state.gems)}`;
-    };
-    const when = new Date(data.lastTick).toLocaleString(undefined, {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    });
-    return `<div class="modal-body confirm-body import-review"><h3>Backup</h3><p>${summary(data)}</p><p><small>Last played ${html(when)} · ${data.raidLog?.length ?? 0} raids in its log</small></p><h3>Your current village</h3><p>${summary(this.model.state)}</p><p class="confirm-line">${icon('ShieldCheck', 20)} Your current village is kept, so you can undo this import from Settings.</p><div class="confirm-actions">${button('import-cancel', 'Cancel', 'game-btn stone')}${button('import-confirm', `${icon('Upload', 18)} Replace village`, 'game-btn green')}</div></div>`;
+    this.importReviewData = data;
+    this.importReviewVillage = this.model.state;
+    if (this.applyingVillage) return `<div class="modal-body import-review backup-applying" role="status" aria-live="polite" data-backup-state="applying"><h2 tabindex="-1">Restoring village</h2><p>${html(this.applyingVillageMessage)}</p><p>Keep this page open until the save finishes.</p></div>`;
+    if (!data) return `<div class="modal-body import-review" data-backup-state="missing"><section class="backup-warning"><h2>No backup selected</h2><p>Choose a valid village backup from Settings. Your current village has not changed.</p></section></div><footer class="modal-footer backup-actions">${button('import-cancel','Back to Settings','game-btn stone')}</footer>`;
+    const view = backupReviewView(this.model.state, data);
+    const when = new Date(view.lastPlayed).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
+    const labels: Record<string,string> = { gold: resource('gold'), elixir: resource('elixir'), dark: resource('dark'), gems: resource('gems') };
+    return `<div class="modal-body confirm-body import-review" data-backup-state="review"><section class="backup-file-summary"><h2>Backup to restore</h2>${this.pendingImportName ? `<p class="backup-file-name">${html(this.pendingImportName)}</p>` : ''}<p>Last played ${html(when)}${view.earlier ? ' · Earlier than the current village' : ''}</p><p>Town Hall ${view.to.townhall} · ${n(view.to.buildings)} buildings and traps</p></section><table class="backup-comparison"><caption>Compare village progress</caption><thead><tr><th scope="col">Item</th><th scope="col">Current</th><th scope="col">Backup</th></tr></thead><tbody>${view.rows.map(row => `<tr data-backup-row="${row.key}" data-backup-changed="${row.changed}"><th scope="row">${labels[row.key] ?? ''}${html(row.label)}</th><td>${n(row.current)}</td><td>${n(row.backup)}${row.changed ? '<span class="visually-hidden"> (changed)</span>' : ''}</td></tr>`).join('')}</tbody></table><p class="backup-explanation">The backup replaces the whole village, including settings, army, research, timers and battle history. Stored recordings are not necessarily playable in this version.</p>${view.moved ? `<p class="backup-explanation">${n(view.moved)} building${view.moved === 1 ? ' was' : 's were'} moved to fit the current village grid during import.</p>` : ''}<section class="backup-warning"><h2>${icon('ShieldCheck',20)} Before replacing</h2><p>The game will try to keep your current village for Undo import in Settings. If this browser cannot save it, Undo may not be available. Cancel to export a separate copy first.</p></section></div><footer class="modal-footer backup-actions"><p>Replaces all village progress. Undo is not guaranteed.</p>${button('import-cancel','Cancel','game-btn stone')}${button('import-confirm',`${icon('Upload',18)} Replace village`,'game-btn orange','aria-description="Replace the current village with the selected backup"')}</footer>`;
+  }
+  private startVillageApply(message: string) {
+    this.applyingVillage = true;
+    this.applyingVillageMessage = message;
+    this.backupImportTicket++;
+    if (this.panel !== 'import-confirm') this.show('import-confirm');
+    else this.render();
+    this.modalEl.querySelector<HTMLElement>('.backup-applying h2')?.focus({ preventScroll: true });
   }
   /** Makes `data` the village: resets transient state, then saves it and says whether it stuck. */
   private async applyVillage(data: Save, done: string | Promise<string>) {
@@ -4623,8 +4653,12 @@ export class HUD {
     this.setSaveState(saved);
     // A structural change keeps the timed save retrying until a write succeeds.
     this.model.changed();
+    this.applyingVillage = false;
+    this.applyingVillageMessage = '';
+    this.pendingImportName = '';
     this.panel = null;
     this.render();
+    this.hudEl.querySelector<HTMLElement>('[data-action="settings"]')?.focus({ preventScroll: true });
     if (!saved)
       this.toast(
         'Village restored for this session only: it could not be saved in this browser. Export it from Settings to keep it.',
@@ -9851,7 +9885,7 @@ export class HUD {
             `aria-label="Back to ${html(titles[parent.panel])}" title="Back to ${html(titles[parent.panel])}"`,
           )
         : '';
-    const close = `<button class="square-btn small close-btn" data-action="close" aria-label="Close dialog"${this.panel === 'surrender' ? ' aria-description="Keep fighting without ending the battle"' : ''}>${icon('X', 25)}</button>`;
+    const close = `<button class="square-btn small close-btn" data-action="close" aria-label="Close dialog"${this.panel === 'surrender' ? ' aria-description="Keep fighting without ending the battle"' : ''}${this.panel === 'import-confirm' && this.applyingVillage ? ' disabled aria-busy="true"' : ''}>${icon('X', 25)}</button>`;
     const filter =
       this.panel === 'research' && (this.model.laboratory || this.model.state.research)
         ? button(

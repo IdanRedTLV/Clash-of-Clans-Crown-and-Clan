@@ -62,7 +62,7 @@ unverified native screen is described as an exact match.
 | 43 | Replay transport | Complete |
 | 44 | Saved layouts | Complete |
 | 45 | Settings | Complete |
-| 46 | Backup import review | Pending |
+| 46 | Backup import review | Complete |
 | 47 | How to play | Pending |
 | 48 | Startup, recovery and offline/update prompts | Pending |
 
@@ -2568,3 +2568,48 @@ native equivalent. The production build was not rerun for this iteration.
 Commit: `Refine Settings controls, backup choices and offline status`.
 
 **Next:** 46 — Backup import review.
+
+
+### 46 — Backup import review
+
+This is a local-file restore workflow without a captured original-client
+equivalent. The reviewed data is the same validated, migrated village that
+will be installed, not a generic preview or fabricated defaults.
+
+- The comparison shows twelve current-versus-backup values: Town Hall,
+  buildings/traps, all four wallet resources, trophies, experience, saved
+  layouts, Quick armies, raid summaries and stored recording counts. Changed
+  values are marked. The file name, last-played date, older-village context,
+  and layout migration notice are explicit. Stored recordings are not
+  represented as guaranteed playable.
+- The fixed Cancel and Replace actions remain reachable while the detailed
+  comparison scrolls. Close, Escape and Cancel return to the exact Import
+  backup launcher without altering progress. The fallback for a missing
+  preview has only a return action. The footer explicitly describes the
+  whole-village replacement and that Undo depends on retaining a copy.
+- Each file read belongs to its originating request and village. A slower
+  file cannot displace a newer choice or reopen a dismissed review. The
+  confirmation checks the reviewed backup and current village identities.
+  During restoration, the page reports progress and blocks repeated or
+  canceling actions. The previous village is preserved before the replacement
+  save, and success, unavailable Undo, or session-only restoration are
+  reported according to what actually succeeded. Undo uses the same busy
+  view and keeps its prior rollback if saving the restored village fails.
+
+**Verified:** six states × nine viewport sizes (54 before and 54 after
+ presentations, 153 controls each). All 54 undersized Close button cases
+ were corrected; zero final target/overflow issues. 46 focused unit tests
+ and ten Chromium browser scenarios passed, including actual file selection,
+ full comparison, narrow/landscape fixed actions, stale read and held
+ Replace, cancel/close/Escape return, failed persistence, exported file
+ round trip and recording-preserving Undo from both storage backends.
+ TypeScript and documentation links passed. Captures:
+ `output/ui-page-iterations/46-backup-review/`.
+
+No source assets or save schema changes. Exact original-client text and
+visual parity are not applicable to the local backup review and are not
+claimed. The production build was not rerun for this iteration.
+
+Commit: `Refine village backup comparison and guarded restore review`.
+
+**Next:** 47 — How to play.

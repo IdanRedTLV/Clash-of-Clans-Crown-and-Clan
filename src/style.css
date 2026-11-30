@@ -17310,3 +17310,49 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   .modal[data-panel='settings'] .modal-header p { margin: 2px 0 0; }
   .settings-body { padding: 10px 14px; }
 }
+
+/* Backup import: a live comparison with fixed Cancel / Replace actions. */
+.modal[data-panel='import-confirm'] { width: min(680px,100%); }
+.modal[data-panel='import-confirm'] .modal-header { align-items: center; }
+.modal[data-panel='import-confirm'] .modal-header > div { min-width: 0; flex: 1; }
+.modal[data-panel='import-confirm'] .modal-header h1 { font-size: clamp(22px,5.7vw,30px); }
+.modal[data-panel='import-confirm'] .close-btn { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+.import-review { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.import-review :is(h2,p) { margin: 0; }
+.backup-file-summary,.backup-warning { display: grid; gap: 5px; padding: 10px; border-radius: 8px; border: 1px solid #cbbd98; background: #eee4ca; min-width: 0; overflow-wrap: anywhere; }
+.backup-file-summary h2,.backup-warning h2,.backup-applying h2 { font-size: 17px; display: flex; gap: 6px; align-items:center; }
+.backup-file-summary p,.backup-warning p,.backup-applying p,.backup-explanation { color: #695b41; font-size: 12px; line-height: 1.4; }
+.backup-file-summary .backup-file-name { color: #3e3928; font-weight: 700; }
+.backup-comparison { width: 100%; table-layout: fixed; border-collapse: collapse; border: 1px solid #d7c8a8; border-radius: 8px; background: #fff9e8; font-size: 13px; }
+.backup-comparison caption { font-size: 15px; font-weight: 700; text-align: left; padding: 0 0 7px; color: #53472f; }
+.backup-comparison th,.backup-comparison td { text-align: right; padding: 7px 8px; border-bottom: 1px solid #e4d8ba; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.backup-comparison th:first-child { width: 38%; text-align: left; color: #5f5036; }
+.backup-comparison thead { background: #e4d8b9; }
+.backup-comparison tbody th { font-size: 12px; }
+.backup-comparison tbody th .resource-icon { width: 17px; height: 18px; vertical-align: middle; margin-right: 3px; }
+.backup-comparison td:last-child { font-weight: 700; }
+.backup-comparison [data-backup-changed='true'] td:last-child { background: #efdec0; }
+.backup-warning { background: #f4e1c3; border-color: #cba770; }
+.backup-warning h2 { color: #6d4428; }
+.backup-warning h2 svg { flex-shrink: 0; color: #a87537; }
+.backup-actions { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.3fr); gap: 7px; margin: 0; padding: 10px 16px; flex-shrink: 0; }
+.backup-actions p { grid-column: 1 / -1; color: #6b5335; font-size: 12px; margin: 0; font-weight: 700; }
+.backup-actions .game-btn { min-width: 0; min-height: 44px; justify-content: center; text-align: center; white-space: normal; font-size: 13px; }
+.backup-actions:has(> button:only-child) { grid-template-columns: 1fr; }
+.backup-applying { min-height: 125px; }
+@media (max-width: 440px) and (orientation: portrait) {
+ .import-review { padding: 10px; }
+ .backup-comparison th,.backup-comparison td { padding: 6px 4px; font-size: 11px; }
+ .backup-comparison th:first-child { width: 36%; }
+ .backup-actions { padding: 8px 10px; }
+ .backup-actions .game-btn { font-size: 12px; padding: 7px; }
+}
+@media (orientation: landscape) and (max-height: 450px) {
+ .modal[data-panel='import-confirm'] .modal-header { padding: 7px 12px; }
+ .modal[data-panel='import-confirm'] .modal-header h1 { font-size: 22px; margin: 0; }
+ .modal[data-panel='import-confirm'] .modal-header p { margin: 2px 0 0; }
+ .import-review { padding: 9px 14px; }
+ .backup-actions { grid-template-columns: minmax(0,1fr) minmax(100px,.6fr) minmax(140px,.85fr); align-items: center; padding: 5px 12px; }
+ .backup-actions p { grid-column: auto; font-size: 11px; }
+ .backup-comparison th,.backup-comparison td { padding: 5px 7px; }
+}
