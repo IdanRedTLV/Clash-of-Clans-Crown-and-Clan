@@ -17261,3 +17261,52 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   .modal[data-panel='layouts'] .modal-header p { margin: 2px 0 0; }
   .layouts-body { padding: 10px 14px; }
 }
+
+/* Settings: touch-sized state switches, grouped controls and separate local-backup status. */
+.modal[data-panel='settings'] { width: min(730px,100%); }
+.modal[data-panel='settings'] .modal-header > div { min-width: 0; flex: 1; }
+.modal[data-panel='settings'] .close-btn { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+.settings-body { padding: 14px 20px 20px; display: grid; align-content: start; gap: 12px; min-width: 0; }
+.settings-group { display: grid; min-width: 0; gap: 0; padding: 12px; border: 1px solid #cbbd98; background: #fff7e3; border-radius: 10px; }
+.settings-group h2 { font-size: 17px; display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: #4c422f; }
+.settings-body .setting-row { padding: 10px 0; gap: 6px 10px; align-items: center; min-width: 0; }
+.settings-body .setting-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.settings-body .setting-copy { min-width: 0; flex: 1; }
+.settings-body .setting-row h3 { margin: 0; font-size: 16px; line-height: 1.2; overflow-wrap: anywhere; }
+.settings-body .setting-row p { margin: 4px 0 0; font-size: 12px; line-height: 1.4; color: #6b5c40; }
+.settings-body .toggle { border: 1px solid #b9ac8d; border-radius: 8px; background: #eee4ca; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 7px; min-width: 86px; width: 86px; height: 44px; min-height: 44px; box-shadow: 0 2px 0 #b7a582; }
+.settings-body .toggle.on { background: #e2edca; border-color: #8dab67; }
+.settings-body .toggle .toggle-track { display: block; width: 38px; height: 23px; flex-shrink: 0; background: #b6ab8d; border: 1px solid #9c9177; border-radius: 20px; padding: 2px; box-shadow: inset 0 1px 2px #0002; transform: none; }
+.settings-body .toggle-track i { display: block; width: 17px; height: 17px; background: #fff9e8; border-radius: 50%; box-shadow: 0 1px 2px #0004; }
+.settings-body .toggle.on .toggle-track { background: #62953a; border-color: #608c40; }
+.settings-body .toggle.on .toggle-track i { transform: translateX(15px); }
+.settings-body .toggle b { font-size: 11px; flex: 1; text-align: center; color: #695a40; }
+.settings-body .toggle.on b { color: #345626; }
+.settings-body .audio-volume { margin-top: 0; max-width: 100%; min-width: 0; font-size: 12px; color: #68583b; }
+.settings-body .audio-volume input { min-width: 0; }
+.settings-body .save-section { padding: 12px; }
+.settings-body .settings-save-status { display: grid; gap: 4px; padding: 9px; margin: 6px 0 8px; border-radius: 7px; background: #e8ecd3; }
+.settings-body .settings-save-status[data-settings-save-state='failed'] { background: #f4d9c4; color: #8b3721; }
+.settings-save-status strong, .settings-offline strong { font-size: 13px; }
+.settings-body .settings-save-status p, .settings-body .save-section article p, .settings-body .settings-rollback p, .settings-offline p { font-size: 12px; color: #6b5c40; line-height: 1.4; margin: 0; overflow-wrap: anywhere; }
+.settings-body .settings-backup-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.settings-backup-actions article { min-width: 0; display: grid; grid-template-rows: auto 1fr auto; gap: 6px; padding: 9px; border: 1px solid #cdbd98; border-radius: 7px; background: #f2e7cd; }
+.settings-backup-actions article h3, .settings-rollback h4 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+.settings-body .save-section .game-btn, .settings-offline .game-btn { width: 100%; min-width: 0; min-height: 44px; font-size: 12px; justify-content: center; white-space: normal; overflow-wrap: anywhere; text-align: center; padding: 7px; }
+.settings-body .settings-rollback { display: grid; gap: 7px; margin-top: 8px; border: 1px solid #c9a674; border-radius: 7px; background: #f4e2c5; padding: 10px; }
+.settings-offline { gap: 7px; }
+.settings-offline[data-settings-offline='partial'] { background: #faecd1; }
+.settings-offline .game-btn { justify-self: start; width: auto; min-width: 100px; }
+.settings-body .settings-note { margin: 0; color: #77694f; font-size: 11px; line-height: 1.4; }
+@media (max-width: 500px) and (orientation: portrait) {
+  .settings-body { padding: 10px; gap: 9px; }
+  .settings-group, .settings-body .save-section { padding: 9px; }
+  .settings-body .settings-backup-actions { grid-template-columns: minmax(0,1fr); }
+  .settings-backup-actions article { grid-template-rows: auto auto auto; }
+}
+@media (max-height:450px) and (orientation:landscape) {
+  .modal[data-panel='settings'] .modal-header { padding: 7px 12px; }
+  .modal[data-panel='settings'] .modal-header h1 { font-size: 22px; margin: 0; }
+  .modal[data-panel='settings'] .modal-header p { margin: 2px 0 0; }
+  .settings-body { padding: 10px 14px; }
+}

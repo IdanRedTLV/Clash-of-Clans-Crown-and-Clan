@@ -61,7 +61,7 @@ unverified native screen is described as an exact match.
 | 42 | Battle Log | Complete |
 | 43 | Replay transport | Complete |
 | 44 | Saved layouts | Complete |
-| 45 | Settings | Pending |
+| 45 | Settings | Complete |
 | 46 | Backup import review | Pending |
 | 47 | How to play | Pending |
 | 48 | Startup, recovery and offline/update prompts | Pending |
@@ -2523,3 +2523,48 @@ remain unverified. The production build was not rerun for this iteration.
 Commit: `Refine saved layout slots, fit previews and safe sharing`.
 
 **Next:** 45 — Settings.
+
+
+### 45 — Settings
+
+The [REA audit](REA-FIDELITY-AUDIT.md) verifies the retained Settings launcher
+and the audio preference behavior. Settings ordering, browser-only features,
+local backup controls and responsive presentation remain authored.
+
+- Settings is grouped into Audio, Gameplay, Display, Village backups and
+  Offline play. Every switch has an explicit On/Off label, accessible state,
+  description and a 44-pixel target. Effects and music retain separate mute
+  and volume values; their sliders stay usable while muted. System motion,
+  explicit full-motion preference, battery cap, automatic Hero abilities,
+  optional vibration and full-screen capabilities reflect actual state. A
+  pending full-screen request shows Wait without issuing a duplicate request;
+  unsupported browsers keep the existing platform-specific behavior.
+- Last successful or failed autosave is distinct from offline-art readiness.
+  The backup group describes complete vs recording-free files, the review
+  before replacement, and the prior village available to Undo import. Undo
+  names the saved version and explains what is replaced. Stale actions and
+  range events cannot modify a changed village.
+- Unsupported, preparing, ready and partial offline states explain their
+  actual scope; Retry is a full-sized control, and a failed request does not
+  claim preparation started. The narrow/landscape backup tiles wrap without
+  hiding controls.
+
+**Verified:** seven states × nine viewport sizes (63 before and 63 after
+ presentations, 810 control observations each). All 486 baseline undersized
+ targets (Close and switches) were corrected; final no target or horizontal
+ overflow issues. Additional offline-art/save-failure/platform-state checks
+ cover 27 presentations and 369 controls, with no issues. 56 focused unit
+ tests and 19 distinct Chromium checks passed, covering
+ actual volume drag, reload/import persistence, battery cap, vibration,
+ full-screen request/refusal and coalescing, backup download/share/cancel,
+ backup-cancel navigation, stale held switch intent and worker retry.
+ Captures: `output/ui-page-iterations/45-settings/`. TypeScript and documentation
+ links passed.
+
+No source asset or save schema changes. Original-client widget order, exact
+visuals and text remain unverified, and browser-local settings have no direct
+native equivalent. The production build was not rerun for this iteration.
+
+Commit: `Refine Settings controls, backup choices and offline status`.
+
+**Next:** 46 — Backup import review.

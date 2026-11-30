@@ -354,6 +354,7 @@ import type { StarBonusReview } from '../game/leagues';
 import { musicScene, MUSIC_VOLUME } from '../game/music';
 import { layoutLink } from '../game/layout-share';
 import { layoutSlotView, sharedLayoutView } from './layout-slot-view';
+import { settingsRows, settingsSaveStatus, offlineSettingsView, type SettingRow } from './settings-view';
 import {
   STARTER_END_TEXT,
   STARTER_MAX_POINTS,
@@ -1304,6 +1305,9 @@ export class HUD {
   private progressionLadder: TownHallTier[] | null = null;
   private safeInsets: { top: number; right: number; bottom: number; left: number } | null = null;
   private readonly fullscreen = new Fullscreen();
+  private fullscreenPending = false;
+  private settingsRenderedState?: Save;
+  private settingsRollbackAt?: number;
   private readonly hudEl: HTMLElement;
   private readonly contextEl: HTMLElement;
   private readonly drawerEl: HTMLElement;
@@ -1513,7 +1517,7 @@ export class HUD {
             this.model.seekReplay(Number(t.value));
           }
         }
-        if (t.id === 'effects-volume' || t.id === 'music-volume') this.model.changed();
+        if ((t.id === 'effects-volume' || t.id === 'music-volume') && this.settingsInputCurrent(t)) this.model.changed();
       },
       { signal },
     );
@@ -1543,6 +1547,7 @@ export class HUD {
           return;
         }
         if (t.id === 'effects-volume' || t.id === 'music-volume') {
+          if (!this.settingsInputCurrent(t)) return;
           const key = t.id === 'effects-volume' ? 'effectsVolume' : 'musicVolume';
           const percent = Math.max(0, Math.min(100, Number(t.value)));
           this.model.state.settings[key] = percent / 100;
@@ -1838,6 +1843,13 @@ export class HUD {
     document.querySelector('#save-state')!.textContent = ok
       ? ''
       : 'Saving is unavailable. Export your village in Settings.';
+    const current = this.modalEl.querySelector<HTMLElement>('[data-settings-save-state]');
+    if (current) {
+      const view = settingsSaveStatus(ok);
+      current.dataset.settingsSaveState = view.state;
+      setText(current.querySelector('strong'), view.title);
+      setText(current.querySelector('p'), view.detail);
+    }
   }
   /** Keeps the campaign list's position for the next time it opens. */
   private rememberCampaign() {
@@ -2464,6 +2476,16 @@ export class HUD {
         return;
       }
     }
+    const setting = this.actionSource?.closest<HTMLElement>('[data-setting-intent]');
+    if (setting) {
+      const current = Object.values(this.settingsControlRows()).flat().find(row => row.key === verb);
+      if (this.panel !== 'settings' || m.battle || this.settingsRenderedState !== m.state || !current || current.pending || setting.dataset.settingIntent !== String(current.on)) {
+        this.render();
+        return;
+      }
+    }
+    if (['export', 'export-village', 'import', 'import-undo', 'offline-retry'].includes(verb) &&
+      (this.panel !== 'settings' || m.battle || this.settingsRenderedState !== m.state)) return;
     switch (verb) {
       case 'blacksmith':
         this.show('blacksmith');
@@ -4415,8 +4437,13 @@ export class HUD {
         break;
       case 'fullscreen':
         // Requested inside the tap: browsers grant full screen only to a user gesture.
+        if (!this.fullscreen.available || this.fullscreenPending) break;
+        this.fullscreenPending = true;
+        this.render();
         void this.fullscreen.toggle().then((ok) => {
-          if (!ok) this.toast('Your browser did not allow full screen.');
+          this.fullscreenPending = false;
+          if (!ok && this.panel === 'settings') this.toast('Your browser did not allow full screen.');
+          if (this.panel === 'settings') this.render();
         });
         break;
       case 'claim': {
@@ -4442,7 +4469,7 @@ export class HUD {
         break;
       }
       case 'offline-retry':
-        retryOfflineWarm();
+        if (offlineStatus() === 'partial' && !retryOfflineWarm()) this.toast('Offline storage is not ready. Try again when the connection is available.');
         this.render();
         break;
       case 'import-cancel':
@@ -4468,7 +4495,7 @@ export class HUD {
       }
       case 'import-undo': {
         const replaced = replacedVillage();
-        if (!replaced || m.battle) break;
+        if (!replaced || m.battle || replaced.at !== this.settingsRollbackAt) { this.render(); break; }
         void this.applyVillage(replaced.state, 'Your previous village is back.').then((saved) => {
           if (saved && replacedVillage()?.at === replaced.at) forgetReplacedVillage();
         });
@@ -4496,7 +4523,7 @@ export class HUD {
                   : 'Your village backup has been exported.',
             );
           },
-        );
+        ).catch(() => this.toast('The backup could not be exported. Try again.'));
         break;
       }
       case 'import':
@@ -11451,93 +11478,29 @@ export class HUD {
     return `<div class="campaign-summary">${modeSummary}<div class="campaign-counts"><span>${view.total} villages · ${view.familyCounts.forged} fan-made</span><b>${n(view.stars)} / ${n(view.maxStars)} ${icon('Star', 15)}</b><small>Showing ${view.visible.length} / ${view.total}</small></div></div><div class="campaign-nav">${next}<select id="campaign-filter" aria-label="Show villages">${filterOptions}</select><select id="campaign-section" aria-label="Jump to">${'<option value="">Jump to village…</option>'}${sections}</select></div><p class="campaign-rules">Campaign villages: no time limit · no trophy changes · loot does not replenish</p><div class="modal-body campaign-list">${view.visible.length ? view.visible.map((row) => this.campaignRow(row)).join('') : `<div class="campaign-empty" id="campaign-empty" data-campaign-key="${filter}"><h2>${empty}</h2><p>Choose another filter or jump to a village above.</p></div>`}</div>`;
   }
 
-  private settings() {
-    const s = this.model.state.settings;
-    const volume = (kind: 'sound' | 'music', on: boolean) => {
-      const id = kind === 'sound' ? 'effects-volume' : 'music-volume';
-      const value = Math.round(
-        (kind === 'sound' ? (s.effectsVolume ?? 1) : (s.musicVolume ?? MUSIC_VOLUME)) * 100,
-      );
-      const name = kind === 'sound' ? 'Sound effects volume' : 'Music volume';
-      return `<label class="audio-volume" for="${id}"><span>Volume${on ? '' : ' · Muted'}</span><output id="${id}-value" for="${id}">${value}%</output><input id="${id}" type="range" min="0" max="100" step="1" value="${value}" aria-label="${name}" aria-valuetext="${value} percent${on ? '' : ', muted'}"></label>`;
-    };
-    return `<div class="modal-body settings-body">${(
-      [
-        ['sound', 'Sound effects', 'Play interface and battle sound effects.', s.sound],
-        ['music', 'Music', 'Play village and battle music.', s.music],
-        [
-          'motion',
-          'Reduced motion',
-          this.model.systemReducedMotion
-            ? `Less camera shake and decorative movement. Your device asks for reduced motion${s.fullMotion ? '; full motion is on by your choice' : ''}.`
-            : 'Less camera shake and decorative movement.',
-          this.model.reducedMotion,
-        ],
-        [
-          'battery',
-          'Battery saver',
-          'Draws 30 frames a second at no more than 2× sharpness, so phones run cooler and last longer.',
-          !!s.batterySaver,
-        ],
-        [
-          'hero-ability-auto',
-          'Automatic Hero abilities',
-          'Use an unspent Hero ability when the Hero takes lethal damage.',
-          !s.manualHeroAbilities,
-        ],
-        // Only where the browser can vibrate (not iOS Safari).
-        ...(typeof navigator.vibrate === 'function'
-          ? ([
-              [
-                'haptics',
-                'Vibration',
-                'A light tap when your troops land, buildings fall and stars are won.',
-                s.haptics !== false,
-              ],
-            ] as const)
-          : []),
-        ...(this.fullscreen.available
-          ? ([
-              [
-                'fullscreen',
-                'Full screen',
-                "Hides the browser's address bar and tabs. Your browser's back, swipe or Esc leaves.",
-                this.fullscreen.active,
-              ],
-            ] as const)
-          : []),
-      ] as const
-    )
-      .map(
-        ([k, title, desc, on]) =>
-          `<div class="setting-row${k === 'sound' || k === 'music' ? ' audio-setting' : ''}"><div class="setting-copy"><h3>${title}</h3><p>${desc}</p></div><button class="toggle ${on ? 'on' : ''}" data-action="${k}" role="switch" aria-checked="${on}" aria-label="${title}"><span></span></button>${k === 'sound' || k === 'music' ? volume(k, on) : ''}</div>`,
-      )
-      .join('')}${
-      // iPhone Safari has no full screen for pages; an installed copy runs without its bars.
-      !this.fullscreen.available && safariTab()
-        ? `<div class="setting-row setting-tip"><div><h3>Full screen</h3><p>Tap Share, then Add to Home Screen, to play without the browser's bars. The installed game keeps its own save: export your village below and import it there.</p></div></div>`
-        : ''
-    }<div class="save-section"><h3>${icon('Save', 20)} Your village, saved</h3><p>Progress is saved automatically in this browser. Export a backup to keep it safe or move to another device. Importing replaces this village.</p><div>${button('export', `${icon('Download', 18)} Export village`, 'game-btn blue')}${button('export-village', `${icon('Download', 18)} Export without recordings`, 'game-btn stone')}${button('import', `${icon('Upload', 18)} Import backup`, 'game-btn stone')}${(() => {
-      const replaced = replacedVillage();
-      return replaced
-        ? button(
-            'import-undo',
-            `${icon('RotateCcw', 18)} Undo import (${new Date(replaced.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})`,
-            'game-btn stone',
-          )
-        : '';
-    })()}</div></div><div class="settings-note">${this.offlineNote()}<br>Version 0.2 · Independent fan project · Clash of Clans assets and trademarks belong to Supercell</div></div>`;
+  private settingsControlRows() {
+    return settingsRows(this.model, { vibration: typeof navigator.vibrate === 'function', fullscreen: this.fullscreen.available, fullscreenActive: this.fullscreen.active, fullscreenPending: this.fullscreenPending });
   }
-  /** What offline play covers right now, from the service worker's own report. */
-  private offlineNote() {
-    const status = offlineStatus();
-    if (status === 'unsupported')
-      return 'Frontend-only · Offline play is not available in this browser session';
-    if (status === 'preparing') return 'Frontend-only · Preparing offline play…';
-    const scope =
-      'your village and the art you have already seen are saved; campaign villages you have not visited yet need a connection';
-    if (status === 'ready') return `Frontend-only · Ready offline: ${scope}`;
-    return `Frontend-only · Some art could not be saved for offline play (${scope}). ${button('offline-retry', 'Retry', 'replay-link')}`;
+  private settingsInputCurrent(input: HTMLInputElement) {
+    return this.panel === 'settings' && !this.model.battle && this.settingsRenderedState === this.model.state && input === this.modalEl.querySelector(`#${input.id}`);
+  }
+  private settingsRow(row: SettingRow) {
+    const { key:k, title, description, on, pending, volume } = row;
+    const id = k === 'sound' ? 'effects-volume' : 'music-volume';
+    const name = k === 'sound' ? 'Sound effects volume' : 'Music volume';
+    return `<div class="setting-row${volume !== undefined ? ' audio-setting' : ''}" data-setting="${k}"><div class="setting-copy"><h3>${html(title)}</h3><p id="setting-${k}-note">${html(description)}</p></div><button class="toggle ${on ? 'on' : ''}" data-action="${k}" data-setting-intent="${on}" role="switch" aria-checked="${on}" aria-label="${html(title)}" aria-describedby="setting-${k}-note" ${pending ? 'aria-busy="true"' : ''}><span class="toggle-track" aria-hidden="true"><i></i></span><b aria-hidden="true">${pending ? 'Wait…' : on ? 'On' : 'Off'}</b></button>${volume !== undefined ? `<label class="audio-volume" for="${id}"><span>Volume${on ? '' : ' · Muted'}</span><output id="${id}-value" for="${id}">${volume}%</output><input id="${id}" type="range" min="0" max="100" step="1" value="${volume}" aria-label="${name}" aria-valuetext="${volume} percent${on ? '' : ', muted'}"></label>` : ''}</div>`;
+  }
+  private settings() {
+    const rows = this.settingsControlRows();
+    const save = settingsSaveStatus(this.saveOk);
+    const offline = offlineSettingsView(offlineStatus());
+    const replaced = replacedVillage();
+    this.settingsRenderedState = this.model.state;
+    this.settingsRollbackAt = replaced?.at;
+    const rollback = replaced ? `<div class="settings-rollback"><h4>Previous village available</h4><p>Town Hall ${replaced.state.buildings.find(b => b.kind === 'townhall')?.level ?? 1} · ${n(replaced.state.buildings.length)} buildings · ${html(new Date(replaced.at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}))}</p><p>Undo restores that village instead of this one; changes made since the import will be replaced.</p>${button('import-undo',`${icon('RotateCcw',18)} Undo import`,'game-btn stone','aria-describedby="settings-rollback-note"')}<span id="settings-rollback-note" class="visually-hidden">Replaces your current village with the previous one.</span></div>` : '';
+    const group = (title: string, items: SettingRow[], extra = '') => `<section class="settings-group"><h2>${title}</h2>${items.map(row => this.settingsRow(row)).join('')}${extra}</section>`;
+    const install = !this.fullscreen.available && safariTab() ? '<div class="setting-row setting-tip"><div><h3>Full screen on iPhone</h3><p>Tap Share, then Add to Home Screen to play without browser bars. The installed game keeps its own save: export your village below and import it there.</p></div></div>' : '';
+    return `<div class="modal-body settings-body">${group('Audio',rows.audio)}${group('Gameplay',rows.gameplay)}${group('Display',rows.display,install)}<section class="save-section settings-group"><h2>${icon('Save',20)} Village backups</h2><div class="settings-save-status" role="status" data-settings-save-state="${save.state}"><strong>${save.title}</strong><p>${save.detail}</p></div><div class="settings-backup-actions"><article><h3>Complete backup</h3><p>Village progress, settings and recent recordings (within the file size limit).</p>${button('export',`${icon('Download',18)} Export village`,'game-btn blue','aria-description="Export village with recent battle recordings"')}</article><article><h3>Smaller backup</h3><p>Keep village progress and raid summaries without replay files.</p>${button('export-village',`${icon('Download',18)} Export without recordings`,'game-btn stone')}</article><article><h3>Restore a backup</h3><p>Choose a JSON file, review its village and confirm before replacing this one.</p>${button('import',`${icon('Upload',18)} Import backup`,'game-btn stone')}</article></div>${rollback}</section><section class="settings-group settings-offline" data-settings-offline="${offline.state}"><h2>Offline play</h2><div role="status"><strong>${offline.title}</strong><p>${offline.detail}</p></div>${offline.retry ? button('offline-retry',`${icon('RotateCcw',16)} Retry`,'game-btn stone','aria-label="Retry offline storage"') : ''}</section><p class="settings-note">Version 0.2 · Independent fan project · Clash of Clans assets and trademarks belong to Supercell</p></div>`;
   }
   private bonusReview: StarBonusReview | null = null;
   private bonusReceipt?: StarBonusReview;

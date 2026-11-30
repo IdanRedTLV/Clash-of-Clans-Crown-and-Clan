@@ -52,9 +52,14 @@ function setStatus(next: OfflineStatus) {
 /** Asks the active worker to store this page's art again (after a partial warm-up). */
 export function retryOfflineWarm() {
   const worker = 'serviceWorker' in navigator ? navigator.serviceWorker.controller : null;
-  if (!worker) return;
-  setStatus('preparing');
-  worker.postMessage({ type: 'warm', urls: loadedPaths() });
+  if (!worker) return false;
+  try {
+    worker.postMessage({ type: 'warm', urls: loadedPaths() });
+    setStatus('preparing');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const idle = (callback: () => void) =>
