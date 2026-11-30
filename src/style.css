@@ -4663,6 +4663,7 @@ h3 {
   font-size: 10px;
   line-height: 1.2;
 }
+.preset-title,
 .raid-record-head {
   display: flex;
   align-items: center;

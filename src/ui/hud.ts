@@ -15,6 +15,25 @@ import {
   shopPurchasePresentation,
 } from './hud-state';
 import { buildingPortrait } from './building-portrait-art';
+import {
+  builderBadgeSvg,
+  clashStarsMarkup,
+  leagueBadgeSvg,
+  shieldBadgeSvg,
+  xpStarSvg,
+} from './clash-emblems';
+import { CloudTransition } from './cloud-transition';
+import {
+  battleStarMilestones,
+  campaignBiome,
+  deployedArmySummary,
+  leagueLabel,
+  leagueTier,
+  nextReplayEventTime,
+  numericStatBarMarkup,
+  replayTimelineMarkers,
+  statBarMarkup,
+} from './rea-helpers';
 import { heroRosterIcon, petRosterIcon, rosterIcon } from './roster-art';
 import { eternalTomeRemaining } from './eternal-tome-feedback';
 import { rageVialRemaining } from './rage-vial-feedback';
@@ -292,6 +311,7 @@ import {
   makeBuilding,
   formatTime,
   BATTLE_SECONDS,
+  PREP_SECONDS,
   DEPLOYMENT_BOUNDARY_WARNING,
   SPELL_BOUNDARY_WARNING,
   timedBattle,
@@ -507,28 +527,37 @@ const ACHIEVEMENT_ICONS: Record<string, string> = {
   seasonal_defense: 'Anvil',
   activate_super_licence: 'Sparkles',
 };
-const gearImage = (kind: EquipmentKind | OreKind, cls = '') =>
-  `<img class="${cls}" src="/assets/equipment/${kind}-v1.webp" alt="">`;
-/** Matching hero portraits; the legacy King alias uses the same approved art. */
+const EQUIPMENT_NATIVE_SLUG: Partial<Record<EquipmentKind, string>> = {
+  puppet: 'barbarian-puppet',
+  vial: 'rage-vial',
+  boots: 'earthquake-boots',
+};
+const gearImage = (kind: EquipmentKind | OreKind, cls = '') => {
+  const nativeSlug = EQUIPMENT_NATIVE_SLUG[kind as EquipmentKind];
+  return nativeSlug
+    ? `<img class="${cls}" src="/assets/catalog-native/roster/equipment-${nativeSlug}.png" alt="">`
+    : `<img class="${cls}" src="/assets/equipment/${kind}-v1.webp" alt="">`;
+};
+/** Native hero roster portraits in HUD panels; King retains the pinned v1 portrait contract. */
 const HERO_PORTRAIT: Record<HeroKind, string> = {
   king: heroPortraitImage('king'),
-  queen: heroPortraitImage('queen'),
-  prince: heroPortraitImage('prince'),
-  warden: heroPortraitImage('warden'),
-  champion: heroPortraitImage('champion'),
-  duke: heroPortraitImage('duke'),
+  queen: heroRosterIcon('queen'),
+  prince: heroRosterIcon('prince'),
+  warden: heroRosterIcon('warden'),
+  champion: heroRosterIcon('champion'),
+  duke: heroRosterIcon('duke'),
 };
 const heroPortrait = (kind: HeroKind) => HERO_PORTRAIT[kind];
 /** Pet House portraits; filenames follow the client record names, not the short keys. */
 const PET_PORTRAIT: Record<PetKind, string> = {
   lassi: '/assets/catalog-native/roster/pet-lassi.png',
   yak: '/assets/catalog-native/roster/pet-mighty-yak.png',
-  owl: '/assets/catalog-native/roster/equipment-mp-trap-shield.png',
+  owl: '/assets/catalog-native/roster/pet-electro-owl.png',
   unicorn: '/assets/catalog-native/roster/pet-unicorn.png',
   frosty: '/assets/catalog-native/roster/pet-frosty.png',
   diggy: '/assets/catalog-native/roster/pet-diggy.png',
   lizard: '/assets/catalog-native/roster/pet-poison-lizard.png',
-  phoenix: '/assets/catalog-native/roster/equipment-unused17.png',
+  phoenix: '/assets/catalog-native/roster/pet-phoenix.png',
   fox: '/assets/catalog-native/roster/pet-spirit-fox.png',
   jelly: '/assets/catalog-native/roster/pet-angry-jelly.png',
   sneezy: '/assets/catalog-native/roster/pet-sneezy.png',
@@ -1098,6 +1127,7 @@ type LiveRefs = {
   queue: HTMLElement | null;
   battleTimer: HTMLElement | null;
   battlePhase: HTMLElement | null;
+  battlePrepFill: HTMLElement | null;
   destructionValue: HTMLElement | null;
   destructionFill: HTMLElement | null;
   battleStars: HTMLElement | null;
@@ -1314,6 +1344,13 @@ export class HUD {
   private readonly contextEl: HTMLElement;
   private readonly drawerEl: HTMLElement;
   private readonly modalEl: HTMLElement;
+  private readonly clouds: CloudTransition;
+  private readonly starCalloutEl: HTMLElement;
+  private readonly canvasPlaceEl: HTMLElement;
+  private starCalloutTimer: number | null = null;
+  private lastCountdownSec = -1;
+  private campaignView: 'list' | 'trail' = 'list';
+  private hasRendered = false;
   constructor(
     private model: GameModel,
     private scene: VillageScene,
@@ -1321,11 +1358,15 @@ export class HUD {
   ) {
     this.root = document.querySelector('#ui')!;
     this.root.innerHTML =
-      '<div id="hud"></div><div id="coach-ring" aria-hidden="true" hidden></div><div id="coach-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div><div id="context"></div><div id="drawer"></div><div id="modal-root"></div><div id="toast" role="status" aria-live="polite"></div><div id="save-state" role="status" aria-live="polite" aria-atomic="true"></div><div id="map-announcer" class="visually-hidden" aria-live="polite"></div><button class="skip-link" data-action="buildings" aria-label="Open Buildings list (B)" aria-description="Press M separately to enter map cursor mode">Building list (B) · Map cursor: M</button><div id="safe-probe" aria-hidden="true"></div><input id="import-file" type="file" accept="application/json,.json" hidden><input id="import-replay-file" type="file" accept="application/json,.json" hidden>';
+      `<div id="hud"></div><div id="star-callout" class="star-callout" aria-hidden="true" hidden></div><div id="canvas-place-actions" class="canvas-place-actions" hidden><button class="canvas-place-btn confirm" data-action="confirm-place" aria-label="Place here">${icon('Check', 20)}</button><button class="canvas-place-btn cancel" data-action="cancel" aria-label="Discard placement">${icon('X', 20)}</button></div><div id="coach-ring" aria-hidden="true" hidden></div><div id="coach-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div><div id="context"></div><div id="drawer"></div><div id="modal-root"></div><div id="toast" role="status" aria-live="polite"></div><div id="save-state" role="status" aria-live="polite" aria-atomic="true"></div><div id="map-announcer" class="visually-hidden" aria-live="polite"></div><button class="skip-link" data-action="buildings" aria-label="Open Buildings list (B)" aria-description="Press M separately to enter map cursor mode">Building list (B) · Map cursor: M</button><div id="safe-probe" aria-hidden="true"></div><input id="import-file" type="file" accept="application/json,.json" hidden><input id="import-replay-file" type="file" accept="application/json,.json" hidden>`;
     this.hudEl = this.root.querySelector<HTMLElement>('#hud')!;
     this.contextEl = this.root.querySelector<HTMLElement>('#context')!;
     this.drawerEl = this.root.querySelector<HTMLElement>('#drawer')!;
     this.modalEl = this.root.querySelector<HTMLElement>('#modal-root')!;
+    this.starCalloutEl = this.root.querySelector<HTMLElement>('#star-callout')!;
+    this.canvasPlaceEl = this.root.querySelector<HTMLElement>('#canvas-place-actions')!;
+    this.scene.onGhostScreen = (point) => this.positionCanvasPlaceActions(point);
+    this.clouds = new CloudTransition(this.root);
     const signal = this.listeners.signal;
     // A drawer/roster can scroll without a structural render. Keep the coach
     // ring on the visible target rather than leaving it on a clipped card.
@@ -1691,7 +1732,47 @@ export class HUD {
     this.raf = false;
     this.listeners.abort();
     cancelAnimationFrame(this.toastFrame);
+    this.clearStarCallout();
+    this.clouds.destroy();
     this.scene.events?.off(Phaser.Scenes.Events.POST_UPDATE, this.positionContext, this);
+  }
+  private showStarCallout(stars: number) {
+    this.clearStarCallout();
+    if (stars < 1 || stars > 3) return;
+    const label = stars === 1 ? 'VICTORY!' : stars === 2 ? '2 STARS!' : '3 STARS!';
+    this.starCalloutEl.dataset.stars = String(stars);
+    this.starCalloutEl.innerHTML = `<div class="star-callout-stars">${clashStarsMarkup(stars, 3, 44)}</div><b>${label}</b>`;
+    this.starCalloutEl.hidden = false;
+    void this.starCalloutEl.offsetWidth;
+    this.starCalloutEl.classList.add('show');
+    this.audio.playStar(stars);
+    this.starCalloutTimer = window.setTimeout(
+      () => this.clearStarCallout(),
+      this.model.reducedMotion ? 900 : 1550,
+    );
+  }
+  private positionCanvasPlaceActions(point: { x: number; y: number; valid: boolean } | null) {
+    if (!point || this.model.battle) {
+      if (!this.canvasPlaceEl.hidden) this.canvasPlaceEl.hidden = true;
+      return;
+    }
+    const pad = 54;
+    const x = Math.max(pad, Math.min(window.innerWidth - pad, point.x));
+    const y = Math.max(76, Math.min(window.innerHeight - 96, point.y + 18));
+    this.canvasPlaceEl.style.left = `${Math.round(x)}px`;
+    this.canvasPlaceEl.style.top = `${Math.round(y)}px`;
+    const confirmBtn = this.canvasPlaceEl.querySelector<HTMLButtonElement>('.confirm');
+    if (confirmBtn) confirmBtn.disabled = !point.valid;
+    if (this.canvasPlaceEl.hidden) this.canvasPlaceEl.hidden = false;
+  }
+  private clearStarCallout() {
+    if (this.starCalloutTimer !== null) {
+      window.clearTimeout(this.starCalloutTimer);
+      this.starCalloutTimer = null;
+    }
+    this.starCalloutEl.classList.remove('show');
+    delete this.starCalloutEl.dataset.stars;
+    this.starCalloutEl.hidden = true;
   }
   private scheduleRender() {
     if (this.raf) return;
@@ -2736,19 +2817,28 @@ export class HUD {
         break;
       case 'sweeper-rotate':
         m.rotateSweeper();
+        this.audio.playModeToggle();
         break;
       case 'skeleton-mode':
         m.toggleSkeletonMode();
+        this.audio.playModeToggle();
         break;
       case 'inferno-mode':
         this.model.toggleInfernoMode();
+        this.audio.playModeToggle();
         break;
       case 'spell-tower-weapon':
         this.model.cycleSpellTowerWeapon();
+        this.audio.playModeToggle();
         break;
       case 'xbow-mode':
-        if (arg === 'ground' || arg === 'both') m.toggleXbowMode(arg);
-        else if (!arg) m.toggleXbowMode();
+        if (arg === 'ground' || arg === 'both') {
+          m.toggleXbowMode(arg);
+          this.audio.playModeToggle();
+        } else if (!arg) {
+          m.toggleXbowMode();
+          this.audio.playModeToggle();
+        }
         break;
       case 'merge-details':
         if (!m.battle && isMergedKind(arg as BuildingKind)) {
@@ -2802,9 +2892,11 @@ export class HUD {
         break;
       case 'spelltower-mode':
         this.model.cycleSpellTowerMode();
+        this.audio.playModeToggle();
         break;
       case 'gear-mode':
         this.model.toggleGearMode();
+        this.audio.playModeToggle();
         break;
       case 'wall-rotate':
         m.rotateWallMove();
@@ -4152,6 +4244,32 @@ export class HUD {
           .querySelector<HTMLElement>('[data-action="edit"]')
           ?.focus({ preventScroll: true });
         break;
+      case 'edit-scout':
+        m.toggleEditScoutView();
+        this.audio.play('click');
+        this.render();
+        break;
+      case 'edit-photo':
+        m.toggleEditPhotoMode();
+        this.audio.play('click');
+        this.render();
+        break;
+      case 'campaign-view':
+        if (arg === 'list' || arg === 'trail') {
+          this.campaignView = arg;
+          this.audio.play('click');
+          this.render();
+        }
+        break;
+      case 'next-ladder':
+        if (m.nextLadderMatch()) {
+          this.clouds.play(m.reducedMotion);
+          this.audio.playCloudSweep();
+          this.resultShown = false;
+          this.lastCountdownSec = -1;
+          this.render();
+        }
+        break;
       case 'undo':
       case 'redo': {
         if (m.wallMove || m.placement || m.decorationPlacement || m.movingObstacle !== null) {
@@ -4357,6 +4475,7 @@ export class HUD {
         m.activeHeroKind = null;
         m.activeTroop = arg as DeployTroopKind;
         m.activeSpell = null;
+        this.audio.playCardSelect('troop');
         // Selection only moves the highlight and hint, which updateLive patches in place.
         this.updateLive();
         document
@@ -4374,6 +4493,7 @@ export class HUD {
         m.activeHero = false;
         m.activeHeroKind = null;
         m.activeSpell = m.activeSpell === arg ? null : (arg as SpellKind);
+        this.audio.playCardSelect('spell');
         this.updateLive();
         document
           .querySelector(`[data-action="spell:${arg}"]`)
@@ -5069,6 +5189,12 @@ export class HUD {
       }
       this.hudMarkup = hudMarkup;
     }
+    if (this.hasRendered && b !== this.hudBattle) {
+      this.clearStarCallout();
+      this.clouds.play(m.reducedMotion);
+      this.audio.playCloudSweep();
+    }
+    this.hasRendered = true;
     this.hudBattle = b;
     if (this.hudReplay !== m.replay) {
       this.replayRangeCancelled = false;
@@ -5403,6 +5529,10 @@ export class HUD {
         const nextCategories = template.content.querySelector('.army-categories');
         if (categories && nextCategories && categories.outerHTML !== nextCategories.outerHTML)
           categories.replaceWith(nextCategories);
+        const overview = head.querySelector('.army-overview-bar');
+        const nextOverview = template.content.querySelector('.army-overview-bar');
+        if (overview && nextOverview && overview.outerHTML !== nextOverview.outerHTML)
+          overview.replaceWith(nextOverview);
         for (const [id, value] of [
           ['army-search', this.armyFilter.query],
           ['army-show', this.armyFilter.show],
@@ -5539,11 +5669,11 @@ export class HUD {
     ring.style.height = `${Math.round(rect.height)}px`;
     ring.style.borderRadius = radius;
   }
-  /** The chief's level; the shield fills from the bottom as XP for the next level builds. */
+  /** The chief's level; sculpted Clash XP star with level badge and XP fill indicator. */
   private levelShield() {
     const { level, into, needed } = this.model.chiefProgress;
     const xp = needed ? `${n(into)} of ${n(needed)} XP to level ${level + 1}` : 'Maximum level';
-    return `<button class="level-shield" data-action="achievements" aria-label="Chief level ${level}, ${xp}" title="${xp}" style="--xp:${needed ? ((into / needed) * 100).toFixed(1) : 100}%">${level}</button>`;
+    return `<button class="level-shield clash-xp-shield" data-action="achievements" aria-label="Chief level ${level}, ${xp}" title="${xp}" style="--xp:${needed ? ((into / needed) * 100).toFixed(1) : 100}%">${xpStarSvg(50)}<span class="xp-level-num">${level}</span></button>`;
   }
   private chiefXpLine() {
     const { level, into, needed } = this.model.chiefProgress;
@@ -5686,7 +5816,13 @@ export class HUD {
       return `${TROOPS[kind].name}, level ${this.model.troopDisplayLevel(kind)}, ${count} recalled for this attack`;
     return `${TROOPS[kind].name}, ${siegeBlocked && count > 0 ? `${count} in reserve, siege machine already deployed` : `${count} available`}`;
   }
-  private troopCard(k: DeployTroopKind, count: number, action: string, selected = false) {
+  private troopCard(
+    k: DeployTroopKind,
+    count: number,
+    action: string,
+    selected = false,
+    readyNext = false,
+  ) {
     const siege = action.startsWith('troop:') ? this.model.deployedSiege : undefined;
     if (siege?.kind === k) return this.siegeReleaseCard(siege);
     const flying = TROOPS[k].flying ? '<span class="air-tag">AIR</span>' : '';
@@ -5702,6 +5838,8 @@ export class HUD {
     const bonus =
       !this.model.battle && !isSplitHog(k) ? this.model.armyLevel(k) - this.model.troopLevel(k) : 0;
     const level = this.model.troopDisplayLevel(k) + bonus;
+    const isMax = !isSplitHog(k) && level >= maxTroopLevel(k);
+    const levelCls = bonus > 0 ? ' boosted' : isMax ? ' maxed' : '';
     const levelHint = bonus > 0 ? `aria-description="Level ${level} with Power Potion"` : '';
     const state = deploymentCardState(count, siegeBlocked, selected);
     const battleState = battleView
@@ -5718,6 +5856,8 @@ export class HUD {
     const recordedLevel = this.model.spellLevel(k);
     const level = this.model.battle ? recordedLevel : this.model.armySpellLevel(k);
     const boosted = level > recordedLevel;
+    const isMax = level >= SPELL_LEVELS[k].length;
+    const levelCls = boosted ? ' boosted' : isMax ? ' maxed' : '';
     const levelHint = boosted ? `aria-description="Level ${level} with Power Potion"` : '';
     const state = deploymentCardState(count, false, selected);
     const battleState = battleView
@@ -9582,6 +9722,25 @@ export class HUD {
       foot: `<footer class="drawer-foot">${icon('Hammer', 16)} ${m.builders - m.busy} of ${m.builders} builders free <span>Drag a building onto the village, or tap to pick it up</span></footer>`,
     };
   }
+  /** Sticky live summary strip of prepared troops and spells with 1-tap removal. */
+  private armyOverviewStrip() {
+    const m = this.model;
+    const preparedTroops = TROOP_ORDER.filter((k) => m.state.army[k] > 0);
+    const preparedSpells = SPELL_ORDER.filter((k) => m.state.spells[k] > 0);
+    const overviewChips = [
+      ...preparedTroops.map(
+        (k) =>
+          `<button class="army-chip" data-action="remove-troop:${k}" aria-label="Remove one ${TROOPS[k].name} (${m.state.army[k]} ready)" title="Tap to remove 1 ${TROOPS[k].name}"><img src="${hudAsset(k)}" alt="" draggable="false"><b>×${m.state.army[k]}</b><span class="army-chip-minus" aria-hidden="true">−</span></button>`,
+      ),
+      ...preparedSpells.map(
+        (k) =>
+          `<button class="army-chip spell" data-action="remove-spell:${k}" aria-label="Remove one ${SPELLS[k].name} (${m.state.spells[k]} ready)" title="Tap to remove 1 ${SPELLS[k].name}"><img src="${hudAsset(k)}" alt="" draggable="false"><b>×${m.state.spells[k]}</b><span class="army-chip-minus" aria-hidden="true">−</span></button>`,
+      ),
+    ];
+    const spellCapacity = m.spellCapacity;
+    const siegeCapacity = m.siegeCapacity;
+    return `<div class="army-overview-bar" aria-label="Prepared army summary"><div class="army-overview-meta"><span class="army-overview-title">CURRENT ARMY</span><small>${m.armySize}/${m.capacity} troops${spellCapacity ? ` · ${m.spellHousing}/${spellCapacity} spells` : ''}${siegeCapacity ? ` · ${m.siegeCount}/${siegeCapacity} siege` : ''}</small></div><div class="army-overview-chips">${overviewChips.length ? overviewChips.join('') : '<span class="army-overview-empty">No troops or spells prepared yet — tap + Add below</span>'}</div></div>`;
+  }
   private army() {
     const m = this.model;
     const fills = new Map<string, ArmyFill>();
@@ -12016,6 +12175,7 @@ export class HUD {
       queue: one('[data-queue]'),
       battleTimer: one('#battle-timer'),
       battlePhase: one('.battle-clock > span'),
+      battlePrepFill: one('#battle-prep-fill'),
       destructionValue: one('#destruction-value'),
       destructionFill: one('#destruction-fill'),
       battleStars: one('#battle-stars'),
@@ -12023,6 +12183,8 @@ export class HUD {
       lootBars,
     };
   }
+  /** Cached resource amounts to detect increases across both live patches and full HUD rebuilds. */
+  private prevResources: Partial<Record<'gold' | 'elixir' | 'dark' | 'gems', number>> = {};
   private updateLive() {
     const m = this.model;
     this.audio.musicScene(musicScene(m.battle));
@@ -12517,8 +12679,31 @@ export class HUD {
     const b = m.battle;
     if (b) {
       setText(refs.battlePhase, battleClockLabel(b));
-      refs.battlePhase?.parentElement?.classList.toggle('prep', !b.started);
+      const clockBox = refs.battlePhase?.parentElement;
+      clockBox?.classList.toggle('prep', !b.started);
+      const urgent =
+        !b.finished &&
+        timedBattle(b) &&
+        (b.started ? BATTLE_SECONDS - b.elapsed <= 30 : b.prep <= 10);
+      clockBox?.classList.toggle('urgent', urgent);
+      if (!b.finished && !m.replay && timedBattle(b)) {
+        const leftSec = Math.ceil(b.started ? BATTLE_SECONDS - b.elapsed : b.prep);
+        if (leftSec > 0 && leftSec <= 10 && leftSec !== this.lastCountdownSec) {
+          this.lastCountdownSec = leftSec;
+          this.audio.playCountdownTick(leftSec <= 3);
+        } else if (leftSec > 10) {
+          this.lastCountdownSec = -1;
+        }
+      } else {
+        this.lastCountdownSec = -1;
+      }
       setText(refs.battleTimer, battleClockValue(b));
+      if (refs.battlePrepFill && !b.started && timedBattle(b)) {
+        const nextPrep = fillScale((b.prep / PREP_SECONDS) * 100);
+        if (refs.battlePrepFill.style.transform !== nextPrep)
+          refs.battlePrepFill.style.transform = nextPrep;
+      }
+      refs.deployLabel?.classList.toggle('spell-armed', Boolean(m.activeSpell));
       setText(refs.destructionValue, `${b.destruction}%`);
       const fill = refs.destructionFill;
       if (fill) {
@@ -12529,9 +12714,18 @@ export class HUD {
       }
       const stars = refs.battleStars;
       if (stars && stars.dataset.stars !== String(b.stars)) {
+        const prev = Number(stars.dataset.stars ?? '0');
         stars.dataset.stars = String(b.stars);
         stars.setAttribute('aria-label', starCountLabel(b.stars));
-        stars.innerHTML = `${'★'.repeat(b.stars)}<span>${'★'.repeat(3 - b.stars)}</span>`;
+        stars.innerHTML = clashStarsMarkup(b.stars, 3, 22);
+        if (b.stars > prev) {
+          if (!m.reducedMotion) {
+            stars.classList.remove('star-pop');
+            void stars.offsetWidth;
+            stars.classList.add('star-pop');
+          }
+          if (!b.finished && !m.replay?.seeking) this.showStarCallout(b.stars);
+        }
       }
       if (refs.loot.size || refs.lootBars.size)
         for (const k of campaignResourceKeys(b.availableLoot ?? { gold: 0, elixir: 0 })) {

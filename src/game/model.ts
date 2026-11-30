@@ -1739,6 +1739,10 @@ export class GameModel {
     spot?: { x: number; y: number };
   } | null = null;
   editing = false;
+  /** Edit Mode Scout View: conceals traps/Teslas and previews the red no-deploy border. */
+  editScoutView = false;
+  /** Edit Mode Photo Mode: hides HUD overlays for clean village inspection/screenshots. */
+  editPhotoMode = false;
   private undoStack: Layout['slots'][] = [];
   private redoStack: Layout['slots'][] = [];
   /** True after the current drag first moves a building. */
@@ -1747,6 +1751,7 @@ export class GameModel {
   private dragGesture = false;
   private dragOrigin: { x: number; y: number; size: number } | null = null;
   private dragBlocked = false;
+  dragSwapTarget: number | null = null;
   private dragTarget: {
     id: number;
     x: number;
@@ -1765,6 +1770,9 @@ export class GameModel {
   }
   get hasBuildingDrag() {
     return this.dragOrigin !== null;
+  }
+  get activeDragId() {
+    return this.draggedBuilding;
   }
   onChange = (_passive = false) => {};
   onEffect = (_fx: FX) => {};
@@ -4210,6 +4218,7 @@ export class GameModel {
     const b = this.state.buildings.find((b) => b.id === this.draggedBuilding);
     const origin = this.dragOrigin;
     const blocked = this.dragBlocked;
+    const swapTargetId = this.dragSwapTarget;
     const wasHeld = this.dragGesture;
     this.draggedBuilding = null;
     this.dragOpen = false;
@@ -4217,11 +4226,37 @@ export class GameModel {
     this.dragOrigin = null;
     this.dragTarget = null;
     this.dragBlocked = false;
+    this.dragSwapTarget = null;
     if (!b) {
       if (wasHeld && blocked && !cancelled)
         this.notify('That spot is blocked. The building stayed in place.');
       if (wasHeld) this.changed();
       return;
+    }
+    if (!cancelled && swapTargetId !== null) {
+      const target = this.state.buildings.find((v) => v.id === swapTargetId);
+      if (target && target.id !== b.id && BUILDINGS[target.kind].size === BUILDINGS[b.kind].size) {
+        const before = this.positions();
+        const bx = origin ? origin.x : b.x;
+        const by = origin ? origin.y : b.y;
+        const slotB = before.find(({ id }) => id === b.id);
+        if (slotB) {
+          slotB.x = bx;
+          slotB.y = by;
+        }
+        const tx = target.x,
+          ty = target.y;
+        b.x = tx;
+        b.y = ty;
+        target.x = bx;
+        target.y = by;
+        this.recordPositions(before);
+        this.stashCoveredDecorations();
+        this.nativeBuildingHandling(b, 'place');
+        this.notify(`Swapped ${BUILDINGS[b.kind].name} and ${BUILDINGS[target.kind].name}.`);
+        this.changed();
+        return;
+      }
     }
     const discard = cancelled || (origin !== null && blocked);
     if (origin) {
@@ -4247,7 +4282,10 @@ export class GameModel {
     if (this.battle) return;
     this.cancelNativeHandling();
     this.editing = true;
+    this.editScoutView = false;
+    this.editPhotoMode = false;
     this.dragOpen = false;
+    this.dragSwapTarget = null;
     this.selected = null;
     this.placement = null;
     this.moving = null;
@@ -4255,16 +4293,58 @@ export class GameModel {
     this.movingDecoration = null;
     this.movingObstacle = null;
     // A shared layout restored before entering Edit already has an undo entry.
-    this.notify('Edit mode — drag any building to rearrange your village.');
+    this.notify('Edit mode — drag buildings to move or drop onto a matching size to swap.');
     this.changed();
   }
   endEdit() {
     this.endDrag(true);
     this.wallMove = null;
     this.editing = false;
+    this.editScoutView = false;
+    this.editPhotoMode = false;
     this.undoStack = [];
     this.redoStack = [];
     this.changed();
+  }
+  toggleEditScoutView() {
+    if (!this.editing || this.battle) return;
+    this.editScoutView = !this.editScoutView;
+    this.notify(
+      this.editScoutView
+        ? 'Scout View — traps hidden & red no-deploy border shown.'
+        : 'Scout View off.',
+    );
+    this.changed();
+  }
+  toggleEditPhotoMode() {
+    if (!this.editing || this.battle) return;
+    this.editPhotoMode = !this.editPhotoMode;
+    this.changed();
+  }
+  /** Finds a single same-size building eligible for Drag-to-Swap at (x, y). */
+  private findSwapTarget(b: Building, x: number, y: number): Building | null {
+    const size = BUILDINGS[b.kind].size;
+    if (x < BUILD_MIN || y < BUILD_MIN || x + size > BUILD_MAX || y + size > BUILD_MAX)
+      return null;
+    if (overlapsObstacle(this.obstacles, x, y, size)) return null;
+    const hits = this.state.buildings.filter((v) => {
+      if (v.id === b.id) return false;
+      const vs = BUILDINGS[v.kind].size;
+      return x < v.x + vs && x + size > v.x && y < v.y + vs && y + size > v.y;
+    });
+    if (hits.length !== 1) return null;
+    const target = hits[0];
+    if (BUILDINGS[target.kind].size !== size) return null;
+    const ox = this.dragOrigin ? this.dragOrigin.x : b.x;
+    const oy = this.dragOrigin ? this.dragOrigin.y : b.y;
+    if (overlapsObstacle(this.obstacles, ox, oy, size)) return null;
+    // Target must also clear every third building at the dragged building's origin.
+    const originBlocked = this.state.buildings.some((v) => {
+      if (v.id === b.id || v.id === target.id) return false;
+      const vs = BUILDINGS[v.kind].size;
+      return ox < v.x + vs && ox + size > v.x && oy < v.y + vs && oy + size > v.y;
+    });
+    return originBlocked ? null : target;
   }
   /** Relocates a building during edit mode. Returns false when the ground is taken. */
   dragTo(id: number, x: number, y: number, overHud = false) {
@@ -4278,6 +4358,20 @@ export class GameModel {
         : !this.canPlace(b.kind, x, y, id)
           ? 'occupied'
           : null;
+    const swap = issue === 'occupied' && this.dragGesture ? this.findSwapTarget(b, x, y) : null;
+    this.dragSwapTarget = swap?.id ?? null;
+    if (swap) {
+      if (!this.dragOpen) {
+        this.dragOrigin = { x: b.x, y: b.y, size };
+        this.dragOpen = true;
+        this.draggedBuilding = b.id;
+        this.nativeBuildingHandling(b, 'pickup');
+      }
+      this.dragBlocked = false;
+      this.dragTarget = { id, x, y, size, issue: null };
+      this.changed();
+      return true;
+    }
     this.dragBlocked = issue !== null;
     const changed =
       this.dragTarget?.id !== id ||
@@ -5762,7 +5856,7 @@ export class GameModel {
       type: 'upgrade',
       x: b.x + size / 2,
       y: b.y + size / 2,
-      ...(finished ? { finished } : { building: b.kind }),
+      ...(finished ? { finished } : { building: b.kind, sourceId: b.id }),
     });
   }
   // ------------------------------------------------------------ Helper Hut
@@ -6647,7 +6741,12 @@ export class GameModel {
     }
   }
   visibleBuilding(building: Building) {
-    if (this.battle && building.kind === 'skeletontrap') {
+    if (!this.battle) {
+      if (this.editing && this.editScoutView)
+        return !isTrap(building.kind) && building.kind !== 'tesla';
+      return true;
+    }
+    if (building.kind === 'skeletontrap') {
       const state = this.battle.traps[building.id];
       return (
         !this.battle.finished &&
@@ -6656,11 +6755,10 @@ export class GameModel {
       );
     }
     return (
-      !this.battle ||
-      (!concealedTesla(this.battle, building) &&
-        (!isTrap(building.kind) ||
-          !!this.battle.traps[building.id] ||
-          alwaysVisibleTrap(this.battle, building)))
+      !concealedTesla(this.battle, building) &&
+      (!isTrap(building.kind) ||
+        !!this.battle.traps[building.id] ||
+        alwaysVisibleTrap(this.battle, building))
     );
   }
   campaignLoot(index: number, catalog?: CampaignCatalog): CampaignResources {
@@ -6901,6 +6999,15 @@ export class GameModel {
     if ((this.battle as Battle | null)?.ladder)
       this.state.ladderSeed = (this.state.ladderSeed ?? 0) + 1;
   }
+  /** Clash-style "Next" scouting skip during pre-deploy Ladder scouting. */
+  nextLadderMatch() {
+    const b = this.battle;
+    if (!b || !b.ladder || b.started || b.finished || this.replay) return false;
+    this.battle = null;
+    this.recording = null;
+    this.startLadder();
+    return Boolean(this.battle);
+  }
   startBattle(
     index: number,
     practice = false,
@@ -6950,6 +7057,8 @@ export class GameModel {
     this.endDrag(true);
     this.cancel();
     this.editing = false;
+    this.editScoutView = false;
+    this.editPhotoMode = false;
     this.practiceGuide = null;
     const heroes = drill ? structuredClone(drill.heroes) : this.heroSetups();
     const buildings = practice
@@ -9035,6 +9144,8 @@ export class GameModel {
       return false;
     this.cancel();
     this.editing = false;
+    this.editScoutView = false;
+    this.editPhotoMode = false;
     this.recording = null;
     this.replayData = structuredClone(data);
     const firstDeployment = data.actions.find(a =>
