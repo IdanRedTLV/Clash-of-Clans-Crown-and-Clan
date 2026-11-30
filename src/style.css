@@ -17356,3 +17356,51 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
  .backup-actions p { grid-column: auto; font-size: 11px; }
  .backup-comparison th,.backup-comparison td { padding: 5px 7px; }
 }
+
+/* Field guide: readable topics, battle-mode cards, keyboard/touch reference. */
+.modal[data-panel='help'] { width: min(780px,100%); }
+.modal[data-panel='help'] .modal-header > div { min-width: 0; flex: 1; }
+.modal[data-panel='help'] .close-btn { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+.help-body { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.help-body .guide-hero { display: grid; grid-template-columns: 88px minmax(0,1fr); gap: 12px; margin: 0; padding: 12px; background: #e9dfc3; border: 1px solid #c8b994; border-radius: 10px; }
+.help-body .guide-hero img { width: 88px; height: 110px; object-fit: contain; }
+.help-body .guide-hero h2 { color: #4e412d; font-size: 22px; line-height: 1.1; }
+.guide-kicker { font-size: 11px; color: #665735; font-weight: 700; }
+.help-body .guide-hero p { margin: 5px 0 0; color: #665638; font-size: 12px; line-height: 1.4; }
+.guide-nav { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; min-width: 0; }
+.guide-nav .game-btn { min-height: 44px; min-width: 0; width: 100%; justify-content: center; padding: 7px; text-align: center; white-space: normal; font-size: 12px; }
+.guide-section { background: #fff8e5; border: 1px solid #cdbf9b; border-radius: 10px; padding: 12px; min-width: 0; display: grid; gap: 9px; }
+.guide-section h2 { color: #4e412d; font-size: 19px; margin: 0; scroll-margin-top: 8px; }
+.guide-section h2:focus-visible { outline: 2px solid #8b783d; outline-offset: 3px; }
+.guide-section h3 { color: #55472f; font-size: 15px; margin: 0; line-height: 1.2; }
+.guide-section p,.guide-section dd,.guide-section dt { font-size: 12px; line-height: 1.4; color: #675739; margin: 0; overflow-wrap: anywhere; }
+.guide-village-list,.guide-modes { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.guide-village-list article,.guide-modes article { display: grid; align-content: start; min-width: 0; gap: 6px; border: 1px solid #ddd0ad; border-radius: 8px; background: #f3e9d1; padding: 9px; }
+.guide-mode-heading { display: grid; gap: 4px; }
+.guide-mode-heading span { justify-self: start; background: #d9e6bf; color: #40562b; font-size: 12px; padding: 3px 5px; border-radius: 4px; }
+.guide-modes article small { color: #705c32; font-size: 12px; font-weight: 700; line-height: 1.3; }
+.guide-tip { border-left: 3px solid #a9b979; padding: 7px 8px; background: #e9ecd3; border-radius: 5px; }
+.guide-controls-list { margin: 0; min-width: 0; display: grid; gap: 4px; }
+.guide-controls-list > div { display: grid; grid-template-columns: minmax(100px, .6fr) minmax(0,1fr); gap: 9px; padding: 7px 8px; background: #eee4ca; border-radius: 5px; min-width: 0; }
+.guide-controls-list dt { color: #4c402b; font-weight: 700; }
+.guide-progress { display: grid; gap: 6px; }
+.guide-progress h3:not(:first-child) { margin-top: 5px; }
+.guide-footer { display: flex; justify-content: center; padding: 8px 12px; }
+.guide-footer .game-btn { min-height: 44px; font-size: 13px; justify-content: center; }
+@media (max-width: 500px) and (orientation:portrait) {
+  .help-body { padding: 10px; gap: 9px; }
+  .help-body .guide-hero { grid-template-columns: 64px minmax(0,1fr); padding: 9px; gap: 9px; }
+  .help-body .guide-hero img { width: 64px; height: 90px; }
+  .help-body .guide-hero h2 { font-size: 18px; }
+  .guide-nav { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .guide-section { padding: 9px; }
+  .guide-village-list,.guide-modes { grid-template-columns: 1fr; }
+  .guide-controls-list > div { grid-template-columns: 1fr; gap: 3px; }
+}
+@media (max-height:450px) and (orientation:landscape) {
+  .modal[data-panel='help'] .modal-header { padding: 7px 12px; }
+  .modal[data-panel='help'] .modal-header h1 { font-size: 22px; margin: 0; }
+  .modal[data-panel='help'] .modal-header p { margin: 2px 0 0; }
+  .help-body { padding: 9px 14px; }
+  .guide-footer { padding: 5px 12px; }
+}

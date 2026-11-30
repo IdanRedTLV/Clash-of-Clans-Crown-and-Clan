@@ -63,7 +63,7 @@ unverified native screen is described as an exact match.
 | 44 | Saved layouts | Complete |
 | 45 | Settings | Complete |
 | 46 | Backup import review | Complete |
-| 47 | How to play | Pending |
+| 47 | How to play | Complete |
 | 48 | Startup, recovery and offline/update prompts | Pending |
 
 ## Iteration log
@@ -2613,3 +2613,45 @@ claimed. The production build was not rerun for this iteration.
 Commit: `Refine village backup comparison and guarded restore review`.
 
 **Next:** 47 — How to play.
+
+
+### 47 — How to play
+
+Reviewed the guide against the retained [Campaign rules](CAMPAIGN-RULES.md),
+[Practice Mode](PRACTICE-MODE.md), [layout sharing](LAYOUT-SHARING.md) and
+current village and input code. The previous guide blended supplied-army
+lessons with timed practice and described a fixed eight-hour collector limit
+that the model no longer implements.
+
+- Four clearly distinct modes show the actual rules: Campaign and the
+  supplied-army Guided Practice lessons have no time limit or trophy
+  changes, while Practice your defense and the local Ladder match are timed.
+  The guide distinguishes finite loot, actual Town Hall gates, army
+  readiness, local opponents, and whether village troops or trophies change.
+- The village instructions explain the actual Shop, placement, upgrade,
+  collection capacity, Edit and saved layout, Army and Laboratory workflows.
+  Touch/keyboard reference covers camera, deployments, spells/heroes, map
+  cursor, Buildings list and layout history with supported limits. Save and
+  review explains Battle Log, backups and the scope of offline art.
+- Four topic controls scroll to and focus the relevant heading. The fixed
+  Return to village action and 44-pixel Close use the ordinary return/focus
+  path. Cards organize long instructions and keep 12-pixel-or-larger body
+  text across compact orientations rather than the previous tiny captions.
+
+**Verified:** three Town Hall states at nine viewport sizes (27 before and
+ 27 after presentations). The 54 original controls included 27 undersized
+ Close buttons; all 162 final control observations were reachable with
+ no undersized targets or horizontal overflow. Minimum measured instruction
+ and control-reference text grew from 8 to 12 CSS pixels. 48 focused unit
+ tests and 17 Chromium scenarios passed, including all three phone/landscape/
+ desktop guide navigation flows, keyboard focus and return, modal and touch
+ regressions. TypeScript and documentation links passed. Captures:
+ `output/ui-page-iterations/47-help/`.
+
+No simulation, source asset or save schema changes. The guide copy is authored
+and based on supported behavior; exact native instructions and screen
+parity are unverified. The production build was not rerun for this iteration.
+
+Commit: `Refine field guide topics, actual battle modes and controls`.
+
+**Next:** 48 — Startup, recovery and offline/update prompts.

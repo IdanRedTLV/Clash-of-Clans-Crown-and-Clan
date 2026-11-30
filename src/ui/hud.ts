@@ -356,6 +356,7 @@ import { layoutLink } from '../game/layout-share';
 import { layoutSlotView, sharedLayoutView } from './layout-slot-view';
 import { settingsRows, settingsSaveStatus, offlineSettingsView, type SettingRow } from './settings-view';
 import { backupReviewView } from './backup-review-view';
+import { GUIDE_TOPICS, GUIDE_VILLAGE, GUIDE_TOUCH, GUIDE_KEYS, guideBattleModes } from './guide-view';
 import {
   STARTER_END_TEXT,
   STARTER_MAX_POINTS,
@@ -4536,9 +4537,15 @@ export class HUD {
       case 'import':
         document.querySelector<HTMLInputElement>('#import-file')!.click();
         break;
+      case 'help-jump': {
+        if (this.panel !== 'help' || !GUIDE_TOPICS.some(topic => topic.key === arg)) break;
+        const heading = this.modalEl.querySelector<HTMLElement>(`#help-${arg}`);
+        heading?.scrollIntoView({ block: 'start' });
+        heading?.focus({ preventScroll: true });
+        break;
+      }
       case 'tutorial':
-        this.panel = null;
-        this.render();
+        if (this.panel === 'help') this.closePanel();
         break;
       case 'skip-tutorial':
         m.state.tutorial = true;
@@ -11905,7 +11912,10 @@ export class HUD {
     return `<section class="achievement-section"><h2 class="achievement-heading" tabindex="-1">Achievements <small>${n(view.ready)} ready</small></h2><p class="achievement-summary">${n(view.claimed)} of ${n(view.total)} reward tiers claimed · ${n(view.complete)} of ${n(view.available)} achievements completed</p><div class="quest-list">${cards.join('')}</div><p class="achievement-note">${n(view.unavailable)} more achievements require online features not available in this village: clans, wars, Clan Games, Season Challenges, ranked leagues, defenses or an account.</p></section>`;
   }
   private help() {
-    return `<div class="modal-body help-body"><div class="guide-hero"><img src="${asset('swordsman')}" alt="Your Barbarian guide"><div><h2>Good to see you, Chief!</h2><p>The builders are ready, the gold is flowing, and your troops are itching for an adventure. Let's make this village a kingdom.</p></div></div><div class="help-steps"><article><b>1</b><div><h3>Build and rearrange</h3><p>Open the Shop and drag a building straight onto the village. Use Edit mode to drag anything already built — with undo, redo and three saved layouts.</p></div></article><article><b>2</b><div><h3>Grow past the Town Hall</h3><p>Buildings have distinct Town Hall requirements. Open Progression from the Army drawer to see the level caps and unlocks for each tier. Collectors keep working while you're away, up to 8 hours.</p></div></article><article><b>3</b><div><h3>Raise an army. Raid the valley.</h3><p>Prepare troops and spells instantly for free, save Quick armies, then attack. Practice against your own village from Army or the campaign map, and review your attacks in the Battle log. Campaign attacks have no time limit or trophy changes. Ladder matches, this game's own stand-in for multiplayer, pit you against a native layout for trophies: 30 seconds to scout, three minutes to attack, no loot. Each village has a finite supply of loot; any loot beyond your storage capacity is lost. Practice gives you 30 seconds to scout and three minutes to attack. Balloons fly over walls; Archer Towers and Air Defenses can hit them. Send Giants first, Wall Breakers to open a breach, then Goblins to steal resources. Mortars cannot fire within 4 tiles; moving troops can dodge their shells. Wizard Towers splash one troop layer at a time. Buy hidden traps from the Shop, place them in likely approaches, and test them in Practice. Traps are armed again for each new attack.</p></div></article></div><div class="help-controls"><span>Drag <b>Move camera</b></span><span>Hold <b>Stream troops</b></span><span>Hold &amp; drag <b>Spread troops</b></span><span>Double-tap <b>Deploy five</b></span><span>Esc <b>Close / cancel</b></span><span>M <b>Map cursor · Enter acts</b></span><span>B <b>Building list</b></span></div>${button('tutorial', `Let's build ${icon('ArrowRight', 19)}`, 'game-btn green start-btn')}</div>`;
+    const m = this.model;
+    const description = (rows: readonly (readonly [string,string])[]) => `<dl class="guide-controls-list">${rows.map(([label,detail]) => `<div><dt>${html(label)}</dt><dd>${html(detail)}</dd></div>`).join('')}</dl>`;
+    const heading = (key: string, label: string) => `<h2 id="help-${key}" tabindex="-1">${html(label)}</h2>`;
+    return `<div class="modal-body help-body"><section class="guide-hero"><img src="${asset('swordsman')}" alt=""><div><span class="guide-kicker">YOUR VILLAGE · TOWN HALL ${m.townhallLevel}</span><h2>Village field guide</h2><p>From the first building to your next raid. Choose a topic for controls, battle rules and saving progress.</p></div></section><nav class="guide-nav" aria-label="Guide topics">${GUIDE_TOPICS.map(topic => button(`help-jump:${topic.key}`,html(topic.label),'game-btn stone',`aria-controls="help-${topic.key}"`)).join('')}</nav><section class="guide-section">${heading('village','1 · Develop your village')}<div class="guide-village-list">${GUIDE_VILLAGE.map(({title,detail}) => `<article><h3>${html(title)}</h3><p>${html(detail)}</p></article>`).join('')}</div></section><section class="guide-section">${heading('battle','2 · Choose a battle mode')}<p class="guide-section-intro">Open the Campaign map or Attack to find these four different ways to play.</p><div class="guide-modes">${guideBattleModes(m).map(mode => `<article data-guide-mode="${mode.key}"><div class="guide-mode-heading"><h3>${html(mode.title)}</h3><span>${html(mode.badge)}</span></div><p>${html(mode.detail)}</p><small>${html(mode.state)}</small></article>`).join('')}</div><p class="guide-tip">Tip: inspect troop and defense details for targets, ranges and abilities. Air troops cross walls; use air-targeting defenses and test your layout in Practice.</p></section><section class="guide-section">${heading('controls','3 · Controls')}<h3>Touch and mouse</h3>${description(GUIDE_TOUCH)}<h3>Keyboard shortcuts</h3>${description(GUIDE_KEYS)}</section><section class="guide-section">${heading('progress','4 · Save and review')}<article class="guide-progress"><h3>Battle Log</h3><p>Review recent attacks, loot and trophies. Watch available recordings without changing your village, and export or open replay files.</p><h3>Settings and backups</h3><p>Adjust audio, motion and display options. Progress saves in this browser. Export a backup to keep your village or move it to another device; importing replaces the current village only after review.</p><h3>Offline play</h3><p>Settings reports offline readiness. Art for a village you have not visited may need a connection.</p></article></section></div><footer class="modal-footer guide-footer">${button('tutorial',`${icon('ArrowLeft',18)} Return to village`,'game-btn green start-btn')}</footer>`;
   }
   private nextGoblinScout() {
     return nextResultScout(this.model);
