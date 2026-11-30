@@ -23,6 +23,9 @@ async function updatePrompt() {
   };
   const button = {
     disabled: false,
+    textContent: '',
+    setAttribute: vi.fn(),
+    getClientRects: () => [true],
     addEventListener: (type: string, callback: () => void) => clicks.set(type, callback),
   };
   const append = vi.fn();
@@ -85,4 +88,20 @@ it('reloads when an installed worker can no longer receive the activation reques
   });
   h.accept();
   expect(h.reload).toHaveBeenCalledOnce();
+});
+
+
+it('does not activate a hidden or already accepted update control', async () => {
+  const h = await updatePrompt();
+  h.worker.postMessage.mockClear();
+  h.button.getClientRects = () => [];
+  h.accept();
+  expect(h.worker.postMessage).not.toHaveBeenCalled();
+  expect(h.button.disabled).toBe(false);
+  h.button.getClientRects = () => [true];
+  h.accept();
+  expect(h.worker.postMessage).toHaveBeenCalledOnce();
+  expect(h.button.textContent).toBe('Reloading…');
+  h.accept();
+  expect(h.worker.postMessage).toHaveBeenCalledOnce();
 });

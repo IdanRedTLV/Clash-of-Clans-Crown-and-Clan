@@ -64,7 +64,7 @@ unverified native screen is described as an exact match.
 | 45 | Settings | Complete |
 | 46 | Backup import review | Complete |
 | 47 | How to play | Complete |
-| 48 | Startup, recovery and offline/update prompts | Pending |
+| 48 | Startup, recovery and offline/update prompts | Complete |
 
 ## Iteration log
 
@@ -2655,3 +2655,70 @@ parity are unverified. The production build was not rerun for this iteration.
 Commit: `Refine field guide topics, actual battle modes and controls`.
 
 **Next:** 48 — Startup, recovery and offline/update prompts.
+
+
+### 48 — Startup, recovery and offline/update prompts
+
+The remaining surfaces are browser/session-specific. They use the same
+authored presentation as the village, with the actual startup and retained
+save/worker state rather than simulated native-client loading screens.
+
+- Startup distinguishes opening, an active asset load, the exclusive-session
+  wait, slow/failed terrain, retrying art, unsupported browser, generic
+  startup failure, unreadable saves and restoration progress. The accessible
+  percentage comes from the real loader; waiting/error states do not pretend
+  to progress. Slow terrain can finish without a reload, and real error
+  states have an actionable Try again.
+- Recovery identifies each damaged local/primary copy by name and reports
+  its individual Download action. A chosen backup is validated before
+  restoration; every damaged copy must be preserved by the browser or have
+  its own requested download if preservation fails. Recovery acquires the
+  normal village-writer lock and rechecks the exact damaged data, so it
+  cannot replace a healthy save installed by another tab. The restore
+  progress prevents duplicate actions and a failure preserves the recovery
+  path.
+- A downloaded release offers a 44-pixel Reload action only when the village
+  can be left, not during a dialog, editor, placement, building selection,
+  battle or coach. Accepting is gated even if an older control is clicked
+  after it becomes hidden; the pending state explicitly says Reloading.
+  The release prompt and saving-unavailable status do not overlap the army
+  tray, Collect, Attack, camera controls or each other.
+
+**Verified:** fifteen actual startup/recovery/HUD-context states × nine
+ viewport sizes (135 before and 135 after presentations; 117 baseline and
+ 108 final controls, reflecting the new retry actions and hidden unsafe
+ release prompts). The baseline had 133 target/availability issues, two
+ clipped presentations and 26 update/control overlaps. Final: zero. The
+ additional saving-failure banner check covered 18 before and 18 after
+ presentations, correcting six overlaps. 36 focused unit tests and 15
+ Chromium browser scenarios passed, including the two-copy recovery gate,
+ fresh-save recheck, actual downloads, single-writer tab handoff, real slow
+ and failed terrain, shared-link startup, hidden update intent and retry.
+ TypeScript and documentation links passed. Captures:
+ `output/ui-page-iterations/48-startup/`.
+
+No new source assets or save schema changes. The precise original-client
+ startup/online-service behavior and native visual/text parity remain
+ unverified; this is a browser-based implementation.
+
+Commit: `Refine startup recovery, update prompts and safe reload controls`.
+
+## Completion and cross-page verification
+
+All 48 tracked surfaces have a focused iteration and individual commit; the
+queue is complete. The final integrated control inventory re-opened all 35
+modal types at both 390 × 844 and 568 × 320, and included the village, drawer,
+editor, contextual, battle and replay surfaces. It observed 238 surface
+presentations, 5,001 rendered controls and 186 distinct runtime action
+families, with no unnamed/undispatched controls, invalid tab groups, clipped
+catalog controls or page errors. The static dispatcher contract also passed.
+The inventories are in `output/ui-page-iterations/final-control-inventory/`.
+
+The full production build succeeded after the last iteration, including the
+TypeScript check, lossless WebP conversion from the existing cache, and the
+offline shell/resource manifest (3,926 hashed files). Documentation links
+passed. This final cross-page audit complements the conditional and geometry
+checks in each individual iteration; it is not an assertion that all possible
+parameter permutations were clicked or that every original-client pixel or
+string was matched. Retained REA facts establish the supported rules and
+relationships; Crown & Clan's UI layout and copy remain authored.

@@ -27,6 +27,8 @@ import { ScreenAwake } from './ui/screen-awake';
 import { Haptics } from './ui/haptics';
 import { onFirstAudioGesture } from './ui/first-audio-gesture';
 import { visibleInterval } from './ui/visible-interval';
+import { setStartupState, startupActions, startupReloadButton, sameRecoveryCopies, allRecoveryCopiesRequested } from './ui/startup-view';
+import { downloadFile } from './ui/share-file';
 recordBootResources();
 decodeLoadedImages();
 /** A 1×1 fully transparent PNG. */
@@ -393,80 +395,117 @@ async function boot() {
 }
 boot().catch((error) => {
   console.error(error);
-  const label = document.querySelector('#load-label');
-  if (label)
-    label.textContent =
-      error instanceof SessionUnavailableError || error instanceof SaveRecoveryError
-        ? error.message
-        : 'Your village could not start. Refresh the page to try again.';
   if (error instanceof SaveRecoveryError) {
-    document.querySelector('.load-track')?.remove();
-    const actions = document.createElement('div');
-    actions.className = 'save-recovery-actions';
-    for (const copy of error.copies) {
-      const button = document.createElement('button');
-      button.className = 'game-btn blue';
-      button.textContent = `Download ${copy.source}`;
-      button.onclick = () => {
-        recoveryDownloaded = true;
-        const url = URL.createObjectURL(new Blob([copy.text], { type: 'application/json' }));
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `crown-and-clan-${copy.source}-recovery.json`;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      };
-      actions.append(button);
-    }
-    actions.append(recoveryImport(error), recoveryRetry());
-    document.querySelector('#loading')?.append(actions);
+    setStartupState('recovery', error.message);
+    showSaveRecovery(error);
+  } else {
+    setStartupState(error instanceof SessionUnavailableError ? 'session-error' : 'startup-error',
+      error instanceof SessionUnavailableError ? error.message : 'Your village could not start. Try again to reload the page.');
+    startupActions()?.replaceChildren(startupReloadButton('retry-startup'));
   }
 });
 
-/** The player downloaded the damaged copies from the recovery screen. */
-let recoveryDownloaded = false;
-/** Try loading again, for a save another tab or a storage hiccup had made unreadable. */
-function recoveryRetry() {
-  const retry = document.createElement('button');
-  retry.className = 'game-btn stone';
-  retry.textContent = 'Try again';
-  retry.onclick = () => window.location.reload();
-  return retry;
+/** Each damaged store has a separate download and status. Never treat one as both. */
+function showSaveRecovery(error: SaveRecoveryError) {
+  const requested = new Set<string>();
+  const actions = document.createElement('div');
+  actions.className = 'save-recovery-actions';
+  const list = document.createElement('div');
+  list.className = 'recovery-copy-list';
+  for (const copy of error.copies) {
+    const card = document.createElement('section');
+    card.className = 'recovery-copy';
+    const detail = document.createElement('div');
+    const heading = document.createElement('strong');
+    heading.textContent = copy.source === 'primary' ? 'Primary browser save' : 'Local backup';
+    const status = document.createElement('span');
+    status.className = 'recovery-copy-status';
+    status.setAttribute('role', 'status');
+    status.textContent = 'Not downloaded';
+    detail.append(heading, status);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'game-btn blue';
+    button.textContent = `Download ${copy.source}`;
+    button.onclick = () => {
+      try {
+        downloadFile(copy.text, `crown-and-clan-${copy.source}-recovery.json`);
+        requested.add(copy.source);
+        status.textContent = 'Download requested';
+        card.dataset.recoveryDownloaded = 'true';
+      } catch {
+        status.textContent = 'Download could not start';
+      }
+    };
+    card.append(detail, button);
+    list.append(card);
+  }
+  const note = document.createElement('p');
+  note.className = 'recovery-note';
+  note.textContent = 'Choose a valid backup to restore it immediately. The game first tries to keep every damaged copy. Download all listed copies if your browser cannot keep them.';
+  const commands = document.createElement('div');
+  commands.className = 'recovery-command-row';
+  commands.append(recoveryImport(error, requested, actions), startupReloadButton('retry-recovery'));
+  actions.append(list,note,commands);
+  startupActions()?.replaceChildren(actions);
 }
 
-/**
- * Restore a village from a backup file without reaching Settings. The damaged copies are kept
- * under their own keys first; the backup is validated exactly as the Settings import does.
- */
-function recoveryImport(error: SaveRecoveryError) {
-  const label = document.querySelector('#load-label');
+/** Restore a valid backup under the same single-writer lock that protects normal startup. */
+function recoveryImport(error: SaveRecoveryError, requested: Set<string>, actions: HTMLElement) {
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = 'application/json,.json';
   input.hidden = true;
   input.id = 'recovery-import-file';
   const button = document.createElement('button');
+  button.type = 'button';
   button.className = 'game-btn green';
   button.textContent = 'Import backup';
   button.onclick = () => input.click();
+  let busy = false;
+  const setBusy = (value: boolean) => {
+    busy = value;
+    actions.querySelectorAll('button').forEach(control => control.disabled = value);
+    button.textContent = value ? 'Restoring…' : 'Import backup';
+    if (value) button.setAttribute('aria-busy','true');
+    else button.removeAttribute('aria-busy');
+  };
   input.onchange = async () => {
     const file = input.files?.[0];
     input.value = '';
-    if (!file) return;
-    const data =
-      file.size <= MAX_SAVE_FILE_BYTES ? parseSaveFile(await file.text().catch(() => '')) : null;
-    const say = (message: string) => {
-      if (label) label.textContent = message;
-    };
-    if (!data) return say('That backup is not a valid Crown & Clan village.');
-    // A copy the player downloaded counts as kept.
-    if (!(await preserveDamagedSave(error.copies)) && !recoveryDownloaded)
-      return say('The damaged save could not be kept aside. Download it first, then import again.');
-    if (!(await saveGame(data)))
-      return say(
-        'The backup could not be saved in this browser. Check your storage and try again.',
-      );
-    window.location.reload();
+    if (!file || busy) return;
+    setBusy(true);
+    setStartupState('restoring','Checking your selected backup…');
+    let release: (() => void) | undefined;
+    let reloading = false;
+    const say = (message: string) => setStartupState('recovery',message);
+    try {
+      const data = file.size <= MAX_SAVE_FILE_BYTES ? parseSaveFile(await file.text().catch(() => '')) : null;
+      if (!data) {
+        say(file.size > MAX_SAVE_FILE_BYTES ? 'That backup exceeds the 16 MB file limit.' : 'That backup is not a valid Crown & Clan village.');
+        return;
+      }
+      release = await acquireVillage();
+      setStartupState('restoring','Checking the damaged saved data before restoring…');
+      let unchanged = false;
+      try { await loadSave(); }
+      catch (current) { unchanged = current instanceof SaveRecoveryError && sameRecoveryCopies(error.copies,current.copies); }
+      if (!unchanged) { say('The saved data has changed since this screen opened. Try again to reopen your village safely.'); return; }
+      if (!(await preserveDamagedSave(error.copies)) && !allRecoveryCopiesRequested(error.copies,requested)) {
+        say('The damaged save could not be kept aside. Download every listed copy first, then import again.');
+        return;
+      }
+      setStartupState('restoring','Saving your restored village…');
+      if (!(await saveGame(data))) { say('The backup could not be saved in this browser. Check your storage and try again.'); return; }
+      reloading = true;
+      setStartupState('restoring','Village restored. Reloading…');
+      window.location.reload();
+    } catch {
+      say('The backup could not be restored. Try again to reopen the recovery screen.');
+    } finally {
+      release?.();
+      if (!reloading) setBusy(false);
+    }
   };
   const wrapper = document.createElement('span');
   wrapper.append(button, input);

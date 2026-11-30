@@ -1,3 +1,4 @@
+import { setStartupState } from '../ui/startup-view';
 export class SessionUnavailableError extends Error {}
 
 /** Keep one writer per origin. The waiting tab loads its save only after ownership transfers. */
@@ -9,19 +10,17 @@ export function acquireVillage(): Promise<() => void> {
       ),
     );
   }
-  const label = document.querySelector('#load-label');
-  if (label) label.textContent = 'Opening your village…';
+  setStartupState('opening', 'Opening your village…');
   return new Promise((resolve, reject) => {
     const waiting = window.setTimeout(() => {
-      if (label)
-        label.textContent = 'Your village is open in another tab. Close that tab to continue here.';
+      setStartupState('session-wait', 'Your village is open in another tab. Close that tab to continue here.');
       document.querySelector('#loading')?.setAttribute('data-session', 'waiting');
     }, 250);
     void navigator.locks
       .request('crown-clan-village-writer', { mode: 'exclusive' }, async () => {
         clearTimeout(waiting);
         document.querySelector('#loading')?.removeAttribute('data-session');
-        if (label) label.textContent = 'Preparing your village…';
+        setStartupState('loading', 'Preparing your village…');
         await new Promise<void>((release) => resolve(release));
       })
       .catch((error) => {

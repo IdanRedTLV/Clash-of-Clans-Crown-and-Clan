@@ -197,10 +197,16 @@ function offerUpdate(accept: () => void) {
   prompt.id = 'update-ready';
   prompt.type = 'button';
   prompt.textContent = 'Update ready · Reload';
+  prompt.setAttribute('aria-label','Update ready. Reload game');
+  prompt.title = 'Reload to use the downloaded update when you are ready.';
   // Do not start first-gesture village audio downloads while switching workers.
   prompt.addEventListener('pointerdown', (event) => event.stopPropagation());
   prompt.addEventListener('click', () => {
+    if (prompt.disabled || !prompt.getClientRects().length) return;
     prompt.disabled = true;
+    prompt.textContent = 'Reloading…';
+    prompt.setAttribute('aria-label','Reloading game');
+    prompt.setAttribute('aria-busy','true');
     accept();
   });
   document.body.append(prompt);

@@ -37,12 +37,19 @@
   <body>
     <div id="game" inert role="region" tabindex="-1" aria-label="Interactive isometric village"></div>
     <div id="ui" inert></div>
-    <div id="loading">
-      <div class="loading-emblem">♜</div>
-      <h1>CROWN <span>&</span> CLAN</h1>
-      <p>A little village. A great adventure.</p>
-      <div class="load-track"><div id="load-progress"></div></div>
-      <small id="load-label" role="status">Preparing your village…</small>
+    <div id="loading" data-startup-state="loading" role="region" aria-label="Village startup">
+      <div class="startup-shell">
+        <header class="loading-brand">
+          <div class="loading-emblem" aria-hidden="true">♜</div>
+          <div><h1>CROWN <span>&amp;</span> CLAN</h1><p>A little village. A great adventure.</p></div>
+        </header>
+        <section class="startup-panel" aria-labelledby="load-heading">
+          <h2 id="load-heading">Preparing village</h2>
+          <small id="load-label" role="status" aria-live="polite">Preparing your village…</small>
+          <div class="load-progress-row"><div class="load-track" role="progressbar" aria-label="Loading village assets" aria-valuemin="0" aria-valuemax="100"><div id="load-progress"></div></div><output id="load-percent" aria-hidden="true">—</output></div>
+          <div id="load-actions"></div>
+        </section>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

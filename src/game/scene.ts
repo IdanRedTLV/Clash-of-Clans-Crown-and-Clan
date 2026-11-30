@@ -1,3 +1,4 @@
+import { setStartupState, startupProgress, startupActions, startupReloadButton } from '../ui/startup-view';
 import { isRecoverableBootImage, markRecoverableBootImage } from './image-decode';
 import { HEADING_FONT } from '../ui/fonts';
 import { FIELD_SPELL_PROFILES, fieldSpellPresentationName } from './field-spell-effects';
@@ -1026,10 +1027,7 @@ export class VillageScene extends Phaser.Scene {
     // LoaderPlugin survives scene restarts: drop prior handlers before re-adding.
     this.load.off('progress');
     this.load.off('loaderror');
-    const onProgress = (p: number) => {
-      const bar = document.querySelector<HTMLElement>('#load-progress');
-      if (bar) bar.style.width = `${Math.round(p * 100)}%`;
-    };
+    const onProgress = (p: number) => startupProgress(p);
     const terrainWaiting = setTimeout(() => {
       if (!this.textures.exists('terrain')) this.offerTerrainRetry(false);
     }, TERRAIN_RETRY_OFFER_MS);
@@ -1038,8 +1036,7 @@ export class VillageScene extends Phaser.Scene {
       const retry = document.querySelector('#retry-terrain');
       if (!retry) return;
       retry.remove();
-      const label = document.querySelector('#load-label');
-      if (label) label.textContent = 'Preparing your village…';
+      setStartupState('loading', 'Preparing your village…');
     };
     const onLoadError = (file: Phaser.Loader.File) => {
       if (file.key === 'terrain') {
@@ -1048,11 +1045,12 @@ export class VillageScene extends Phaser.Scene {
         return;
       }
       const retrying = this.deferFailedBootFamily(file) || isRecoverableBootImage(file);
-      const label = document.querySelector('#load-label');
-      if (label && !document.querySelector('#retry-terrain'))
-        label.textContent = retrying
+      if (!document.querySelector('#retry-terrain')) {
+        setStartupState(retrying ? 'asset-retry' : 'asset-error', retrying
           ? 'Some village art could not load. It will retry automatically.'
-          : 'An asset could not load. Please refresh to retry.';
+          : 'An asset could not load. You can wait or reload to retry.');
+        if (!retrying && !document.querySelector('#retry-startup-art')) startupActions()?.append(startupReloadButton('retry-startup-art'));
+      }
     };
     this.load.on('progress', onProgress);
     this.load.on('loaderror', onLoadError);
@@ -1068,18 +1066,11 @@ export class VillageScene extends Phaser.Scene {
   private offerTerrainRetry(failed: boolean) {
     const loading = document.querySelector('#loading');
     if (!loading) return;
-    const label = loading.querySelector('#load-label');
-    if (label)
-      label.textContent = failed
-        ? 'Your village terrain could not load. Try again when the connection is available.'
-        : 'Your village terrain is taking longer to load. You can wait or try again.';
+    setStartupState(failed ? 'terrain-error' : 'terrain-wait', failed
+      ? 'Your village terrain could not load. Try again when the connection is available.'
+      : 'Your village terrain is taking longer to load. You can wait or try again.');
     if (loading.querySelector('#retry-terrain')) return;
-    const retry = document.createElement('button');
-    retry.id = 'retry-terrain';
-    retry.className = 'game-btn stone';
-    retry.textContent = 'Try again';
-    retry.onclick = () => window.location.reload();
-    loading.append(retry);
+    startupActions()?.append(startupReloadButton('retry-terrain'));
   }
   private deferFailedBootFamily(file: Phaser.Loader.File) {
     const family = this.bootFamilyFiles.get(file);
