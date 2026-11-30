@@ -8658,40 +8658,58 @@ export class GameModel {
       }
     }
   }
+  /** If combat ended at this score, the exact raid payout. Reading does not settle or mutate it. */
+  battleSettlementQuote(): BattleResult | null {
+    const b = this.battle;
+    if (!b) return null;
+    if (b.finished && b.result)
+      return { ...b.result, ...(b.result.lostLoot ? { lostLoot: { ...b.result.lostLoot } } : {}) };
+    // Playback runners reproduce the recording without applying another village's storages.
+    const kept = (kind: 'gold' | 'elixir' | 'dark') =>
+      !this.recordBattles
+        ? campaignAmount(b.loot, kind)
+        : b.practice
+          ? 0
+          : Math.max(
+              0,
+              Math.min(campaignAmount(b.loot, kind), this.resourceCap(kind) - this.state[kind]),
+            );
+    const gold = kept('gold'),
+      elixir = kept('elixir'),
+      dark = kept('dark');
+    const lost = {
+      gold: Math.max(0, (b.lootTaken?.gold ?? 0) - gold),
+      elixir: Math.max(0, (b.lootTaken?.elixir ?? 0) - elixir),
+      ...(b.loot.dark !== undefined ? { dark: Math.max(0, (b.lootTaken?.dark ?? 0) - dark) } : {}),
+    };
+    const stake = b.ladder ? ladderTrophies(b.ladder, b.stars) : 0;
+    const trophies = this.recordBattles
+      ? Math.max(0, this.state.trophies + stake) - this.state.trophies
+      : stake;
+    return {
+      gold,
+      elixir,
+      ...(b.loot.dark !== undefined ? { dark } : {}),
+      ...(lost.gold || lost.elixir || lost.dark ? { lostLoot: lost } : {}),
+      trophies,
+      stars: b.stars,
+      destruction: b.destruction,
+    };
+  }
   finishBattle() {
     if (this.replay) return;
     const b = this.battle;
     if (!b || b.finished) return;
     this.recordAction({ type: 'end' });
     this.refreshBattleScore();
+    const quote = this.battleSettlementQuote()!;
     b.finished = true;
     this.practiceGuide = null;
     b.projectiles = [];
     b.shells = [];
     for (const bomb of Object.values(b.deathBombs ?? {})) if (!bomb.resolved) bomb.cancelled = true;
-    const trophyStake = b.ladder ? ladderTrophies(b.ladder, b.stars) : 0;
-    const overflow = (gold: number, elixir: number, dark = 0) => {
-      const lost = {
-        gold: Math.max(0, (b.lootTaken?.gold ?? 0) - gold),
-        elixir: Math.max(0, (b.lootTaken?.elixir ?? 0) - elixir),
-        ...(b.loot.dark !== undefined
-          ? { dark: Math.max(0, (b.lootTaken?.dark ?? 0) - dark) }
-          : {}),
-      };
-      return lost.gold || lost.elixir || lost.dark ? { lostLoot: lost } : {};
-    };
-    // A playback runner reproduces the recorded result without applying a
-    // second village's storage limits or producing rewards/history of its own.
     if (!this.recordBattles) {
-      b.result = {
-        gold: b.loot.gold,
-        elixir: b.loot.elixir,
-        ...(b.loot.dark !== undefined ? { dark: b.loot.dark } : {}),
-        ...overflow(b.loot.gold, b.loot.elixir, b.loot.dark),
-        trophies: trophyStake,
-        stars: b.stars,
-        destruction: b.destruction,
-      };
+      b.result = quote;
       this.changed();
       return;
     }
@@ -8699,21 +8717,10 @@ export class GameModel {
       this.state.lastArmy = { ...b.carriedArmy };
       this.state.lastSpells = { ...b.carried };
     }
-    const gold = b.practice
-        ? 0
-        : Math.max(0, Math.min(b.loot.gold, this.resourceCap('gold') - this.state.gold)),
-      elixir = b.practice
-        ? 0
-        : Math.max(0, Math.min(b.loot.elixir, this.resourceCap('elixir') - this.state.elixir)),
-      dark = b.practice
-        ? 0
-        : Math.max(0, Math.min(b.loot.dark ?? 0, this.resourceCap('dark') - this.state.dark));
-    this.state.gold += gold;
-    this.state.elixir += elixir;
-    this.state.dark += dark;
-    const nextTrophies = Math.max(0, this.state.trophies + trophyStake);
-    const trophies = nextTrophies - this.state.trophies;
-    if (b.ladder) this.state.trophies = nextTrophies;
+    this.state.gold += quote.gold;
+    this.state.elixir += quote.elixir;
+    this.state.dark += quote.dark ?? 0;
+    if (b.ladder) this.state.trophies += quote.trophies;
     if (!b.practice && !b.ladder) {
       if (b.catalog === 'goblin-v1') this.state.nativeCampaign ??= freshNativeCampaign();
       else this.state.campaignLoot ??= freshCampaignLoot();
@@ -8762,15 +8769,7 @@ export class GameModel {
         if (b.ladder && this.starBonusReady) this.bankStarBonus();
       }
     }
-    b.result = {
-      gold,
-      elixir,
-      ...(b.loot.dark !== undefined ? { dark } : {}),
-      ...overflow(gold, elixir, dark),
-      trophies,
-      stars: b.stars,
-      destruction: b.destruction,
-    };
+    b.result = quote;
     const deployed = emptyArmy(),
       spells = emptySpells();
     for (const k of TROOP_KEYS) deployed[k] = b.carriedArmy[k] - b.remaining[k];

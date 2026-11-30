@@ -249,3 +249,26 @@ controls. The live score, guide and loot panels keep distinct touch-safe
 positions, and the shared deck caption reserves separate space for level,
 name, health and key badges. These visual and textual treatments are
 local; the native source rules and battle/replay mechanics are unchanged.
+
+### Surrender review
+
+The [Surrender confirmation audit](UI-PAGE-ITERATIONS.md#40--surrender-confirmation)
+covers a committed attack, not scouting or replay. It shows the current
+mode, opponent, destruction, stars and elapsed/remaining time. The
+settlement preview and live HUD use the same pure model quote as
+`finishBattle()`: removed loot is distinct from what fits in storage and
+what is lost, and the Ladder trophy change is clamped to the actual
+balance. Campaign best stars cannot decrease. Provided-army lessons and
+local practice retain their distinct army rules; home-army expenditures
+have already occurred when ordinary troops or spells were deployed, not
+when this dialog is accepted. The Star Bonus is separate from raid loot.
+
+The review does not pause the simulation or commit a result. Its numbers
+update in place, while the close and confirmation actions remain mounted.
+Keep fighting, Close and Escape dismiss it without resetting the current
+deployment selection or the guide. The confirmation belongs to one
+particular active battle; if that battle ends automatically or changes,
+an old End battle action cannot settle a different encounter. The result
+is recorded exactly once by the existing battle settlement path. The
+responsive footer keeps both decisions reachable while the detail body
+scrolls. Presentation and wording are local choices.

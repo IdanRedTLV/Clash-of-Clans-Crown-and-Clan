@@ -65,6 +65,7 @@ import {
   battleLegacyHeroView,
   heroRevivalPending,
 } from './battle-live-view';
+import { surrenderView } from './surrender-view';
 import { sweeperStats } from '../game/air-control-stats';
 import {
   nativeRow,
@@ -1098,8 +1099,6 @@ type LiveRefs = {
   destructionValue: HTMLElement | null;
   destructionFill: HTMLElement | null;
   battleStars: HTMLElement | null;
-  surrenderDestruction: HTMLElement | null;
-  surrenderStars: HTMLElement | null;
   loot: Map<string, HTMLElement>;
   lootBars: Map<string, HTMLElement>;
 };
@@ -1153,6 +1152,7 @@ export class HUD {
   private recallCardImages = new Map<string, HTMLImageElement>();
   private root: HTMLElement;
   private panel: Panel = null;
+  private surrenderBattle?: Battle;
   private buildingListFilter = { query: '', category: 'All' as BuildingListCategory };
   private researchFilter = { open: false, query: '', family: 'all' as ArmyFamily };
   private researchWalletKey = '';
@@ -1910,6 +1910,11 @@ export class HUD {
     if (previous && !this.model.battle) this.restorePanel(previous);
   }
   private show(panel: Panel, returning = false) {
+    if (panel === 'surrender') {
+      const battle = this.model.battle;
+      if (!battle?.started || battle.finished || this.model.replay) return;
+      this.surrenderBattle = battle;
+    } else if (this.panel === 'surrender') this.surrenderBattle = undefined;
     if (panel === 'starter' && this.panel !== panel && !returning) {
       this.starterReceipt = undefined;
       this.starterRewardJump = 0;
@@ -2003,7 +2008,10 @@ export class HUD {
         this.model.movingObstacle === null &&
         !this.model.wallMove &&
         !this.model.holdingBuildingForEdit;
-      if (!fromBuildingContext && !keepMapSelection) {
+      if (panel === 'surrender') {
+        // Interrupt a held pointer without clearing the player's current deployment selection.
+        this.scene.interruptDeploymentInput();
+      } else if (!fromBuildingContext && !keepMapSelection) {
         this.model.cancel();
         if (preserveSelection) this.model.selected = selected;
       }
@@ -2015,6 +2023,7 @@ export class HUD {
     }
   }
   private closePanel() {
+    if (this.panel === 'surrender') this.surrenderBattle = undefined;
     const closingBuildings = this.panel === 'buildings';
     const closingShortfall = this.panel === 'shortfall';
     const treasureReturn = this.panel === 'treasure' ? this.treasureConfirm : null;
@@ -4231,8 +4240,19 @@ export class HUD {
         if (m.battle?.started && !m.battle.finished && !m.replay) this.show('surrender');
         break;
       case 'end':
-        this.panel = null;
-        m.finishBattle();
+        // A release from an old review must never end a different battle.
+        if (
+          this.panel === 'surrender' &&
+          this.surrenderBattle === m.battle &&
+          m.battle?.started &&
+          !m.battle.finished &&
+          !m.replay
+        ) {
+          this.panel = null;
+          this.surrenderBattle = undefined;
+          m.finishBattle();
+        }
+        this.render();
         break;
       case 'home':
         // A held Return home button can outlive the scouting phase that rendered it.
@@ -4798,6 +4818,14 @@ export class HUD {
     this.renderPending = false;
     const m = this.model,
       b = m.battle;
+    if (
+      this.panel === 'surrender' &&
+      (!b?.started || b.finished || b !== this.surrenderBattle || m.replay)
+    ) {
+      this.panel = null;
+      this.surrenderBattle = undefined;
+      this.focusBefore = null;
+    }
     // A notice belongs to the mode that issued it. A village/Edit hint should
     // not cover a new battle, and a combat warning should not follow us home.
     if (this.toastScope && (this.toastScope.battle !== b || this.toastScope.editing !== m.editing))
@@ -4911,7 +4939,9 @@ export class HUD {
           ? this.patchCampaign(modalMarkup)
           : this.panel === 'practice-cargo'
             ? this.patchPracticeCargo()
-            : false);
+            : this.panel === 'surrender'
+              ? this.patchSurrender()
+              : false);
       if (!patched) root.innerHTML = modalMarkup;
       this.observeCampaignMaps();
       // Updating research, settings or results must not fade/shrink an already open dialog.
@@ -4970,7 +5000,9 @@ export class HUD {
     this.lastDrawer = this.drawerPanel;
     if (this.panel === 'campaign' && this.lastPanel !== 'campaign') this.positionCampaign();
     if (this.panel !== this.lastPanel) {
-      this.modalEl.querySelector<HTMLElement>('.modal [data-action="close"]')?.focus();
+      if (this.panel === 'surrender')
+        this.modalEl.querySelector<HTMLElement>('[data-surrender-keep]')?.focus({ preventScroll: true });
+      else this.modalEl.querySelector<HTMLElement>('.modal [data-action="close"]')?.focus();
       this.lastPanel = this.panel;
     } else if (drawerSwitched) {
       // Opening moves focus into the sheet; closing returns it to the launcher if it was lost
@@ -9488,9 +9520,7 @@ export class HUD {
       help: 'Build, prepare an army and attack.',
       info: 'Current stats and next-level upgrades.',
       layouts: 'Save or restore one of your three village layouts.',
-      surrender: this.model.battle?.practice
-        ? 'Your village and army are safe.'
-        : 'Your loot so far is kept.',
+      surrender: 'This review does not pause combat.',
     };
     const bodies: Record<NonNullable<Panel>, () => string> = {
       'magic-items': () => this.magicItems(),
@@ -9540,7 +9570,7 @@ export class HUD {
             `aria-label="Back to ${html(titles[parent.panel])}" title="Back to ${html(titles[parent.panel])}"`,
           )
         : '';
-    const close = `<button class="square-btn small close-btn" data-action="close" aria-label="Close dialog">${icon('X', 25)}</button>`;
+    const close = `<button class="square-btn small close-btn" data-action="close" aria-label="Close dialog"${this.panel === 'surrender' ? ' aria-description="Keep fighting without ending the battle"' : ''}>${icon('X', 25)}</button>`;
     const filter =
       this.panel === 'research' && (this.model.laboratory || this.model.state.research)
         ? button(
@@ -10155,9 +10185,82 @@ export class HUD {
     })();
     return `<div class="modal-body troop-info-body spell-info-body" data-spell-kind="${kind}"><div class="troop-info-scroll" id="spell-details-scroll" role="region" aria-label="Spell effects and requirements" tabindex="0"><div class="troop-info-hero"><img src="${hudAsset(kind)}" alt="${html(d.name)}"><div><span class="eyebrow">${d.role} · LEVEL ${level}</span><h2>${html(d.name)}</h2><p>${html(spellDetailDescription(kind, d.description, currentRules))}</p>${availability}</div></div>${boostNote}<dl class="troop-stats">${rows.map(([label, value], i) => `<div data-troop-stat-group="${i < 4 ? 'core' : 'ability'}"><dt>${html(label)}</dt><dd>${html(value)}</dd></div>`).join('')}</dl><p class="troop-tactic">${icon('Info', 20)}<span>${html(tactic)}</span></p>${battle ? '' : this.unitInfoResearch(kind)}</div><div class="troop-info-actions">${button('army', `${icon('Sparkles', 18)} Brew spells`, 'game-btn green', `title="Return to ${html(d.name)} in the Army catalog" aria-description="Opens the Army catalog at this spell"`)}${battle ? '' : button(`research-view:${kind}`, `${icon('FlaskConical', 18)} Research spell`, 'game-btn blue', `title="Review ${html(d.name)} research"`)}</div></div>`;
   }
+  private surrenderTime(view: NonNullable<ReturnType<typeof surrenderView>>) {
+    return `Elapsed ${clock(view.elapsed)} · ${view.timed ? `${battleClockValue(this.model.battle!)} left` : 'No time limit'}`;
+  }
+  private surrenderBonus(view: NonNullable<ReturnType<typeof surrenderView>>) {
+    const bonus = view.bonus;
+    if (!bonus) return '';
+    return bonus.auto
+      ? `${bonus.before} + ${bonus.earned} = ${bonus.total} stars. A Star Bonus will pay into ${bonus.destination} (storage limits apply); ${bonus.total - bonus.full} stars remain banked.`
+      : `${bonus.before} + ${bonus.earned} = ${bonus.total}/${bonus.full} stars banked. ${bonus.cooldownSeconds ? `Cooldown: ${time(bonus.cooldownSeconds)}.` : bonus.total >= bonus.full ? 'Ready to collect after returning home.' : 'Progress toward your next Star Bonus.'}`;
+  }
   private surrender() {
-    const b = this.model.battle!;
-    return `<div class="modal-body confirm-body"><p class="confirm-line">${icon('TriangleAlert', 34)}<span>You are at <b data-surrender-destruction></b> with <b data-surrender-stars></b>. ${b.practice ? 'Ending now records this practice result without spending your army.' : 'Ending now keeps that result and any loot already taken.'}</span></p><div class="confirm-actions">${button('close', 'Keep fighting', 'game-btn stone')}${button('end', `${icon('Flag', 18)} End battle`, 'game-btn red')}</div></div>`;
+    const v = surrenderView(this.model);
+    if (!v) return '';
+    const r = v.settlement;
+    const loot = v.loot.length
+      ? `<section class="surrender-section" aria-label="Raid loot"><h2>Raid loot</h2><table class="surrender-table"><thead><tr><th scope="col">Resource</th><th scope="col">Taken</th><th scope="col">Keep</th><th scope="col">Lost</th></tr></thead><tbody>${v.loot.map((row) => `<tr data-surrender-loot="${row.kind}"><th scope="row">${resource(row.kind)} <span>${GEM_TEXTS[row.kind]}</span></th><td data-surrender-taken>${n(row.taken)}</td><td class="surrender-positive" data-surrender-kept>${n(row.keep)}</td><td class="surrender-lost" data-surrender-lost>${n(row.lost)}</td></tr>`).join('')}</tbody></table><p data-surrender-loot-note>${v.lost ? 'Storage limits prevent some taken loot from being kept. Lost loot does not return to the target.' : 'Taken loot fits in your village storage. Loot left at the target remains available.'}</p></section>`
+      : `<section class="surrender-section"><h2>${v.mode === 'ladder' ? 'Trophies' : 'Practice rewards'}</h2>${v.mode === 'ladder' ? `<div class="surrender-trophy"><b data-surrender-trophy>${icon('Trophy', 19)} <span>${this.signedTrophies(r.trophies)}</span></b><span data-surrender-trophy-balance>${n(v.trophiesBefore)} → ${n(v.trophiesAfter)} trophies</span></div><p>No raid loot. Your score determines the trophy change.</p>` : '<p>No loot, trophies or Star Bonus progress from this practice.</p>'}</section>`;
+    return `<div class="modal-body surrender-body" data-surrender-mode="${v.mode}" role="region" aria-label="Current battle outcome" tabindex="0">
+      <section class="surrender-score"><div class="surrender-match"><small>${html(v.modeLabel)}</small><h2>${html(v.name)}</h2></div><div class="surrender-score-row"><div><strong data-surrender-outcome>${v.outcome}</strong><p class="confirm-line"><b data-surrender-destruction>${r.destruction}% destruction</b><span>·</span><b data-surrender-stars>${r.stars} ${r.stars === 1 ? 'star' : 'stars'}</b></p></div><div class="surrender-stars" role="img" aria-label="${starCountLabel(r.stars)}" data-surrender-star-display>${[0,1,2].map((i) => `<span class="${i < r.stars ? 'earned' : ''}">★</span>`).join('')}</div></div><small data-surrender-time>${this.surrenderTime(v)}</small></section>
+      ${loot}
+      ${v.best ? `<section class="surrender-section surrender-compact"><h2>Campaign record</h2><p data-surrender-best>Best stars: ${v.best.before} → ${v.best.after} of 3. A lower result never replaces your best.</p></section>` : ''}
+      <section class="surrender-section"><h2>Army</h2><p>${html(v.armyNote)}</p><table class="surrender-table surrender-army"><thead><tr><th scope="col">Units</th><th scope="col">At entry</th><th scope="col">In tray</th><th scope="col">Home now</th></tr></thead><tbody>${v.groups.map((g) => `<tr data-surrender-army="${g.kind}"><th scope="row">${g.label}</th><td data-surrender-carried>${n(g.carried)}</td><td data-surrender-retained>${n(g.retained)}</td><td class="surrender-positive" data-surrender-home>${n(g.home)}</td></tr>`).join('')}</tbody></table><p data-surrender-splits ${v.splitRetained ? '' : 'hidden'}>Recalled split units in tray: <b>${n(v.splitRetained)}</b>. These units are battle-only.</p></section>
+      ${v.bonus ? `<section class="surrender-section surrender-compact"><h2>Star Bonus</h2><p data-surrender-bonus>${html(this.surrenderBonus(v))}</p></section>` : ''}
+      <p class="surrender-warning" data-surrender-guide ${v.guideActive ? '' : 'hidden'}>Ending also closes the active practice guide.</p>
+      <p class="surrender-warning">${icon('Info', 16)} <span>This review does not pause combat. The outcome can change until you end the battle.</span></p>
+      </div><footer class="modal-footer confirm-actions surrender-actions">${button('close', 'Keep fighting', 'game-btn green', 'data-surrender-keep aria-description="Dismiss this review and continue combat"')}${button('end', `${icon('Flag', 18)} End battle`, 'game-btn red', 'aria-description="Finish this battle at the current result"')}</footer>`;
+  }
+  private patchSurrender() {
+    const view = this.surrenderBattle === this.model.battle ? surrenderView(this.model) : null;
+    const body = this.modalEl.querySelector<HTMLElement>('.surrender-body');
+    if (
+      !view ||
+      !body ||
+      body.dataset.surrenderMode !== view.mode ||
+      body.querySelector('.surrender-match h2')?.textContent !== view.name
+    ) {
+      const end = this.modalEl.querySelector<HTMLButtonElement>('[data-action="end"]');
+      if (end) end.disabled = true;
+      return false;
+    }
+    const r = view.settlement;
+    const patch = (selector: string, value: string) => setText(body.querySelector(selector), value);
+    patch('[data-surrender-destruction]', `${r.destruction}% destruction`);
+    patch('[data-surrender-stars]', `${r.stars} ${r.stars === 1 ? 'star' : 'stars'}`);
+    patch('[data-surrender-outcome]', view.outcome);
+    patch('[data-surrender-time]', this.surrenderTime(view));
+    const stars = body.querySelector<HTMLElement>('[data-surrender-star-display]');
+    if (stars?.getAttribute('aria-label') !== starCountLabel(r.stars)) {
+      stars?.setAttribute('aria-label', starCountLabel(r.stars));
+      stars?.querySelectorAll('span').forEach((el, i) => el.classList.toggle('earned', i < r.stars));
+    }
+    for (const row of view.loot) {
+      const item = body.querySelector(`[data-surrender-loot="${row.kind}"]`);
+      setText(item?.querySelector('[data-surrender-taken]'), n(row.taken));
+      setText(item?.querySelector('[data-surrender-kept]'), n(row.keep));
+      setText(item?.querySelector('[data-surrender-lost]'), n(row.lost));
+    }
+    patch('[data-surrender-loot-note]', view.lost ? 'Storage limits prevent some taken loot from being kept. Lost loot does not return to the target.' : 'Taken loot fits in your village storage. Loot left at the target remains available.');
+    patch('[data-surrender-trophy] span', this.signedTrophies(r.trophies));
+    patch('[data-surrender-trophy-balance]', `${n(view.trophiesBefore)} → ${n(view.trophiesAfter)} trophies`);
+    if (view.best) patch('[data-surrender-best]', `Best stars: ${view.best.before} → ${view.best.after} of 3. A lower result never replaces your best.`);
+    for (const row of view.groups) {
+      const item = body.querySelector(`[data-surrender-army="${row.kind}"]`);
+      setText(item?.querySelector('[data-surrender-carried]'), n(row.carried));
+      setText(item?.querySelector('[data-surrender-retained]'), n(row.retained));
+      setText(item?.querySelector('[data-surrender-home]'), n(row.home));
+    }
+    const splits = body.querySelector<HTMLElement>('[data-surrender-splits]');
+    if (splits) {
+      splits.hidden = !view.splitRetained;
+      setText(splits.querySelector('b'), n(view.splitRetained));
+    }
+    patch('[data-surrender-bonus]', this.surrenderBonus(view));
+    const guide = body.querySelector<HTMLElement>('[data-surrender-guide]');
+    if (guide) guide.hidden = !view.guideActive;
+    return true;
   }
   private xbowModeOptions(b: Building) {
     return `<div class="xbow-mode-options" role="group" aria-label="X-Bow targeting">${(
@@ -11668,8 +11771,6 @@ export class HUD {
       destructionValue: one('#destruction-value'),
       destructionFill: one('#destruction-fill'),
       battleStars: one('#battle-stars'),
-      surrenderDestruction: one('[data-surrender-destruction]'),
-      surrenderStars: one('[data-surrender-stars]'),
       loot,
       lootBars,
     };
@@ -11789,6 +11890,7 @@ export class HUD {
     }
     this.patchBattleScout();
     this.patchLiveBattle();
+    if (this.panel === 'surrender') this.patchSurrender();
     // Legacy King and per-hero upgrade timers in the roster panel.
     for (const el of refs.heroTimers) {
       const kind = el.dataset.heroTimer;
@@ -12186,10 +12288,6 @@ export class HUD {
       refs.battlePhase?.parentElement?.classList.toggle('prep', !b.started);
       setText(refs.battleTimer, battleClockValue(b));
       setText(refs.destructionValue, `${b.destruction}%`);
-      if (refs.surrenderDestruction) {
-        setText(refs.surrenderDestruction, `${b.destruction}% destruction`);
-        setText(refs.surrenderStars, `${b.stars} ${b.stars === 1 ? 'star' : 'stars'}`);
-      }
       const fill = refs.destructionFill;
       if (fill) {
         const next = fillScale(b.destruction);

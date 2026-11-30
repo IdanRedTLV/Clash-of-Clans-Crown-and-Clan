@@ -108,7 +108,12 @@ for (const viewport of [
     expect(await page.evaluate(() => window.__game.model.state.nativeCampaign)).toEqual(
       saved.inventory,
     );
-    await expect(page.locator('#battle-timer')).toHaveText('∞');
+    // A completed replay reports the recorded elapsed duration, unlike its untimed live raid.
+    const elapsed = await page.evaluate(() => Math.floor(window.__game.model.battle!.elapsed + 1e-9));
+    await expect(page.locator('.battle-clock')).toContainText('TIME ELAPSED');
+    await expect(page.locator('#battle-timer')).toHaveText(
+      `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`,
+    );
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );

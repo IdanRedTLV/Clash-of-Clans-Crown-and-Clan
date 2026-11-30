@@ -4,7 +4,6 @@ import { TROOPS, SPELLS, type SpellKind } from '../game/data';
 import type { DeployTroopKind } from '../game/recalled-split-troops';
 import { isSiege } from '../game/special-troops';
 import { timedBattle, type Battle, type GameModel, type Unit } from '../game/model';
-import { ladderTrophies } from '../game/ladder';
 import { HERO_SOURCE, type HeroKind } from '../game/native-hero-data';
 import { heroStatsFor, type NativeBattleHero } from '../game/native-heroes';
 import { pendingHeroRevive } from '../game/revive-targets';
@@ -18,6 +17,7 @@ export function battleLiveView(model: GameModel) {
   const b = model.battle;
   if (!b?.started || b.finished || model.replay) return null;
   const mode = battleModeInfo(b);
+  const settlement = model.battleSettlementQuote()!;
   const available = b.availableLoot ?? campaignStage(b.index, b.catalog);
   const loot =
     b.practice || b.ladder
@@ -25,25 +25,20 @@ export function battleLiveView(model: GameModel) {
       : campaignResourceKeys(available).map((kind) => {
           const total = campaignAmount(available, kind);
           const taken = campaignAmount(b.lootTaken ?? b.loot, kind);
-          // Mirrors the actual finishBattle settlement after the earlier entry-room cap.
-          const keep = Math.max(
-            0,
-            Math.min(campaignAmount(b.loot, kind), model.resourceCap(kind) - model.state[kind]),
-          );
+          const keep = campaignAmount(settlement, kind);
           return {
             kind,
             total,
             taken,
             remaining: Math.max(0, total - taken),
             keep,
-            lost: Math.max(0, taken - keep),
+            lost: campaignAmount(settlement.lostLoot ?? { gold: 0, elixir: 0 }, kind),
           };
         });
-  const ladderDelta = b.ladder
-    ? Math.max(0, model.state.trophies + ladderTrophies(b.ladder, b.stars)) - model.state.trophies
-    : undefined;
+  const ladderDelta = b.ladder ? settlement.trophies : undefined;
   return {
     ...mode,
+    settlement,
     loot,
     ladderDelta,
     elapsed: b.elapsed,

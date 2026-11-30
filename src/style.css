@@ -16151,3 +16151,234 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
     max-width: calc(100% - 6px);
   }
 }
+
+/* Surrender: live settlement review, with cancellation and confirmation always reachable. */
+.modal[data-panel='surrender'] {
+  width: min(580px, 100%);
+}
+.modal[data-panel='surrender'] .modal-header {
+  padding: 12px 18px;
+  align-items: center;
+}
+.modal[data-panel='surrender'] .modal-header h1 {
+  font-size: clamp(23px, 5vw, 30px);
+  margin: 2px 0 4px;
+}
+.modal[data-panel='surrender'] .close-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.surrender-body {
+  display: grid;
+  gap: 12px;
+  padding: 14px 18px;
+  min-height: 0;
+}
+.surrender-body [hidden] {
+  display: none !important;
+}
+.surrender-body :is(h2, p) {
+  margin: 0;
+}
+.surrender-score,
+.surrender-section {
+  padding: 11px 12px;
+  border: 1px solid #d5c6a3;
+  border-radius: 10px;
+  background: #fff9e8;
+  min-width: 0;
+}
+.surrender-score {
+  display: grid;
+  gap: 8px;
+  background: linear-gradient(#fffae8, #e9dfbd);
+}
+.surrender-match small {
+  color: #73613f;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .06em;
+}
+.surrender-match h2 {
+  font-size: 19px;
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+}
+.surrender-score-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.surrender-score-row strong {
+  font-size: 18px;
+  color: #493c25;
+}
+.surrender-score .confirm-line {
+  flex-wrap: wrap;
+  gap: 4px;
+  color: #50442c;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.surrender-score > small,
+.surrender-section p,
+.surrender-warning {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #65553b;
+}
+.surrender-stars {
+  display: flex;
+  font-size: 28px;
+  line-height: 1;
+  flex-shrink: 0;
+  letter-spacing: -2px;
+  color: #b0a48a;
+  text-shadow: 0 1px #fff;
+}
+.surrender-stars .earned {
+  color: #d18e21;
+  text-shadow: 0 1px #865818;
+}
+.surrender-section {
+  display: grid;
+  gap: 7px;
+}
+.surrender-section h2 {
+  font-size: 15px;
+}
+.surrender-table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.surrender-table :is(th, td) {
+  padding: 6px 3px;
+  text-align: right;
+  border-bottom: 1px solid #dfd4b9;
+  overflow-wrap: anywhere;
+}
+.surrender-table th:first-child {
+  width: 29%;
+  text-align: left;
+}
+.surrender-table thead th {
+  color: #73613f;
+  font-size: 10px;
+}
+.surrender-table tbody th {
+  font-weight: 700;
+}
+.surrender-table tbody th .resource-icon {
+  width: 15px;
+  height: 15px;
+  vertical-align: middle;
+}
+.surrender-table .surrender-positive {
+  color: #2b7138;
+  font-weight: 800;
+}
+.surrender-table .surrender-lost {
+  color: #a44b25;
+  font-weight: 800;
+}
+.surrender-trophy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.surrender-trophy b {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 20px;
+  color: #6d5019;
+}
+.surrender-warning {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #eee1bd;
+}
+.surrender-warning svg {
+  flex: none;
+}
+.modal[data-panel='surrender'] .surrender-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: stretch;
+  padding: 10px 18px;
+  margin: 0;
+  gap: 8px;
+}
+.surrender-actions > button {
+  min-height: 44px;
+  min-width: 44px;
+  white-space: normal;
+  font-size: 14px;
+}
+@media (max-width: 400px) {
+  .modal[data-panel='surrender'] .modal-header,
+  .surrender-body,
+  .modal[data-panel='surrender'] .surrender-actions {
+    padding-inline: 9px;
+  }
+  .surrender-score,
+  .surrender-section {
+    padding-inline: 8px;
+  }
+  .surrender-stars {
+    font-size: 25px;
+  }
+  .surrender-table {
+    font-size: 11px;
+  }
+  .surrender-actions > button {
+    padding-inline: 7px;
+    font-size: 13px;
+  }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .modal[data-panel='surrender'] .modal-header {
+    padding-block: 3px;
+  }
+  .modal[data-panel='surrender'] .modal-header h1 {
+    font-size: 23px;
+    margin: 0;
+  }
+  .modal[data-panel='surrender'] .modal-header small {
+    display: none;
+  }
+  .modal[data-panel='surrender'] .modal-header p {
+    font-size: 10px;
+    margin: 2px 0 0;
+  }
+  .surrender-body {
+    padding-block: 8px;
+  }
+  .modal[data-panel='surrender'] .surrender-actions {
+    padding-block: 5px;
+  }
+}
+
+@media (min-width: 520px) and (max-height: 420px) and (orientation: landscape) {
+  .surrender-body {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+    align-items: start;
+    gap: 8px;
+  }
+  .surrender-body > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+  .surrender-score-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

@@ -56,7 +56,7 @@ unverified native screen is described as an exact match.
 | 37 | Practice siege cargo | Complete |
 | 38 | Battle scouting HUD | Complete |
 | 39 | Live battle / deployment HUD | Complete |
-| 40 | Surrender confirmation | Pending |
+| 40 | Surrender confirmation | Complete |
 | 41 | Battle results | Pending |
 | 42 | Battle Log | Pending |
 | 43 | Replay transport | Pending |
@@ -2208,3 +2208,69 @@ this combat frame is authored and the production build was not rerun.
 Commit: `Refine live battle HUD, deployment cards and actionable hero state`.
 
 **Next:** 40 — Surrender confirmation.
+
+### 40 — Surrender confirmation
+
+The [campaign settlement rules](CAMPAIGN-RULES.md#surrender-review), retained
+campaign and supplied-army lesson data, and the existing REA web audit
+underpin this review. It covers the confirmed combat phase on Campaign,
+fan-made raids, provided-army lessons, own-village/cargo practice and
+Ladder, not the separate scouting withdrawal or replay transport.
+
+- End this battle? now presents the live opponent, mode, victory/defeat
+  or practice state, stars, whole-percent destruction, and elapsed or
+  remaining combat time. The raid loot table explicitly separates
+  resources taken, retained and lost; full and over-cap storages never
+  promise a payout. Ladder uses the actual capped trophy change, and
+  practice does not claim raid loot or trophy rewards. The campaign
+  record preserves the better score. Star Bonus progression, cooldown
+  and eligible automatic Ladder payment are separate from raid loot.
+- Army totals distinguish troops, sieges and spells at entry, in the
+  tray and in home stock. The text explains the prior deployment costs,
+  unchanged supplied/practice army and recalled battle-only split stock.
+  A guide notice explains that confirming closes the guide without
+  resetting it on dismissal.
+- All three controls are reviewed: Close, Keep fighting and End battle,
+  plus Escape and safe keyboard focus. Opening/dismissing the review
+  no longer clears the selected troop, spell, hero or map selection.
+  A live tick patches the quote in place without replacing the controls
+  or disrupting focus/scroll. An interrupted or expired confirmation
+  cannot settle a different attack, and an automatic result supersedes
+  the review. The actual payout uses the same pure model quote as the
+  preview and live HUD. Existing rewinds, recording and history retain
+  their settlement semantics.
+- The result review is scrollable with a fixed two-action footer; the
+  Close, Keep fighting and End battle targets remain at least 44 pixels
+  and the actions remain reachable on small phones and landscape screens.
+  Short landscape places the score beside the loot/stake so the decision
+  can be reviewed without first scrolling past the score.
+
+**Verified:** 217 states × six viewport sizes (1,302 before and 1,302 after
+presentations), 3,906 control observations in each pass. The 1,302
+undersized baseline Close controls were corrected. The final pass found
+no undersized, clipped, unreachable controls or horizontal body overflow.
+All 514 focused unit tests passed, including four storage conditions for
+every one of the 154 shipped stages, actual settlement, home-army rules,
+recalled split stock, trophy floor and bonus eligibility. Browser checks
+cover all 154 mounted reviews, actual close/keep/escape behavior, spell
+and hero retention, live updates without node replacement, automatic
+finish, stale End, supplied-army guide and local Ladder/Practice modes.
+All 15 distinct focused Chromium browser cases passed, including actual
+loaded-art touch, blur/hidden/resize interruption, finite loot and
+replayed results at three sizes, and the Ladder floor. The three
+campaign regressions passed on retry with a larger test timeout for the
+double art load and a corrected completed-replay clock assertion
+(elapsed time, not the live infinity clock). Strict and test
+typechecking, Markdown link validation and whitespace checks passed.
+
+Geometry captures are in `output/ui-page-iterations/40-surrender/`.
+As in earlier audits, frozen full-catalog fixtures do not wait for each
+late canvas to finish loading. Loaded combat captures are in
+`output/surrender-iteration-browser/`, `output/surrender-iteration-retest/`
+and `output/surrender-iteration-final/`. Exact original-client visual and
+full-text parity remain unverified; this review is authored. The production build
+was not rerun.
+
+Commit: `Refine Surrender review, live settlement and cancellation safety`.
+
+**Next:** 41 — Battle results.
