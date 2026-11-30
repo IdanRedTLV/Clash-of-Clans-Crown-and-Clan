@@ -57,7 +57,7 @@ unverified native screen is described as an exact match.
 | 38 | Battle scouting HUD | Complete |
 | 39 | Live battle / deployment HUD | Complete |
 | 40 | Surrender confirmation | Complete |
-| 41 | Battle results | Pending |
+| 41 | Battle results | Complete |
 | 42 | Battle Log | Pending |
 | 43 | Replay transport | Pending |
 | 44 | Saved layouts | Pending |
@@ -2274,3 +2274,75 @@ was not rerun.
 Commit: `Refine Surrender review, live settlement and cancellation safety`.
 
 **Next:** 41 — Battle results.
+
+### 41 — Battle results
+
+The [REA result findings](REA-FIDELITY-AUDIT.md#results-and-army-spell-details),
+retained campaign/lesson data, [finite-loot and settlement rules](CAMPAIGN-RULES.md#battle-result-receipt)
+and existing replay, league and experience models guide this screen.
+The result-specific original-client frames and action order remain
+unverified; the web's result receipt and responsive action arrangement
+are authored.
+
+- Every mode has its actual identity, opponent, victory/defeat or
+  practice title, three-star score, destruction and elapsed time.
+  Raid gold, elixir and Dark Elixir show the actual credits and storage
+  losses. Campaign best stars and remaining village inventory distinguish
+  new records, prior bests and depleted loot; campaign trophies do not
+  change. Local own-village/cargo practice has no reward or army cost;
+  provided-army lessons retain their own loot and progression rules.
+- Ladder displays the actual settled trophy balance and league change.
+  Town Hall experience and the banked Star Bonus are explicit. An
+  automatic Ladder payout includes its actual destination and every
+  credited and rejected resource/ore row, not a recalculation using
+  later wallet state. The receipt also lists net troop and siege use
+  after recalls, spells cast and deployed heroes/ability state.
+- Return to village, Watch replay, Prepare & attack again, Next ladder
+  match, both lesson retry routes and next Goblin scout are reviewed.
+  Replay belongs to this result's exact record and is available only
+  for compatible recordings; otherwise the reason is visible. The
+  existing retry, Army preparation and guide routes are retained.
+  An old pressed result action cannot operate on a replacement battle.
+  Result metadata is outside the battle object and save/replay schema;
+  the same result settles only once.
+- A responsive score-and-receipt layout separates scrollable details
+  from the fixed action footer, including four-action lesson/next-scout
+  cases. Short landscape shows score and reward side by side. Keyboard
+  focus starts at the outcome, reaches the scrollable receipt and
+  cycles through the current actions. Re-rendering the result preserves
+  scroll and focus and cannot leave credited values at zero after the
+  count-up animation.
+
+**Verified:** 261 states × eight viewport sizes (2,088 before and 2,088
+after presentations); 6,432 baseline and 6,352 final control observations.
+The 71 horizontally overflowing and 86 initially hidden-action baseline
+presentations were corrected; ten unavailable replay actions per size
+were replaced with an explanation. The final audit found no undersized,
+unreachable, hidden or clipped controls or summary overflow. An
+additional full-roster stress receipt showed all 75 troop/spell cards
+and four deployed hero rows at each of the eight sizes (600 card
+observations), without clipping or obscuring the fixed actions. All 766
+focused unit checks passed, including all 154 campaign results, exact
+settled rewards and Star Bonus deposits, immutable balances, six hero
+identities, replay identity and deterministic replay snapshot comparisons.
+
+Browser checks cover every mounted campaign result, exact payout and
+overflow, stable numbers and focus, stale result presses, Watch replay,
+all home/army/scout/guide/retry decisions and cargo preservation. The
+browser fixture freezes wall-clock collection while checking no duplicate
+settlement, independently of the save revision increment. Existing
+compact-scout and result-focus assertions now check actual nonoverlap and
+the newly keyboard-reachable receipt region. All 27 distinct focused
+Chromium cases passed, including the corrected older assertions on retry.
+Strict and test typechecking, Markdown links and whitespace checks passed.
+
+Geometry captures are in `output/ui-page-iterations/41-battle-results/`.
+The frozen high-volume fixture does not wait for every late canvas.
+Loaded combat captures are in `output/battle-result-iteration-regression/`
+and `output/battle-result-iteration-final/`. Exact original-client visual
+and full-text parity remain unverified. The production build was not
+rerun.
+
+Commit: `Refine Battle results, settled reward receipts and phase-safe actions`.
+
+**Next:** 42 — Battle Log.

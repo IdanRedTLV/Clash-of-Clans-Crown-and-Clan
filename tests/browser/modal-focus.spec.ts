@@ -183,6 +183,9 @@ for (const cursorOn of [false, true])
     const controls = dialog.getByRole('button');
     await controls.last().focus();
     await page.keyboard.press('Tab');
+    // The independently scrolling receipt is a keyboard-reachable region.
+    await expect(dialog.getByRole('region', { name: 'Battle result details' })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(controls.first()).toBeFocused();
     const home = dialog.getByRole('button', { name: 'Return to village', exact: true });
     await home.focus();

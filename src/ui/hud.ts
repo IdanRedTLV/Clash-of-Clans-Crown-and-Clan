@@ -66,6 +66,7 @@ import {
   heroRevivalPending,
 } from './battle-live-view';
 import { surrenderView } from './surrender-view';
+import { battleResultView, nextResultScout } from './battle-result-view';
 import { sweeperStats } from '../game/air-control-stats';
 import {
   nativeRow,
@@ -1204,6 +1205,7 @@ export class HUD {
   private deferredResultToast?: string;
   private toastFrame = 0;
   private resultShown = false;
+  private resultBattle?: Battle;
   private raf = false;
   private pressedActions = new Set<number>();
   /** Hold-to-repeat on Add and Remove: a short delay, then steady repeats until release. */
@@ -1867,7 +1869,7 @@ export class HUD {
   }
   private modalScrollBody() {
     return (
-      this.modalEl.querySelector('.troop-info-scroll') ?? this.modalEl.querySelector('.modal-body')
+      this.modalEl.querySelector('.troop-info-scroll') ?? this.modalEl.querySelector('.result-summary') ?? this.modalEl.querySelector('.modal-body')
     );
   }
   private capturePanel(panel: NonNullable<Panel>): PanelReturn {
@@ -2393,6 +2395,13 @@ export class HUD {
   private action(a: string) {
     const [verb, arg] = a.split(':');
     const m = this.model;
+    if (
+      this.actionSource?.closest('.result-modal') &&
+      (this.resultBattle !== m.battle || !m.battle?.finished || m.replay)
+    ) {
+      this.render();
+      return;
+    }
     switch (verb) {
       case 'blacksmith':
         this.show('blacksmith');
@@ -3487,6 +3496,7 @@ export class HUD {
         this.returnFromScout();
         break;
       case 'campaign-next': {
+        if (this.resultBattle !== m.battle) break;
         const next = this.nextGoblinScout();
         if (next === undefined) break;
         m.returnHome();
@@ -3728,6 +3738,8 @@ export class HUD {
         m.clearArmy();
         break;
       case 'replay':
+        if (m.battle?.finished && !m.replay &&
+            (this.resultBattle !== m.battle || battleResultView(m)?.replay.id !== Number(arg))) break;
         if (m.startReplay(Number(arg))) {
           this.replayLogReturn =
             this.panel === 'battle-log' ? this.captureBattleLogReturn() : undefined;
@@ -3888,10 +3900,10 @@ export class HUD {
       case 'raid-again-guided':
       case 'raid-again': {
         const battle = m.battle;
-        if (!battle?.finished || (verb === 'raid-again-guided' && !battle.fixedArmy)) break;
+        if (!battle?.finished || m.replay || this.resultBattle !== battle || (verb === 'raid-again-guided' && !battle.fixedArmy)) break;
         m.returnHome();
         // Practice levels supply their army again; the player's Last army stays at home.
-        if (!battle.practice && !battle.fixedArmy && !m.retrain()) {
+        if (!battle.practice && !battle.fixedArmy && (!m.retrain() || !m.armyReady)) {
           this.resultShown = false;
           this.showDrawer('army', false, {
             index: battle.index,
@@ -4919,6 +4931,10 @@ export class HUD {
     // An open sheet owns the bottom of the screen, so the bars beneath it step aside.
     this.root.classList.toggle('drawer-open', !!this.drawerPanel && !b);
     const result = b?.finished && !m.replay;
+    if (!result) {
+      this.resultBattle = undefined;
+      this.resultShown = false;
+    }
     // Drawers deliberately leave the map live; only real dialogs block it.
     this.scene.uiBlocked = !!this.panel || !!result;
     this.hudEl.inert = this.scene.uiBlocked;
@@ -4931,7 +4947,7 @@ export class HUD {
       const root = this.modalEl;
       const updatingOpenDialog =
         !!this.modalMarkup &&
-        (result ? this.resultShown : this.panel !== null && this.panel === this.lastPanel);
+        (result ? this.resultShown && this.resultBattle === b : this.panel !== null && this.panel === this.lastPanel);
       const patched =
         updatingOpenDialog &&
         !result &&
@@ -5016,9 +5032,11 @@ export class HUD {
       active?.matches('[data-action="hero-cancel-keep"], [data-action^="hero-cancel-confirm:"]')
     ) {
       this.focusHeroUpgrade(expiredHeroCancel);
-    } else if (focused && active && !active.isConnected && (this.panel || !this.scene.uiBlocked)) {
+    } else if (focused && active && !active.isConnected && (result || this.panel || !this.scene.uiBlocked)) {
       // The focused control (or text field, with its caret) was rebuilt: focus its replacement.
       restoreFocusMark(focused);
+      if (result && !this.modalEl.contains(document.activeElement))
+        this.modalEl.querySelector<HTMLElement>('#result-title')?.focus({ preventScroll: true });
       if (
         this.panel === 'merge-confirm' &&
         focused.action === 'merge-confirm' &&
@@ -5084,8 +5102,9 @@ export class HUD {
       target?.scrollIntoView({ block: 'nearest' });
       target?.focus({ preventScroll: true });
     }
-    if (result && !this.resultShown) {
+    if (result && (!this.resultShown || this.resultBattle !== b)) {
       this.resultShown = true;
+      this.resultBattle = b;
       // Keep home notifications out of the outcome and show the latest one on return.
       this.deferredResultToast ??= this.root.querySelector('#toast.show')?.textContent || undefined;
       this.toast('');
@@ -11655,52 +11674,40 @@ export class HUD {
     return `<div class="modal-body help-body"><div class="guide-hero"><img src="${asset('swordsman')}" alt="Your Barbarian guide"><div><h2>Good to see you, Chief!</h2><p>The builders are ready, the gold is flowing, and your troops are itching for an adventure. Let's make this village a kingdom.</p></div></div><div class="help-steps"><article><b>1</b><div><h3>Build and rearrange</h3><p>Open the Shop and drag a building straight onto the village. Use Edit mode to drag anything already built — with undo, redo and three saved layouts.</p></div></article><article><b>2</b><div><h3>Grow past the Town Hall</h3><p>Buildings have distinct Town Hall requirements. Open Progression from the Army drawer to see the level caps and unlocks for each tier. Collectors keep working while you're away, up to 8 hours.</p></div></article><article><b>3</b><div><h3>Raise an army. Raid the valley.</h3><p>Prepare troops and spells instantly for free, save Quick armies, then attack. Practice against your own village from Army or the campaign map, and review your attacks in the Battle log. Campaign attacks have no time limit or trophy changes. Ladder matches, this game's own stand-in for multiplayer, pit you against a native layout for trophies: 30 seconds to scout, three minutes to attack, no loot. Each village has a finite supply of loot; any loot beyond your storage capacity is lost. Practice gives you 30 seconds to scout and three minutes to attack. Balloons fly over walls; Archer Towers and Air Defenses can hit them. Send Giants first, Wall Breakers to open a breach, then Goblins to steal resources. Mortars cannot fire within 4 tiles; moving troops can dodge their shells. Wizard Towers splash one troop layer at a time. Buy hidden traps from the Shop, place them in likely approaches, and test them in Practice. Traps are armed again for each new attack.</p></div></article></div><div class="help-controls"><span>Drag <b>Move camera</b></span><span>Hold <b>Stream troops</b></span><span>Hold &amp; drag <b>Spread troops</b></span><span>Double-tap <b>Deploy five</b></span><span>Esc <b>Close / cancel</b></span><span>M <b>Map cursor · Enter acts</b></span><span>B <b>Building list</b></span></div>${button('tutorial', `Let's build ${icon('ArrowRight', 19)}`, 'game-btn green start-btn')}</div>`;
   }
   private nextGoblinScout() {
-    const b = this.model.battle;
-    if (!b?.finished || !b.result?.stars || b.practice || b.ladder || b.catalog !== 'goblin-v1')
-      return;
-    if (!NATIVE_CAMPAIGN[b.index] || !goblinMap(NATIVE_CAMPAIGN[b.index])) return;
-    const stars = this.model.state.nativeCampaign?.stars ?? [];
-    const next = NATIVE_CAMPAIGN.findIndex(
-      (stage, index) =>
-        goblinMap(stage) &&
-        !stage.alwaysUnlocked &&
-        stage.dependencies.includes(b.index + 1) &&
-        !stars[index] &&
-        this.model.campaignOpen(index) &&
-        !campaignPending(index),
-    );
-    return next < 0 ? undefined : next;
+    return nextResultScout(this.model);
   }
   private result() {
-    const b = this.model.battle!,
-      r = b.result!,
-      next = this.nextGoblinScout();
-    return `<div class="modal-backdrop result-backdrop"><section class="result-modal" role="dialog" aria-modal="true" aria-labelledby="result-title"><div class="result-summary"><div class="result-rays"></div><span class="result-eyebrow">BATTLE COMPLETE</span><h1 id="result-title" tabindex="-1">${b.practice ? 'Practice complete' : r.stars ? 'Victory!' : 'Defeat'}</h1><div class="result-stars" role="img" aria-label="${starCountLabel(r.stars)}">${[0, 1, 2].map((i) => `<span class="${i < r.stars ? 'earned' : ''}">★</span>`).join('')}</div><p>${r.destruction}% destruction <span>·</span> ${b.practice ? 'Your village' : campaignStage(b.index, b.catalog).name}</p>${
-      b.practice
-        ? '<p class="practice-result-note">Your village, troops and spells are unchanged.<br>Rearrange your defenses and try a different approach.</p>'
-        : b.ladder
-          ? ''
-          : `<div class="result-loot"><div>${coin}<b data-count="${r.gold}">0</b><small>Gold received</small></div><div>${elixir}<b data-count="${r.elixir}">0</b><small>Elixir received</small></div>${r.dark !== undefined ? `<div>${resource('dark')}<b data-count="${r.dark}">0</b><small>Dark Elixir received</small></div>` : ''}</div>${
-              r.lostLoot
-                ? `<p class="loot-overflow-note">Storages full: ${campaignResourceKeys(r.lostLoot)
-                    .filter((k) => campaignAmount(r.lostLoot!, k) > 0)
-                    .map(
-                      (k) =>
-                        `${n(campaignAmount(r.lostLoot!, k))} ${k === 'dark' ? 'Dark Elixir' : k}`,
-                    )
-                    .join(', ')} could not be stored.</p>`
-                : ''
-            }`
-    }${b.fixedArmy && r.stars === 3 ? `<p class="practice-result-note">${html(PRACTICE_TEXTS.repeatQuestion)}</p>` : ''}${b.ladder ? `<p class="ladder-result">${icon('Trophy', 20)} <b>${r.trophies > 0 ? '+' : ''}${r.trophies}</b> trophies · now ${n(this.model.state.trophies)} · ${this.model.league.name}</p>` : ''}</div><div class="result-actions">${this.model.state.raidLog?.[0]?.replay ? button(`replay:${this.model.state.raidLog[0].id}`, `${icon('Play', 18)} Watch replay`, 'game-btn stone') : ''}${button('raid-again', `${icon('RotateCcw', 18)} ${b.fixedArmy ? 'Attack without guide' : b.practice ? 'Practice again' : b.ladder ? 'Next ladder match' : 'Prepare & attack again'}`, 'game-btn blue')}${b.fixedArmy ? button('raid-again-guided', `${icon('Info', 18)} Guided attack`, 'game-btn stone') : ''}${next === undefined ? '' : button('campaign-next', `${icon('Map', 18)} Scout ${html(NATIVE_CAMPAIGN[next].name)}`, 'game-btn blue')}${button('home', `${icon('House', 22)} Return to village`, 'game-btn green')}</div><small class="result-note">${b.fixedArmy ? 'The level provides your army. Your troops and spells stay home. Loot does not replenish.' : b.practice ? 'Practice never consumes your army.' : b.ladder ? 'Undeployed troops return home. Ladder matches are this game’s own stand-in for multiplayer.' : 'Undeployed troops return home. Loot does not replenish.'}</small></section></div>`;
+    const v = battleResultView(this.model);
+    if (!v) return '';
+    const r = v.result;
+    const name = (kind: 'gold' | 'elixir' | 'dark') => GEM_TEXTS[kind];
+    const loot = v.loot.length
+      ? `<section class="result-reward-section" aria-label="Raid loot"><h2>Raid loot received</h2><div class="result-loot">${v.loot.map(row=>`<div data-result-loot="${row.kind}">${resource(row.kind)}<b data-count="${row.received}">${n(row.received)}</b><small>${name(row.kind)} received</small></div>`).join('')}</div>${v.lost ? `<p class="loot-overflow-note">Storages full: ${v.loot.filter(r=>r.lost).map(row=>`${n(row.lost)} ${row.kind === 'dark' ? 'Dark Elixir' : row.kind}`).join(', ')} could not be stored.</p>` : ''}</section>`
+      : v.ladder
+        ? `<section class="result-reward-section"><h2>Trophy result</h2><p class="ladder-result">${icon('Trophy', 20)} <b>${r.trophies > 0 ? '+' : ''}${r.trophies}</b> trophies · now ${n(v.ladder.after)} · ${html(v.ladder.afterLeague)}</p><p data-result-trophy-balance>${n(v.ladder.before)} → ${n(v.ladder.after)} trophies${v.ladder.beforeLeague === v.ladder.afterLeague ? '' : ` · ${html(v.ladder.beforeLeague)} → ${html(v.ladder.afterLeague)}`}</p><p>No raid loot. Any Star Bonus is listed separately.</p></section>`
+        : `<p class="practice-result-note">Your village, troops and spells are unchanged. No raid loot or trophies are awarded.</p>`;
+    const campaign = v.campaign ? `<section class="result-reward-section result-campaign-record"><h2>Campaign record</h2><p data-result-best>Best stars: ${v.campaign.bestBefore} → ${v.campaign.bestAfter} of 3</p><p class="result-remaining" aria-label="Loot remaining at target">${campaignResourceKeys(v.campaign.remaining).map(k=>`<span>${resource(k)} <b data-result-remaining="${k}">${n(campaignAmount(v.campaign!.remaining,k))}</b> ${name(k)}</span>`).join('')}</p><p>${campaignResourceKeys(v.campaign.remaining).some(k=>campaignAmount(v.campaign!.remaining,k)>0) ? 'Remaining loot stays available for another raid.' : 'No loot remains. The village stays attackable.'} Campaign attacks do not change trophies.</p></section>` : '';
+    const bonus = v.bonus ? `<section class="result-reward-section result-bonus" aria-label="Star Bonus receipt"><h2>${icon('Star',17)} Star Bonus${v.bonus.payout ? ' collected' : ''}</h2><p data-result-bonus-stars>${v.bonus.before} + ${v.bonus.earned} stars${v.bonus.payout ? ` − ${v.bonus.required} used` : ''} = <b>${v.bonus.after} banked</b></p>${v.bonus.payout ? `<p>Resources sent to ${v.bonus.payout.destination === 'treasury' ? 'the Treasury' : 'village storages'}; ore credited separately.</p><table class="result-bonus-table"><thead><tr><th scope="col">Reward</th><th scope="col">Received</th><th scope="col">Lost</th></tr></thead><tbody>${v.bonus.rows.map(row=>`<tr data-result-bonus="${row.kind}"><th scope="row">${row.kind === 'gold' || row.kind === 'elixir' || row.kind === 'dark' ? resource(row.kind) : gearImage(row.kind)} ${html(row.name)}</th><td data-result-bonus-received>${n(row.received)}</td><td data-result-bonus-lost>${n(row.lost)}</td></tr>`).join('')}</tbody></table>` : ''}<p>${v.bonus.cooldownAtEnd ? `Cooldown at settlement: ${time(v.bonus.cooldownAtEnd)}.` : v.bonus.after >= v.bonus.required ? 'Ready to collect at home.' : `${Math.max(0,v.bonus.required-v.bonus.after)} more stars for the next bonus.`}</p></section>` : '';
+    const u = v.usage;
+    const usage = `<section class="result-reward-section result-army-use"><h2>Army used</h2><p data-result-usage>${n(u.troops)} ${u.troops === 1 ? 'troop' : 'troops'} · ${n(u.siege)} ${u.siege === 1 ? 'siege machine' : 'siege machines'} · ${n(u.spellCount)} ${u.spellCount === 1 ? 'spell' : 'spells'}</p>${u.troops || u.siege || u.spellCount ? this.composition(u.army, u.spells) : ''}${u.heroes.length ? `<ul class="result-hero-use">${u.heroes.map(h=>`<li>${html(HERO_SOURCE[h.kind])} · Level ${h.level} · ${h.abilityUsed ? 'Ability used' : 'Ability unused'}</li>`).join('')}</ul>` : ''}<p>Net troops and siege machines after recalls, plus spells cast. ${html(u.note)}</p></section>`;
+    const actions = [
+      ...(v.replay.id === null ? [] : [button(`replay:${v.replay.id}`, `${icon('Play',18)} Watch replay`, 'game-btn stone', 'aria-description="Watch this recorded attack without spending your army"')]),
+      button('raid-again', `${icon('RotateCcw',18)} ${v.repeatLabel}`, 'game-btn blue', `aria-description="${html(v.rematchNote)}"`),
+      ...(v.guided ? [button('raid-again-guided', `${icon('Info',18)} Guided attack`, 'game-btn stone','aria-description="Repeat the supplied-army lesson with deployment guidance"')] : []),
+      ...(v.next === undefined ? [] : [button('campaign-next', `${icon('Map',18)} Scout ${html(NATIVE_CAMPAIGN[v.next].name)}`, 'game-btn blue', 'aria-description="Review the next accessible village before attacking"')]),
+      button('home', `${icon('House',22)} Return to village`, 'game-btn green', 'aria-description="Return home with the settled result"'),
+    ];
+    return `<div class="modal-backdrop result-backdrop"><section class="result-modal" role="dialog" aria-modal="true" aria-labelledby="result-title" data-result-mode="${v.mode}" data-result-record="${v.recordId ?? ''}"><div class="result-summary" id="result-details" role="region" aria-label="Battle result details" tabindex="0"><header class="result-heading"><div class="result-rays"></div><span class="result-eyebrow">BATTLE COMPLETE · ${html(v.modeLabel)}</span><h1 id="result-title" tabindex="-1">${v.title}</h1><div class="result-stars" role="img" aria-label="${starCountLabel(r.stars)}">${[0,1,2].map(i=>`<span class="${i < r.stars ? 'earned' : ''}">★</span>`).join('')}</div><p class="result-opponent"><b>${r.destruction}% destruction</b><span> · </span>${html(v.name)}</p><p class="result-time">Elapsed ${clock(v.duration)}</p></header><div class="result-settlement">${loot}${campaign}${v.xp ? `<p class="result-xp" data-result-xp>${icon('Zap',15)} +${n(v.xp)} XP · Town Hall destroyed</p>` : ''}${bonus}${usage}${v.guided && r.stars===3 ? `<p class="practice-result-note">${html(PRACTICE_TEXTS.repeatQuestion)}</p>` : ''}<p class="result-note">${html(v.rematchNote)}${v.loot.length ? ' Loot does not replenish.' : ''}</p>${v.replay.reason ? `<p class="result-replay-unavailable" data-result-replay-reason>${icon('Info',15)} <span>${html(v.replay.reason)}</span></p>` : ''}</div></div><footer class="result-actions" style="--result-action-count:${actions.length}">${actions.join('')}</footer></section></div>`;
   }
-  /** Runs the result screen's loot numbers up from zero, once. */
+  /** Runs this result screen's loot numbers up once; exact values survive later renders. */
   private countUp() {
-    for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-count]'))) {
+    for (const el of Array.from(this.modalEl.querySelectorAll<HTMLElement>('.result-modal [data-count]'))) {
       const target = Number(el.dataset.count);
       if (!Number.isFinite(target) || this.model.reducedMotion) {
         el.textContent = n(target || 0);
         continue;
       }
+      el.textContent = '0';
       const started = performance.now();
       const step = () => {
         if (!el.isConnected) return;

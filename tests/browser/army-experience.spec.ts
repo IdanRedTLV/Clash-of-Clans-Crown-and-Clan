@@ -202,7 +202,13 @@ test('mobile presets and practice results remain usable without overflow', async
   await page.screenshot({ path: 'output/playtest/practice-mobile.png' });
   const enemy = await page.locator('.battle-enemy').boundingBox();
   const timer = await page.locator('.battle-clock').boundingBox();
-  expect(timer!.y).toBeGreaterThanOrEqual(enemy!.y + enemy!.height);
+  // Compact scout panels may sit beside each other; they must not overlap.
+  expect(
+    timer!.x >= enemy!.x + enemy!.width - 1 ||
+      enemy!.x >= timer!.x + timer!.width - 1 ||
+      timer!.y >= enemy!.y + enemy!.height - 1 ||
+      enemy!.y >= timer!.y + timer!.height - 1,
+  ).toBe(true);
   await page.evaluate(() => window.__game.model.finishBattle());
   await expect(page.locator('#result-title')).toHaveText('Practice complete');
   await page.waitForTimeout(300);

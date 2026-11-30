@@ -272,3 +272,26 @@ an old End battle action cannot settle a different encounter. The result
 is recorded exactly once by the existing battle settlement path. The
 responsive footer keeps both decisions reachable while the detail body
 scrolls. Presentation and wording are local choices.
+
+### Battle result receipt
+
+The [Battle results audit](UI-PAGE-ITERATIONS.md#41--battle-results)
+uses the settled battle result and a read-only local receipt from the actual
+settlement. Mode, opponent, score, elapsed duration, retained/lost raid
+loot, saved campaign stars, remaining inventory and Town Hall XP are
+explicit. The actual net troop/siege deployments, cast spells and deployed
+heroes with ability use are listed separately from the home-army cost. Ladder reports the actual clamped trophy balance and league,
+with the auto-collected Star Bonus separately identifying the actual
+Treasury or village/ore credits and storage losses. Practice distinguishes
+supplied armies from local own-village or cargo practice.
+
+Receipt metadata is kept outside the deterministic battle object and
+persisted record/replay schema. The current result's Replay action
+identifies exactly its own compatible recording, or explains why a
+recording is absent. Re-rendering a receipt never re-awards the result
+or resets already-counted loot to zero. Repeat, guided repeat, Next
+Ladder match, next accessible Goblin scout, and Return to village follow
+the existing routes and recheck the exact current result at dispatch.
+The detail region scrolls independently of the responsive action footer;
+the result title and controls remain keyboard accessible. Presentation
+and wording are authored, not a captured original-client screen.

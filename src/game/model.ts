@@ -659,6 +659,16 @@ export interface BattleResult {
   stars: number;
   destruction: number;
 }
+/** Local result-screen receipt. The replay's numeric result and saved record schema stay independent. */
+export interface BattleReceipt {
+  recordId: number;
+  at: number;
+  trophiesBefore: number;
+  trophiesAfter: number;
+  xp: number;
+  campaign?: { bestBefore: number; bestAfter: number; remaining: CampaignResources };
+  bonus?: { before: number; earned: number; after: number; readyAt: number; deposit?: StarBonusDeposit };
+}
 export interface RaidRecord {
   catalog?: CampaignCatalog;
   id: number;
@@ -1621,6 +1631,11 @@ export class GameModel {
   private recording: ReplayData | null = null;
   private recordingLimitReached = false;
   private recordBattles = true;
+  /** Keep display receipts outside the deterministic combat object and persisted saves. */
+  private battleReceipts = new WeakMap<Battle, BattleReceipt>();
+  get battleReceipt() {
+    return this.battle ? this.battleReceipts.get(this.battle) : undefined;
+  }
   private replayRunner: GameModel | null = null;
   private replayData: ReplayData | null = null;
   private replayStep = 0;
@@ -5065,8 +5080,8 @@ export class GameModel {
     this.changed();
     return taken;
   }
-  private bankStarBonus() {
-    const { taken, destination } = this.starBonusDeposit;
+  private bankStarBonus(deposit: StarBonusDeposit = this.starBonusDeposit) {
+    const { taken, destination } = deposit;
     const bonus = (this.state.starBonus ??= emptyStarBonus());
     const castle = destination === 'treasury';
     if (castle) {
@@ -8713,6 +8728,11 @@ export class GameModel {
       this.changed();
       return;
     }
+    const trophiesBefore = this.state.trophies,
+      bonusBefore = this.starBonus.stars;
+    let campaign: BattleReceipt['campaign'],
+      deposit: StarBonusDeposit | undefined,
+      xp = 0;
     if (!b.practice && !b.fixedArmy) {
       this.state.lastArmy = { ...b.carriedArmy };
       this.state.lastSpells = { ...b.carried };
@@ -8731,7 +8751,13 @@ export class GameModel {
       for (const k of campaignResourceKeys(b.loot))
         remaining[k] = Math.max(0, (remaining[k] ?? 0) - (b.lootTaken?.[k] ?? 0));
       const stars = b.catalog === 'goblin-v1' ? this.state.nativeCampaign!.stars : this.state.stars;
-      stars[b.index] = Math.max(stars[b.index] ?? 0, b.stars);
+      const bestBefore = stars[b.index] ?? 0;
+      stars[b.index] = Math.max(bestBefore, b.stars);
+      campaign = {
+        bestBefore,
+        bestAfter: stars[b.index],
+        remaining: campaignResources(remaining, campaignResourceKeys(b.loot).includes('dark')),
+      };
     }
     if (!b.practice) {
       this.state.stats.raids++;
@@ -8741,7 +8767,10 @@ export class GameModel {
       ).length;
       // The original pays experience for the Town Hall alone: one point per level destroyed.
       const hall = b.buildings.find((v) => v.kind === 'townhall' && v.hp <= 0);
-      if (hall) this.gainXp(hall.level);
+      if (hall) {
+        xp = hall.level;
+        this.gainXp(xp);
+      }
       this.countAchievements('loot', (a) => b.lootTaken?.[LOOT_RESOURCES[a.data!]] ?? 0);
       // Ladder matches stand in for the original's multiplayer battles.
       if (b.ladder) {
@@ -8766,7 +8795,10 @@ export class GameModel {
         const bonus = (this.state.starBonus ??= emptyStarBonus());
         bonus.stars += b.stars;
         // A completed ladder bonus pays out with the battle result.
-        if (b.ladder && this.starBonusReady) this.bankStarBonus();
+        if (b.ladder && this.starBonusReady) {
+          deposit = this.starBonusDeposit;
+          this.bankStarBonus(deposit);
+        }
       }
     }
     b.result = quote;
@@ -8775,9 +8807,29 @@ export class GameModel {
     for (const k of TROOP_KEYS) deployed[k] = b.carriedArmy[k] - b.remaining[k];
     for (const k of SPELL_KEYS) spells[k] = b.carried[k] - b.spells[k];
     if (!b.practice) this.starterBattle(b, deployed, spells);
+    const recordId = this.state.nextId++;
+    this.battleReceipts.set(b, {
+      recordId,
+      at: this.clock,
+      trophiesBefore,
+      trophiesAfter: this.state.trophies,
+      xp,
+      ...(campaign ? { campaign } : {}),
+      ...(!b.practice
+        ? {
+            bonus: {
+              before: bonusBefore,
+              earned: b.stars,
+              after: this.starBonus.stars,
+              readyAt: this.starBonus.readyAt,
+              ...(deposit ? { deposit } : {}),
+            },
+          }
+        : {}),
+    });
     this.state.raidLog = [
       {
-        id: this.state.nextId++,
+        id: recordId,
         at: this.clock,
         ...(b.catalog ? { catalog: b.catalog } : {}),
         index: b.index,
