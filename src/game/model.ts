@@ -1641,6 +1641,10 @@ export class GameModel {
   }
   private replayRunner: GameModel | null = null;
   private replayData: ReplayData | null = null;
+  private replayFirstActionTime: number | null = null;
+  get replayFirstDeploymentTime() {
+    return this.replayData ? this.replayFirstActionTime : null;
+  }
   private replayStep = 0;
   private replayAction = 0;
   private replayBudget = 0;
@@ -9020,6 +9024,12 @@ export class GameModel {
     this.editing = false;
     this.recording = null;
     this.replayData = structuredClone(data);
+    const firstDeployment = data.actions.find(a =>
+      a.type === 'troop' || a.type === 'recalled-troop' || a.type === 'hero' || a.type === 'spell',
+    );
+    this.replayFirstActionTime = firstDeployment
+      ? data.steps.slice(0, firstDeployment.step).reduce((n, dt) => n + dt, 0)
+      : null;
     this.replay = {
       recordId,
       paused: false,
@@ -9069,7 +9079,10 @@ export class GameModel {
   }
   restartReplay() {
     if (!this.replayData || !this.replay) return false;
-    return this.openReplay(this.replayData, this.replay.recordId);
+    const { recordId, speed } = this.replay;
+    if (!this.openReplay(this.replayData, recordId)) return false;
+    if (speed !== 1) this.setReplaySpeed(speed);
+    return true;
   }
   /** Jump-opened wall ids as of the last tick, per battle (see the jump version below). */
   private jumpWallsSeen = new WeakMap<object, Set<number>>();
@@ -9160,16 +9173,9 @@ export class GameModel {
     }
   }
   skipReplayScouting() {
-    const data = this.replayData;
-    if (!this.replay || !data) return;
-    const first = data.actions.find(
-      (a) => a.type === 'troop' || a.type === 'hero' || a.type === 'spell',
-    );
-    this.seekReplay(
-      first
-        ? data.steps.slice(0, first.step).reduce((n, dt) => n + dt, 0)
-        : Math.min(PREP_SECONDS, this.replay.duration),
-    );
+    const time = this.replayFirstDeploymentTime;
+    if (!this.replay || time === null) return false;
+    return this.seekReplay(time);
   }
   pauseReplayForScrub() {
     if (!this.replay) return;

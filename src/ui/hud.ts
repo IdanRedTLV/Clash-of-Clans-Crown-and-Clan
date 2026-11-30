@@ -68,6 +68,7 @@ import {
 import { surrenderView } from './surrender-view';
 import { battleResultView, nextResultScout } from './battle-result-view';
 import { battleLogView, battleLogRow, recordedCargoDraft } from './battle-log-view';
+import { replayTransportView, type ReplayArtState } from './replay-transport-view';
 import { sweeperStats } from '../game/air-control-stats';
 import {
   nativeRow,
@@ -1091,9 +1092,6 @@ type LiveRefs = {
   contextJob: HTMLProgressElement | null;
   contextCollect: HTMLButtonElement | null;
   queue: HTMLElement | null;
-  replayStatus: HTMLElement | null;
-  replayTime: HTMLElement | null;
-  replayProgress: HTMLInputElement | null;
   battleTimer: HTMLElement | null;
   battlePhase: HTMLElement | null;
   destructionValue: HTMLElement | null;
@@ -1253,6 +1251,7 @@ export class HUD {
   private modalMarkup = '';
   private hudMarkup = '';
   private hudBattle: Battle | null = null;
+  private hudReplay: GameModel['replay'] = null;
   private contextMarkup = '';
   private lastPanel: Panel = null;
   private lastDrawer: Drawer = null;
@@ -1280,6 +1279,8 @@ export class HUD {
   private anchorFloor = 150;
   private anchorBottom = 0;
   private replayScrubPointer: number | null = null;
+  private replayScrubSession: GameModel['replay'] = null;
+  private replayRangeCancelled = false;
   /** When the replay slider last reported an input; the live clock leaves it alone briefly. */
   private replayInputAt = -Infinity;
   private rafId = 0;
@@ -1362,10 +1363,13 @@ export class HUD {
           this.startRepeat(repeat, e.pointerId);
         if (
           target.id === 'replay-progress' &&
+          !target.matches(':disabled') &&
           this.model.replay &&
           this.replayScrubPointer === null
         ) {
           this.replayScrubPointer = e.pointerId;
+          this.replayScrubSession = this.model.replay;
+          this.replayRangeCancelled = false;
           this.model.pauseReplayForScrub();
         }
         const card = target.closest<HTMLElement>('[data-drag]');
@@ -1379,13 +1383,28 @@ export class HUD {
     const finishScrub = (event?: PointerEvent) => {
       if (this.replayScrubPointer === null || (event && event.pointerId !== this.replayScrubPointer))
         return;
-      this.replayScrubPointer = null;
-      const commit = scrubChanged && event?.type === 'pointerup';
-      scrubChanged = false;
-      if (commit) {
-        const progress = this.hudEl.querySelector<HTMLInputElement>('#replay-progress');
-        if (progress) this.model.seekReplay(Number(progress.value));
+      const commit = scrubChanged && event?.type === 'pointerup' &&
+        this.replayScrubSession === this.model.replay;
+      const progress = this.hudEl.querySelector<HTMLInputElement>('#replay-progress');
+      if (!commit && event?.type !== 'pointerup') {
+        this.replayRangeCancelled = true;
+        if (progress) {
+          // Detach while the old pointer identity is still active. Native change
+          // events fired during or after detachment cannot commit the cancelled drag.
+          const focused = document.activeElement === progress;
+          const replacement = progress.cloneNode(true) as HTMLInputElement;
+          progress.replaceWith(replacement);
+          if (focused) replacement.focus({ preventScroll: true });
+          this.liveRefs = null;
+        }
       }
+      this.replayScrubPointer = null;
+      this.replayScrubSession = null;
+      scrubChanged = false;
+      if (commit && progress) {
+        this.model.pauseReplayForScrub();
+        this.model.seekReplay(Number(progress.value));
+      } else this.replayInputAt = -Infinity;
       this.scheduleRender();
     };
     document.addEventListener('pointerup', finishScrub, { signal });
@@ -1419,17 +1438,6 @@ export class HUD {
       'resize',
       () => {
         const scrubbing = this.replayScrubPointer !== null;
-        if (scrubbing) {
-          const progress = this.hudEl.querySelector<HTMLInputElement>('#replay-progress');
-          if (progress) {
-            // Detach the old range so its native drag cannot commit after it moves.
-            const focused = document.activeElement === progress;
-            const replacement = progress.cloneNode(true) as HTMLInputElement;
-            progress.replaceWith(replacement);
-            if (focused) replacement.focus({ preventScroll: true });
-            this.liveRefs = null;
-          }
-        }
         // A touch released after reflow can still deliver a click to its original control.
         cancelActions();
         if (scrubbing) {
@@ -1488,9 +1496,18 @@ export class HUD {
         if (t.id === 'import-file' && t.files?.[0]) void this.import(t.files[0]);
         if (t.id === 'import-replay-file' && t.files?.[0]) void this.importReplay(t.files[0]);
         if (t.id === 'replay-progress') {
+          if (!this.model.replay || this.hudReplay !== this.model.replay ||
+              t !== this.hudEl.querySelector('#replay-progress') || this.replayRangeCancelled) {
+            this.replayInputAt = -Infinity;
+            this.patchReplayUI();
+            return;
+          }
           // Mobile range controls can emit change while a finger is still down.
           if (this.replayScrubPointer !== null) scrubChanged = true;
-          else this.model.seekReplay(Number(t.value));
+          else {
+            this.model.pauseReplayForScrub();
+            this.model.seekReplay(Number(t.value));
+          }
         }
         if (t.id === 'effects-volume' || t.id === 'music-volume') this.model.changed();
       },
@@ -1539,15 +1556,22 @@ export class HUD {
           this.patchAlchemy();
         }
         if (t.id === 'replay-progress' && this.model.replay) {
+          if (this.hudReplay !== this.model.replay ||
+              t !== this.hudEl.querySelector('#replay-progress') || this.replayRangeCancelled) {
+            this.replayInputAt = -Infinity;
+            this.patchReplayUI();
+            return;
+          }
           // Keep the slider mounted while the pointer or keyboard changes its value.
-          this.model.replay.paused = true;
+          this.model.pauseReplayForScrub();
+          if (this.replayScrubPointer !== null) scrubChanged = true;
           this.replayInputAt = performance.now();
           const time = document.querySelector('#replay-time');
           if (time)
             time.textContent = `${clock(Number(t.value))} / ${clock(this.model.replay.duration)}`;
-          t.setAttribute('aria-valuetext', clock(Number(t.value)));
+          t.setAttribute('aria-valuetext', `${clock(Number(t.value))} of ${clock(this.model.replay.duration)}`);
           const status = document.querySelector('.replay-status strong');
-          if (status) status.textContent = this.replayStatusText();
+          if (status) status.textContent = this.replayView()?.status ?? '';
         }
         if (t.id.startsWith('preset-name-')) {
           const slot = Number(t.id.slice('preset-name-'.length));
@@ -2413,6 +2437,10 @@ export class HUD {
       this.actionSource?.closest('.result-modal') &&
       (this.resultBattle !== m.battle || !m.battle?.finished || m.replay)
     ) {
+      this.render();
+      return;
+    }
+    if (this.actionSource?.closest('.replay-controls') && (!m.replay || this.hudReplay !== m.replay)) {
       this.render();
       return;
     }
@@ -3803,9 +3831,13 @@ export class HUD {
           );
         }
         break;
-      case 'replay-pause':
-        m.toggleReplay();
+      case 'replay-pause': {
+        const view = this.replayView();
+        const intent = this.actionSource?.dataset.replayIntent;
+        if (view?.canPlay && (!intent || intent === view.playbackAction)) m.toggleReplay();
+        else this.scheduleRender();
         break;
+      }
       case 'scout-inspect':
         if (!m.clearScoutingSelection()) break;
         this.scene.interruptDeploymentInput();
@@ -3818,13 +3850,16 @@ export class HUD {
         m.setReplaySpeed(Number(arg));
         break;
       case 'replay-restart':
-        m.restartReplay();
+        if (this.replayView()?.canRestart) m.restartReplay();
         break;
-      case 'replay-jump':
-        if (m.replay) m.seekReplay(m.replay.time + Number(arg));
+      case 'replay-jump': {
+        const view = this.replayView();
+        if (view && ((arg === '-10' && view.canBack) || (arg === '10' && view.canForward)))
+          m.seekReplay(view.time + Number(arg));
         break;
+      }
       case 'replay-skip':
-        m.skipReplayScouting();
+        if (this.replayView()?.canFirst) m.skipReplayScouting();
         break;
       case 'replay-export': {
         try {
@@ -3841,6 +3876,7 @@ export class HUD {
           document.querySelector<HTMLInputElement>('#import-replay-file')!.click();
         break;
       case 'replay-exit': {
+        if (!m.replay) break;
         const raid = m.goblinRaid;
         const recordId = m.replay?.recordId;
         const previous = this.replayLogReturn;
@@ -3859,10 +3895,13 @@ export class HUD {
             const watch = this.modalEl.querySelector<HTMLElement>(
               `[data-action="replay:${recordId}"]`,
             );
-            if (watch) {
+            const target = watch ?? this.modalEl.querySelector<HTMLElement>(`#raid-title-${recordId}`) ??
+              this.modalEl.querySelector<HTMLElement>('#battle-log-heading');
+            if (target) {
               this.focusBefore = focusMark(this.hudEl.querySelector('[data-action="battle-log"]'));
-              watch.scrollIntoView({ block: 'nearest' });
-              watch.focus({ preventScroll: true });
+              // Returning from a result has no prior scroll to preserve: center the record action.
+              target.scrollIntoView({ block: 'center', inline: 'nearest' });
+              target.focus({ preventScroll: true });
             }
           }
         }
@@ -4719,6 +4758,9 @@ export class HUD {
   }
   private keydown(e: KeyboardEvent) {
     if (this.root.inert) return;
+    if (e.target instanceof HTMLInputElement && e.target.id === 'replay-progress' &&
+        ['Home','End','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','PageUp','PageDown'].includes(e.key))
+      this.replayRangeCancelled = false;
     if (
       !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
       e.target instanceof HTMLElement && e.target.matches('[role="tab"]') &&
@@ -4850,7 +4892,7 @@ export class HUD {
     // Space activates a focused control (Restart, Back, speed); otherwise it pauses the replay.
     if (this.model.replay && e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
-      this.model.toggleReplay();
+      this.action('replay-pause');
       return;
     }
     if (this.model.battle && !this.model.replay) {
@@ -4932,15 +4974,26 @@ export class HUD {
     if (expiredHeroCancel) this.heroCancelConfirm = null;
     let rebuilt = false;
     const hudMarkup = b ? this.battleHUD() : this.homeHUD();
-    if (hudMarkup !== this.hudMarkup) {
-      this.hudEl.innerHTML = hudMarkup;
+    const replayOrigin = m.replay ? (m.goblinRaid ? 'opening' : m.replay.recordId === null ? 'shared' : 'local') : '';
+    const retainReplay = !!m.replay && this.hudReplay === m.replay &&
+      this.hudEl.querySelector<HTMLElement>('.battle-replay-top')?.dataset.replayOrigin === replayOrigin &&
+      !!this.hudEl.querySelector('.replay-controls');
+    if (hudMarkup !== this.hudMarkup || (!!m.replay && !retainReplay)) {
+      if (!retainReplay) {
+        this.hudEl.innerHTML = hudMarkup;
+        // The wallet may grow a new resource row without changing the selected card.
+        this.anchorCard = null;
+        rebuilt = true;
+        this.syncLoops(this.hudEl);
+      }
       this.hudMarkup = hudMarkup;
-      // The wallet may grow a new resource row without changing the selected card.
-      this.anchorCard = null;
-      rebuilt = true;
-      this.syncLoops(this.hudEl);
     }
     this.hudBattle = b;
+    if (this.hudReplay !== m.replay) {
+      this.replayRangeCancelled = false;
+      this.replayInputAt = -Infinity;
+    }
+    this.hudReplay = m.replay;
     const contextMarkup = this.context();
     if (contextMarkup !== this.contextMarkup) {
       const oldCard = this.contextEl.querySelector<HTMLElement>('.building-context[data-anchor]');
@@ -6868,6 +6921,8 @@ export class HUD {
   }
   // ----------------------------------------------------------------- battle
   private battleHUD() {
+    const replay = this.replayView();
+    if (replay) return this.replayHUD(replay);
     const m = this.model,
       b = m.battle!,
       v = b.practice
@@ -6947,7 +7002,7 @@ export class HUD {
     return `${clockedHeader}
   ${
     m.replay
-      ? this.replayControls()
+      ? ''
       : `<div class="battle-bottom"><button id="battle-exit" class="game-btn ${scout ? 'stone' : 'red'} end-battle" data-action="${b.started ? 'surrender' : 'home'}"${scout ? ` aria-description="${html(scout.exitNote)}"` : live ? ' aria-description="Review the current attack before ending it"' : ''}>${icon(scout ? 'House' : 'Flag', 23)} ${b.started ? 'Surrender' : 'Return home'}</button>${button('battle-speed', `${icon('FastForward', 20)} ${scout ? `<span class="scout-speed-content"><b>${m.battleSpeed}×</b><small>Battle</small></span>` : `<b>${m.battleSpeed}×</b>`}`, `game-btn ${m.battleSpeed > 1 ? 'green' : 'stone'} battle-speed`, `aria-label="Battle speed ${m.battleSpeed}×, tap to change"${scout ? ` aria-description="${html(scout.speedNote)}" title="${html(scout.speedNote)}"` : live ? ' aria-description="Change combat speed between 1×, 2× and 4×"' : ''}`)}<div class="deploy-tray"><div class="deploy-label" role="status">${this.deployHint()}</div><div class="army-tray" role="group" aria-label="Deployment army">${this.battleHeroCards()}${TROOP_ORDER.filter(
           (k) => b.carriedArmy[k] > 0,
         )
@@ -7031,28 +7086,137 @@ export class HUD {
     }
   }
   // ----------------------------------------------------------------- drawer
-  private replayStatusText() {
-    const r = this.model.replay!;
-    if (this.scene.replayNeedsConnection()) return 'Reconnect to load replay art';
-    if (r.seeking) return this.model.replayPlaybackPaused ? 'Seeking…' : 'Seeking… then playing';
-    if (r.complete) return 'Replay complete';
-    return r.paused ? 'Replay paused' : 'Watching replay';
+  private replayView() {
+    if (!this.model.replay) return null;
+    const art: ReplayArtState = this.scene.replayNeedsConnection()
+      ? 'offline'
+      : this.scene.scoutingArtNotice() ? 'loading' : 'ready';
+    const range = this.hudEl.querySelector<HTMLInputElement>('#replay-progress');
+    return replayTransportView(this.model, art,
+      this.replayScrubPointer !== null && range ? Number(range.value) : undefined);
   }
-
-  private replayControls() {
-    const r = this.model.replay!;
-    // The opening raid is something to watch, not study: status, speed and the way home.
-    if (this.model.goblinRaid)
-      return `<section class="replay-controls goblin-raid-controls" aria-label="Goblin raid" aria-description="Opening practice raid; return to your village at any time">
-      <div class="replay-status"><strong role="status">${r.complete ? 'The raid is over' : 'Goblins attacking…'}</strong><span id="replay-time">${clock(r.time)} / ${clock(r.duration)}</span></div>
-      <div class="replay-buttons"><div class="replay-speeds" role="group" aria-label="Playback speed">${[1, 2, 4].map((speed) => button(`replay-speed:${speed}`, `${speed}×`, `game-btn ${r.speed === speed ? 'green' : 'stone'}`, `aria-pressed="${r.speed === speed}"`)).join('')}</div>${button('replay-exit', `${icon('House', 17)} Back to village`, `game-btn ${r.complete ? 'green' : 'stone'}`)}</div>
-    </section>`;
-    const playbackAction = this.model.replayPlaybackPaused ? 'Play' : 'Pause';
-    return `<section class="replay-controls replay-transport" aria-label="Replay playback">
-      <div class="replay-status"><strong aria-live="polite">${this.replayStatusText()}</strong><span id="replay-time">${clock(r.time)} / ${clock(r.duration)}</span></div>
-      <input id="replay-progress" data-action="replay-position" type="range" aria-label="Replay position" aria-valuetext="${clock(r.time)}" min="0" max="${r.duration || 1}" step="any" value="${r.seeking ? r.seekTarget : r.time}" ${!r.duration ? 'disabled' : ''}><div class="replay-shortcuts">${button('replay-jump:-10', '−10s', 'replay-link', r.seeking ? 'disabled' : '')}${button('replay-jump:10', '+10s', 'replay-link', r.seeking ? 'disabled' : '')}${button('replay-skip', `${icon('SkipForward', 17)}<span class="replay-control-label">First deployment</span>`, 'replay-link', `${r.seeking ? 'disabled ' : ''}aria-label="First deployment" title="Jump to first deployment"`)}${button('replay-export', `${icon('Download', 17)}<span class="replay-control-label">Export replay</span>`, 'replay-link', 'aria-label="Export replay" title="Export replay"')}</div>
-      <div class="replay-buttons">${button('replay-pause', `${icon(playbackAction, 17)}<span class="replay-control-label">${playbackAction}</span>`, 'game-btn blue', `${r.complete ? 'disabled ' : ''}aria-label="${playbackAction}" title="${playbackAction}"`)}${button('replay-restart', `${icon('RotateCcw', 17)}<span class="replay-control-label">Restart</span>`, 'game-btn stone', 'aria-label="Restart" title="Restart replay"')}<div class="replay-speeds" role="group" aria-label="Playback speed">${[1, 2, 4].map((speed) => button(`replay-speed:${speed}`, `${speed}×`, `game-btn ${r.speed === speed ? 'green' : 'stone'}`, `aria-pressed="${r.speed === speed}"`)).join('')}</div>${button('replay-exit', `${icon('ArrowLeft', 17)}<span class="replay-control-label">Back to log</span>`, 'game-btn stone', 'aria-label="Back to log" title="Back to log"')}</div>
-    </section>`;
+  private replayTimeText(v: NonNullable<ReturnType<typeof replayTransportView>>) {
+    return `${v.seeking && !v.scrubbing ? `${clock(v.time)} → ` : ''}${clock(v.position)} / ${clock(v.duration)}`;
+  }
+  private replayRangeText(v: NonNullable<ReturnType<typeof replayTransportView>>) {
+    return `${clock(v.position)} of ${clock(v.duration)}${v.seeking && !v.scrubbing ? `; reconstructing from ${clock(v.time)}` : ''}`;
+  }
+  private replayClockNote(v: NonNullable<ReturnType<typeof replayTransportView>>) {
+    return v.art !== 'ready' ? 'Paused · art pending' : v.seeking ? 'Reconstructing' : `Playback · ${v.speed}×`;
+  }
+  private replayLootDescription(row: NonNullable<ReturnType<typeof replayTransportView>>['loot'][number]) {
+    const name = GEM_TEXTS[row.kind];
+    return `${name}: ${n(row.remaining)} remaining, ${n(row.received)} recorded credit, ${n(row.lost)} lost to recorded storage limits`;
+  }
+  private replayLossText(v: NonNullable<ReturnType<typeof replayTransportView>>) {
+    return `Lost: ${v.loot.filter(row=>row.lost).map(row=>`${n(row.lost)} ${GEM_TEXTS[row.kind]}`).join(' · ')}`;
+  }
+  private replayLadderText(v: NonNullable<ReturnType<typeof replayTransportView>>) {
+    if (!v.ladder) return '';
+    return v.ladder.recordedChange !== undefined
+      ? `Recorded trophy change: ${this.signedTrophies(v.ladder.recordedChange)}`
+      : `Score stake: ${this.signedTrophies(v.ladder.scoreStake)} · no home change`;
+  }
+  private replayHUD(v: NonNullable<ReturnType<typeof replayTransportView>>) {
+    const b = this.model.battle!;
+    const rewards = v.loot.length
+      ? `<div class="replay-loot-head"><span>Left</span><span>Recorded credit</span></div><div class="replay-loot-rows">${v.loot.map(row=>`<div class="replay-loot-row" data-replay-loot="${row.kind}" role="group" aria-label="${GEM_TEXTS[row.kind]} recorded loot" aria-description="${html(this.replayLootDescription(row))}" title="${html(this.replayLootDescription(row))}">${resource(row.kind)}<b data-replay-remaining>${n(row.remaining)}</b><b data-replay-received>${n(row.received)}</b></div>`).join('')}</div><small class="replay-loot-loss" data-replay-loss ${v.lost?'':'hidden'}>${v.lost?html(this.replayLossText(v)):''}</small>`
+      : v.ladder
+        ? `<small class="ladder-stake">Opponent ${n(v.ladder.opponent)} · +${n(v.ladder.win)} / −${n(v.ladder.loss)}</small><small data-replay-ladder>${html(this.replayLadderText(v))}</small>`
+        : `<small class="practice-note">${v.opening?'Watch your defenses fight back. No resources or troops are spent.':'Practice recording · no raid loot or trophies.'}</small>`;
+    return `<div class="battle-replay-top" data-replay-origin="${v.origin}" data-replay-mode="${v.mode}"><div class="battle-enemy"><span class="eyebrow">${v.originLabel}</span><h2>${html(v.name)}</h2><small class="replay-mode-label">${v.modeLabel}</small>${rewards}${v.opening ? '' : `<small class="replay-safe-note">${v.firstDeployment===null ? 'No deployments recorded.' : 'No home rewards or cost.'}</small>`}</div><div class="battle-clock ${b.started?'':'prep'}"><span>${battleClockLabel(b)}</span><b id="battle-timer">${battleClockValue(b)}</b><small data-replay-clock-note>${this.replayClockNote(v)}</small></div><div class="destruction"><span>Total destruction</span><div id="battle-stars" class="battle-stars" role="img" aria-label="${starCountLabel(b.stars)}" data-stars="${b.stars}">${'★'.repeat(b.stars)}<span>${'★'.repeat(3-b.stars)}</span></div><b id="destruction-value">${b.destruction}%</b><div class="destruction-bar" role="progressbar" aria-label="Village destruction" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${b.destruction}"><i id="destruction-fill" style="transform:${fillScale(b.destruction)}"></i><span class="notch half" style="left:50%"></span><span class="notch full" style="left:100%"></span></div><small>★ 50% <i>·</i> ★ Town Hall <i>·</i> ★ 100%</small></div></div>${this.replayControls(v)}`;
+  }
+  private replayButtonLabel(glyph: string, full: string, short: string) {
+    return `${icon(glyph,17)}<span class="replay-control-label">${full}</span><span class="replay-control-short" aria-hidden="true">${short}</span>`;
+  }
+  private replayFirstReason(v: NonNullable<ReturnType<typeof replayTransportView>>) {
+    return v.firstDeployment === null
+      ? 'No troop, hero or spell deployment was recorded.'
+      : v.duration <= 0 ? 'No seekable timeline.'
+      : v.seeking ? 'Wait for the seek to finish.'
+      : v.scrubbing ? 'Release the timeline first.'
+      : `Jump to the first deployment at ${clock(v.firstDeployment)}.`;
+  }
+  private replayJumpReason(v: NonNullable<ReturnType<typeof replayTransportView>>, direction: -10 | 10) {
+    return v.seeking ? 'Wait for the seek to finish.'
+      : v.scrubbing ? 'Release the timeline first.'
+      : !v.canSeek ? 'No seekable timeline.'
+      : direction < 0 && !v.canBack ? 'At the start of the replay.'
+      : direction > 0 && !v.canForward ? 'At the end of the replay.'
+      : direction < 0 ? 'Jump back 10 seconds.' : 'Jump forward 10 seconds.';
+  }
+  private replayPlayReason(v: NonNullable<ReturnType<typeof replayTransportView>>) {
+    return v.complete ? 'Replay complete; Restart to watch again.'
+      : v.scrubbing ? 'Release the timeline first.'
+      : v.seeking ? `${v.playbackAction} after the seek completes.`
+      : v.art !== 'ready' ? `${v.playbackAction} when replay art is ready.`
+      : `${v.playbackAction} replay.`;
+  }
+  private replayControls(v: NonNullable<ReturnType<typeof replayTransportView>>) {
+    const speeds = `<div class="replay-speeds" role="group" aria-label="Playback speed">${[1,2,4].map(speed=>button(`replay-speed:${speed}`,`${speed}×`,`game-btn ${v.speed===speed?'green':'stone'}`,`aria-pressed="${v.speed===speed}" aria-description="Set playback speed to ${speed} times"`)).join('')}</div>`;
+    const status = `<div class="replay-status"><strong aria-live="polite">${html(v.status)}</strong><span id="replay-time">${html(this.replayTimeText(v))}</span></div>`;
+    if (v.opening)
+      return `<section class="replay-controls goblin-raid-controls" data-replay-phase="${v.phase}" aria-label="Goblin raid" aria-description="Opening practice raid; return to your village at any time">${status}<div class="replay-buttons">${speeds}${button('replay-exit',`${icon('House',17)} Back to village`,`game-btn ${v.complete?'green':'stone'}`)}</div></section>`;
+    const attrs = (label:string, enabled:boolean, reason:string, extra='') => `${enabled?'':'disabled '}aria-label="${html(label)}" title="${html(reason)}" aria-description="${html(reason)}" ${extra}`;
+    return `<section class="replay-controls replay-transport" data-replay-phase="${v.phase}" data-replay-seeking="${v.seeking}" aria-label="Replay playback">${status}<input id="replay-progress" data-action="replay-position" type="range" aria-label="Replay position" aria-valuetext="${html(this.replayRangeText(v))}" aria-description="${v.canSeek ? 'Drag or use the keyboard to select a recorded position' : 'No elapsed timeline in this recording.'}" min="0" max="${v.duration||1}" step="any" value="${v.position}" ${v.canSeek?'':'disabled'}><div class="replay-shortcuts">${button('replay-jump:-10','−10s','replay-link',attrs('Back 10 seconds',v.canBack,this.replayJumpReason(v,-10)))}${button('replay-jump:10','+10s','replay-link',attrs('Forward 10 seconds',v.canForward,this.replayJumpReason(v,10)))}${button('replay-skip',this.replayButtonLabel('SkipForward','First deployment','First'),'replay-link',attrs('First deployment',v.canFirst,this.replayFirstReason(v)))}${button('replay-export',this.replayButtonLabel('Download','Export replay','Export'),'replay-link',attrs('Export replay',v.canExport,'Export a portable replay file (512 KB limit).'))}</div><div class="replay-buttons">${button('replay-pause',this.replayButtonLabel(v.playbackAction,v.playbackAction,v.playbackAction),'game-btn blue',attrs(v.playbackAction,v.canPlay,this.replayPlayReason(v),`data-replay-intent="${v.playbackAction}"`))}${button('replay-restart',this.replayButtonLabel('RotateCcw','Restart','Restart'),'game-btn stone',attrs('Restart',v.canRestart,'Restart at the current playback speed.'))}${speeds}${button('replay-exit',this.replayButtonLabel('ArrowLeft','Back to log','Back'),'game-btn stone',attrs('Back to log',true,'Return to the Battle Log without changing the village.'))}</div></section>`;
+  }
+  private patchReplayUI() {
+    // A newer recording may exist while the pointer is still on the old transport.
+    if (this.hudReplay !== this.model.replay) return;
+    const v = this.replayView(), transport = this.hudEl.querySelector<HTMLElement>('.replay-controls');
+    if (!v || !transport) return;
+    if (transport.dataset.replayPhase !== v.phase) transport.dataset.replayPhase = v.phase;
+    transport.dataset.replaySeeking = String(v.seeking);
+    setText(transport.querySelector('.replay-status strong'),v.status);
+    setText(transport.querySelector('#replay-time'),this.replayTimeText(v));
+    const range = transport.querySelector<HTMLInputElement>('#replay-progress');
+    if (range && !v.scrubbing && performance.now()-this.replayInputAt>300) {
+      if (range.value!==String(v.position)) range.value=String(v.position);
+      const description=this.replayRangeText(v);
+      if (range.getAttribute('aria-valuetext')!==description)range.setAttribute('aria-valuetext',description);
+    }
+    const top = this.hudEl.querySelector('.battle-replay-top');
+    setText(top?.querySelector('[data-replay-clock-note]'),this.replayClockNote(v));
+    for(const row of v.loot){
+      const el=top?.querySelector(`[data-replay-loot="${row.kind}"]`);
+      setText(el?.querySelector('[data-replay-remaining]'),n(row.remaining));
+      setText(el?.querySelector('[data-replay-received]'),n(row.received));
+      const desc=this.replayLootDescription(row);
+      if(el&&el.getAttribute('aria-description')!==desc){el.setAttribute('aria-description',desc);el.setAttribute('title',desc);}
+    }
+    const loss=top?.querySelector<HTMLElement>('[data-replay-loss]');
+    if(loss){loss.hidden=!v.lost;setText(loss,v.lost?this.replayLossText(v):'');}
+    setText(top?.querySelector('[data-replay-ladder]'),this.replayLadderText(v));
+    // Preserve a pressed action's visible intent until release. Dispatch rechecks its actual gate.
+    if (this.pressedActions.size || v.scrubbing) return;
+    if(range)range.disabled=!v.canSeek;
+    const control=(action:string,enabled:boolean,reason:string,label?:string)=>{
+      const el=transport.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+      if(!el)return;
+      el.disabled=!enabled;
+      if(el.title!==reason)el.title=reason;
+      if(el.getAttribute('aria-description')!==reason)el.setAttribute('aria-description',reason);
+      if(label&&el.getAttribute('aria-label')!==label)el.setAttribute('aria-label',label);
+      return el;
+    };
+    const play=control('replay-pause',v.canPlay,this.replayPlayReason(v),v.playbackAction);
+    if(play&&play.dataset.replayIntent!==v.playbackAction){
+      play.dataset.replayIntent=v.playbackAction;
+      play.innerHTML=this.replayButtonLabel(v.playbackAction,v.playbackAction,v.playbackAction);
+    }
+    control('replay-jump:-10',v.canBack,this.replayJumpReason(v,-10));
+    control('replay-jump:10',v.canForward,this.replayJumpReason(v,10));
+    control('replay-skip',v.canFirst,this.replayFirstReason(v));
+    control('replay-restart',v.canRestart,'Restart at the current playback speed.');
+    control('replay-export',v.canExport,'Export a portable replay file (512 KB limit).');
+    for(const speed of [1,2,4]){
+      const el=transport.querySelector<HTMLButtonElement>(`[data-action="replay-speed:${speed}"]`);
+      if(el){const selected=v.speed===speed;el.classList.toggle('green',selected);el.classList.toggle('stone',!selected);if(el.getAttribute('aria-pressed')!==String(selected))el.setAttribute('aria-pressed',String(selected));}
+    }
+    if(v.opening){
+      const exit=transport.querySelector('[data-action="replay-exit"]');
+      exit?.classList.toggle('green',v.complete);exit?.classList.toggle('stone',!v.complete);
+    }
   }
   private deployHint() {
     const m = this.model,
@@ -11834,9 +11998,6 @@ export class HUD {
       contextJob: one<HTMLProgressElement>('[data-context-job]'),
       contextCollect: one<HTMLButtonElement>('[data-context-collect]'),
       queue: one('[data-queue]'),
-      replayStatus: one('.replay-transport .replay-status strong'),
-      replayTime: one('#replay-time'),
-      replayProgress: one<HTMLInputElement>('#replay-progress'),
       battleTimer: one('#battle-timer'),
       battlePhase: one('.battle-clock > span'),
       destructionValue: one('#destruction-value'),
@@ -12336,23 +12497,7 @@ export class HUD {
       for (const q of m.state.spellQueue) if (q.end < nextEnd) nextEnd = q.end;
       if (nextEnd !== Infinity) setText(refs.queue, time((nextEnd - m.clock) / 1000));
     }
-    const replay = m.replay;
-    if (replay && refs.replayStatus) setText(refs.replayStatus, this.replayStatusText());
-    // Leave the slider to the pointer while scrubbing (and briefly after a value
-    // change); focus alone must not freeze the clock once playback resumes.
-    if (
-      replay &&
-      this.replayScrubPointer === null &&
-      performance.now() - this.replayInputAt > 300
-    ) {
-      const value = replay.seeking ? replay.seekTarget : replay.time;
-      setText(refs.replayTime, `${clock(value)} / ${clock(replay.duration)}`);
-      const progress = refs.replayProgress;
-      if (progress && progress.value !== String(value)) {
-        progress.value = String(value);
-        progress.setAttribute('aria-valuetext', clock(value));
-      }
-    }
+    if (m.replay) this.patchReplayUI();
     const b = m.battle;
     if (b) {
       setText(refs.battlePhase, battleClockLabel(b));

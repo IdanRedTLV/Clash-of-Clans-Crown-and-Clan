@@ -4,12 +4,12 @@ Audited and committed September 11, 2026. The latest five completed campaign or 
 
 Playback has pause/play, restart, a draggable timeline, ±10-second jumps, First deployment, and 1×/2×/4× speed. Space toggles pause. Camera dragging, zooming, and defense inspection remain available; deployment, spell casting, hero activation, and surrender are disabled. Completion leaves the battlefield visible, with Restart and Back to log available. Replay controls adapt to phone portrait and landscape widths.
 
-Compact screens keep every action visible with icons for Play/Pause, Restart,
-First deployment, Export and Back to log. Accessible names and tooltips retain
-their full labels; keyboard order, slider scrubbing and speed selection stay
+Compact screens keep every action visible with icons and short captions for
+Play/Pause, Restart, First deployment, Export and Back to log. Accessible
+names and tooltips retain their full labels; keyboard order, slider scrubbing and speed selection stay
 the same. All targets remain at least 44×44 pixels. The responsive browser test
-also bounds panel height at 190 pixels in narrow portrait and 136 pixels in
-landscape, leaving more of the recorded battlefield visible. Desktop controls
+also bounds panel height at 190 pixels in narrow portrait and 100 pixels in
+short landscape, leaving more of the recorded battlefield visible. Desktop controls
 retain their text labels. This presentation change adds no recording version.
 
 
@@ -48,6 +48,39 @@ scroll and focus after Scout, Army and replay returns. Historic legacy
 valley summaries never retry against a coincidentally numbered current
 native stage. These are local interface and routing choices; exact native
 history-screen presentation remains unverified.
+
+
+## Replay transport and recorded context
+
+The [Replay transport audit](UI-PAGE-ITERATIONS.md#43--replay-transport)
+uses the recorded mode, opponent, score, battle phase clock and resource
+snapshot. Remaining and recorded-credit loot are distinct; recorded
+storage losses are identified without using the viewing village's
+wallet. Local Ladder playback can show the recorded trophy change
+at completion, including the original trophy floor. Shared playback
+shows the score stake, not an invented viewing-village balance.
+
+The transport distinguishes playing, paused, complete, selecting a
+position, reconstructing, waiting for art and offline art recovery.
+During a pending seek the selected timeline target and the actual
+reconstruction position are both visible. The requested play/pause
+state still controls arrival. Keyboard and pointer scrubbing cancel
+queued playback and pause before committing the new position; blur,
+visibility loss and rotation discard an interrupted drag. The slider
+and controls remain mounted within the same playback session.
+A stale pressed Play/Pause label cannot reverse its newer intent,
+and an old transport action cannot affect a replacement recording.
+
+The backward/forward jumps stop at their actual boundaries. First
+deployment is based on the first recorded troop, hero or spell action;
+it is unavailable if no deployment was recorded. A zero-duration
+recording has no seekable timeline. Restart recreates the recording and
+keeps the chosen 1×, 2× or 4× speed. Open shared files and local
+recordings use the same portable Export action. The introductory
+Goblin raid retains the simpler speed and Return to village controls
+rather than a separate hidden pause/seek workflow. No combat version
+or replay file schema change is required. Presentation and wording
+are local choices, not a matched original-client transport capture.
 
 ## Reproduction and isolation
 

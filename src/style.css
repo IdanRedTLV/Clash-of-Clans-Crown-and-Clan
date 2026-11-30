@@ -15590,7 +15590,7 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
 }
 
 /* Scouting and live combat: measured field-safe grid rather than independently positioned panels. */
-:is(.scouting-hud-top, .battle-live-top) {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) {
   position: absolute;
   top: var(--hud-top);
   left: var(--hud-left);
@@ -15603,7 +15603,7 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   gap: 6px 12px;
   pointer-events: none;
 }
-:is(.scouting-hud-top, .battle-live-top)
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top)
   :is(.battle-enemy, .battle-clock, .destruction, .prep-banner, .practice-guide) {
   position: static;
   transform: none;
@@ -15612,7 +15612,7 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   margin: 0;
   overflow-wrap: anywhere;
 }
-:is(.scouting-hud-top, .battle-live-top) :is(.battle-enemy, .battle-clock, .destruction) {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) :is(.battle-enemy, .battle-clock, .destruction) {
   padding: 8px 10px;
   background: #263f2be8;
   border: 1px solid #b9c18d66;
@@ -15620,19 +15620,19 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   box-shadow: 0 2px 8px #142a1c45;
   color: #fff9e5;
 }
-:is(.scouting-hud-top, .battle-live-top) .battle-enemy {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy {
   grid-area: enemy;
   width: min(100%, 290px);
   justify-self: start;
   display: grid;
   gap: 3px;
 }
-:is(.scouting-hud-top, .battle-live-top) .battle-enemy .eyebrow {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy .eyebrow {
   font-size: 10px;
   line-height: 1.2;
   letter-spacing: 0.8px;
 }
-:is(.scouting-hud-top, .battle-live-top) .battle-enemy h2 {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy h2 {
   font-size: 24px;
   line-height: 1.15;
   margin: 0;
@@ -15640,7 +15640,7 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   overflow: visible;
   text-overflow: unset;
 }
-:is(.scouting-hud-top, .battle-live-top) .battle-enemy > small {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy > small {
   font-size: 11px;
   line-height: 1.3;
   letter-spacing: normal;
@@ -15648,18 +15648,18 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   max-width: none;
   opacity: 1;
 }
-:is(.scouting-hud-top, .battle-live-top) .battle-enemy .loot-capacity-note {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy .loot-capacity-note {
   color: #ffdb93;
 }
-:is(.scouting-hud-top, .battle-live-top) .battle-enemy .scout-mode-note {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy .scout-mode-note {
   color: #d4e8ac;
 }
-:is(.scouting-hud-top, .battle-live-top) .loot-bars {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-bars {
   display: grid;
   gap: 3px;
   margin: 0;
 }
-:is(.scouting-hud-top, .battle-live-top) .loot-row {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-row {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
@@ -15667,21 +15667,21 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   font-size: 13px;
   min-width: 0;
 }
-:is(.scouting-hud-top, .battle-live-top) .loot-row .resource-icon {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-row .resource-icon {
   width: 20px;
   height: 20px;
   flex-shrink: 0;
 }
-:is(.scouting-hud-top, .battle-live-top) .loot-track {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-track {
   width: 100%;
   min-width: 0;
 }
-:is(.scouting-hud-top, .battle-live-top) .loot-row > b {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-row > b {
   min-width: 0;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-:is(.scouting-hud-top, .battle-live-top) .battle-clock {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-clock {
   grid-area: clock;
   justify-self: center;
   width: min(100%, 238px);
@@ -15693,26 +15693,26 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   pointer-events: auto;
   touch-action: none;
 }
-:is(.scouting-hud-top, .battle-live-top) .battle-clock > span {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-clock > span {
   font-size: 10px;
   line-height: 1.25;
   letter-spacing: 0.6px;
 }
-:is(.scouting-hud-top, .battle-live-top) .battle-clock > b {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-clock > b {
   font-size: 34px;
   margin: 0;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-:is(.scouting-hud-top, .battle-live-top) .battle-clock > small {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-clock > small {
   font-size: 11px;
   color: #d6e8c1;
   line-height: 1.25;
 }
-:is(.scouting-hud-top, .battle-live-top)[data-scout-art='waiting'] .battle-clock > small {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top)[data-scout-art='waiting'] .battle-clock > small {
   color: #ffdc95;
 }
-:is(.scouting-hud-top, .battle-live-top) .destruction {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction {
   grid-area: score;
   justify-self: end;
   width: min(100%, 186px);
@@ -15721,41 +15721,41 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   gap: 3px 6px;
   align-items: center;
 }
-:is(.scouting-hud-top, .battle-live-top) .destruction > span,
-:is(.scouting-hud-top, .battle-live-top) .destruction > small,
-:is(.scouting-hud-top, .battle-live-top) .destruction-bar {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction > span,
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction > small,
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction-bar {
   grid-column: 1 / -1;
 }
-:is(.scouting-hud-top, .battle-live-top) .destruction > span {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction > span {
   text-align: right;
   font-size: 11px;
   line-height: 1.2;
 }
-:is(.scouting-hud-top, .battle-live-top) .destruction #battle-stars {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction #battle-stars {
   font-size: 27px;
   letter-spacing: 1px;
   line-height: 1;
   white-space: nowrap;
   text-align: right;
 }
-:is(.scouting-hud-top, .battle-live-top) .destruction > b {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction > b {
   font-size: 22px;
   line-height: 1;
 }
-:is(.scouting-hud-top, .battle-live-top) .destruction-bar {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction-bar {
   width: 100%;
   min-width: 0;
   height: 8px;
   margin: 3px 0 1px;
 }
-:is(.scouting-hud-top, .battle-live-top) .destruction-bar .notch {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction-bar .notch {
   height: 12px;
 }
-:is(.scouting-hud-top, .battle-live-top) .destruction > small {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction > small {
   font-size: 9px;
   line-height: 1.2;
 }
-:is(.scouting-hud-top, .battle-live-top) :is(.prep-banner, .practice-guide) {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) :is(.prep-banner, .practice-guide) {
   grid-area: banner;
   justify-self: center;
   width: min(100%, 460px);
@@ -15767,26 +15767,26 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   pointer-events: auto;
   touch-action: none;
 }
-:is(.scouting-hud-top, .battle-live-top) .scout-banner-copy,
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .scout-banner-copy,
 .practice-guide-copy {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-:is(.scouting-hud-top, .battle-live-top) .prep-banner b {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .prep-banner b {
   font-size: 17px;
   line-height: 1.15;
 }
-:is(.scouting-hud-top, .battle-live-top) .prep-banner small,
-:is(.scouting-hud-top, .battle-live-top) .practice-guide p {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .prep-banner small,
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .practice-guide p {
   font-size: 12px;
   line-height: 1.3;
   margin: 3px 0 0;
 }
-:is(.scouting-hud-top, .battle-live-top) .prep-banner [data-scout-defense] {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .prep-banner [data-scout-defense] {
   color: #ffe3a1;
   font-weight: 700;
 }
-:is(.scouting-hud-top, .battle-live-top) .practice-guide p {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .practice-guide p {
   margin: 0;
 }
 .practice-guide [data-guide-art] {
@@ -15797,11 +15797,11 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   margin-top: 3px;
   font-weight: 700;
 }
-:is(.scouting-hud-top, .battle-live-top) [data-scout-defense][hidden],
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) [data-scout-defense][hidden],
 .practice-guide [data-guide-art][hidden] {
   display: none;
 }
-:is(.scouting-hud-top, .battle-live-top) :is(.prep-banner, .practice-guide) .game-btn {
+:is(.scouting-hud-top, .battle-live-top, .battle-replay-top) :is(.prep-banner, .practice-guide) .game-btn {
   min-width: 44px;
   min-height: 44px;
   padding: 6px 10px;
@@ -15822,167 +15822,167 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   font-weight: 700;
 }
 @media (max-width: 700px) and (orientation: portrait) {
-  :is(.scouting-hud-top, .battle-live-top) {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) {
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
     grid-template-areas: 'enemy clock' 'enemy score' 'banner banner';
     grid-template-rows: auto auto auto;
     gap: 4px 6px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-enemy,
-  :is(.scouting-hud-top, .battle-live-top) .battle-clock,
-  :is(.scouting-hud-top, .battle-live-top) .destruction {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy,
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-clock,
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction {
     width: 100%;
     padding: 6px 7px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-enemy h2 {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy h2 {
     font-size: 18px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-enemy .eyebrow {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy .eyebrow {
     font-size: 9px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-enemy > small {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy > small {
     font-size: 10px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .loot-row {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-row {
     grid-template-columns: 17px minmax(0, 1fr);
     font-size: 12px;
     gap: 4px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .loot-row .resource-icon {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-row .resource-icon {
     width: 17px;
     height: 17px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .loot-track {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-track {
     display: none;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-clock > span {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-clock > span {
     font-size: 8px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-clock > b {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-clock > b {
     font-size: 27px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-clock > small {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-clock > small {
     font-size: 9px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .destruction > span {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction > span {
     font-size: 10px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .destruction #battle-stars {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction #battle-stars {
     font-size: 22px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .destruction > b {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction > b {
     font-size: 19px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .destruction > small {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction > small {
     font-size: 8px;
   }
-  :is(.scouting-hud-top, .battle-live-top) :is(.prep-banner, .practice-guide) {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) :is(.prep-banner, .practice-guide) {
     padding: 5px 7px;
     gap: 5px;
   }
-  :is(.scouting-hud-top, .battle-live-top) :is(.prep-banner, .practice-guide) > svg {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) :is(.prep-banner, .practice-guide) > svg {
     width: 16px;
     height: 16px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .prep-banner b {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .prep-banner b {
     font-size: 14px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .prep-banner small,
-  :is(.scouting-hud-top, .battle-live-top) .practice-guide p {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .prep-banner small,
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .practice-guide p {
     font-size: 11px;
   }
-  :is(.scouting-hud-top, .battle-live-top) :is(.prep-banner, .practice-guide) .game-btn {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) :is(.prep-banner, .practice-guide) .game-btn {
     padding: 5px 8px;
   }
 }
 @media (max-height: 440px) and (orientation: landscape) {
-  :is(.scouting-hud-top, .battle-live-top) {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) {
     grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.75fr) minmax(0, 0.75fr);
     gap: 4px 8px;
   }
-  :is(.scouting-hud-top, .battle-live-top) :is(.battle-enemy, .battle-clock, .destruction) {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) :is(.battle-enemy, .battle-clock, .destruction) {
     padding: 5px 6px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-enemy {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy {
     gap: 2px;
     padding: 4px 6px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-enemy h2 {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy h2 {
     font-size: 16px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-enemy .eyebrow {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy .eyebrow {
     font-size: 8px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-enemy > small {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-enemy > small {
     font-size: 9px;
     line-height: 1.2;
   }
-  :is(.scouting-hud-top, .battle-live-top) .loot-bars {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-bars {
     gap: 2px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .loot-row {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-row {
     grid-template-columns: 16px minmax(0, 1fr);
     font-size: 11px;
     gap: 3px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .loot-row .resource-icon {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-row .resource-icon {
     width: 16px;
     height: 16px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .loot-track {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .loot-track {
     display: none;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-clock > span {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-clock > span {
     font-size: 9px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-clock > b {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-clock > b {
     font-size: 25px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .battle-clock > small {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .battle-clock > small {
     font-size: 9px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .destruction > span {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction > span {
     font-size: 9px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .destruction #battle-stars {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction #battle-stars {
     font-size: 21px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .destruction > b {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction > b {
     font-size: 19px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .destruction > small {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .destruction > small {
     font-size: 8px;
   }
-  :is(.scouting-hud-top, .battle-live-top) :is(.prep-banner, .practice-guide) {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) :is(.prep-banner, .practice-guide) {
     grid-template-columns: minmax(0, 1fr) auto;
     padding: 5px 6px;
     gap: 5px;
   }
-  :is(.scouting-hud-top, .battle-live-top) :is(.prep-banner, .practice-guide) > svg {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) :is(.prep-banner, .practice-guide) > svg {
     display: none;
   }
-  :is(.scouting-hud-top, .battle-live-top) .prep-banner b {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .prep-banner b {
     font-size: 14px;
   }
-  :is(.scouting-hud-top, .battle-live-top) .prep-banner small,
-  :is(.scouting-hud-top, .battle-live-top) .practice-guide p {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .prep-banner small,
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) .practice-guide p {
     font-size: 11px;
   }
-  :is(.scouting-hud-top, .battle-live-top) :is(.prep-banner, .practice-guide) .game-btn {
+  :is(.scouting-hud-top, .battle-live-top, .battle-replay-top) :is(.prep-banner, .practice-guide) .game-btn {
     padding: 5px 7px;
     font-size: 11px;
   }
 }
 
 @media (max-height: 360px) and (orientation: landscape) {
-  #ui:has(:is(.scouting-hud-top, .battle-live-top)) .deploy-tray .troop-card,
-  #ui:has(:is(.scouting-hud-top, .battle-live-top)) .deploy-tray .troop-card img {
+  #ui:has(:is(.scouting-hud-top, .battle-live-top, .battle-replay-top)) .deploy-tray .troop-card,
+  #ui:has(:is(.scouting-hud-top, .battle-live-top, .battle-replay-top)) .deploy-tray .troop-card img {
     height: 74px;
   }
-  #ui:has(:is(.scouting-hud-top, .battle-live-top)) .deploy-tray .army-tray {
+  #ui:has(:is(.scouting-hud-top, .battle-live-top, .battle-replay-top)) .deploy-tray .army-tray {
     padding-top: 8px;
   }
-  #ui:has(:is(.scouting-hud-top, .battle-live-top)) .deploy-label {
+  #ui:has(:is(.scouting-hud-top, .battle-live-top, .battle-replay-top)) .deploy-label {
     margin-bottom: 6px;
   }
 }
@@ -17044,5 +17044,171 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   }
   .battle-log-body {
     padding-block: 8px;
+  }
+}
+
+
+/* Replay uses the same field-safe panel grid, with recorded rather than home-wallet rewards. */
+.battle-replay-top {
+  grid-template-areas: 'enemy clock score';
+  grid-template-rows: max-content;
+}
+.battle-replay-top .battle-enemy .replay-mode-label {
+  color: #e8d9a8;
+  font-weight: 800;
+  font-size: 10px;
+}
+.replay-loot-head,
+.replay-loot-row {
+  display: grid;
+  grid-template-columns: 19px minmax(0,1fr) minmax(0,1fr);
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.replay-loot-head {
+  color: #e4eacb;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: right;
+}
+.replay-loot-head span:first-child {
+  grid-column: 2;
+}
+.replay-loot-rows {
+  display: grid;
+  gap: 3px;
+}
+.replay-loot-row .resource-icon {
+  width: 18px;
+  height: 19px;
+  font-size: 13px;
+}
+.replay-loot-row b {
+  min-width: 0;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.replay-loot-row b:last-child {
+  color: #d9f1a2;
+}
+.battle-replay-top [data-replay-loss] {
+  color: #ffdc95;
+}
+.battle-replay-top [data-replay-loss][hidden] {
+  display: none;
+}
+.battle-replay-top .replay-safe-note {
+  color: #c6d8b0;
+}
+.replay-control-short {
+  display: none;
+}
+.replay-controls .replay-status strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+.replay-controls .replay-status #replay-time {
+  flex: none;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.replay-controls:is([data-replay-phase='offline'],[data-replay-phase='loading']) .replay-status strong {
+  color: #ffdc95;
+}
+.replay-controls[data-replay-phase='seeking'] .replay-status strong,
+.replay-controls[data-replay-phase='scrubbing'] .replay-status strong {
+  color: #d8eda4;
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .battle-replay-top {
+    grid-template-areas: 'enemy clock' 'enemy score';
+    grid-template-rows: auto auto;
+  }
+  .replay-loot-head,
+  .replay-loot-row {
+    grid-template-columns: 15px minmax(0,1fr) minmax(0,1fr);
+    gap: 3px;
+  }
+  .replay-loot-row .resource-icon {
+    width: 15px;
+    height: 16px;
+  }
+  .replay-loot-row b {
+    font-size: 11px;
+  }
+}
+@media (max-width: 600px), (max-height: 550px) {
+  .replay-transport .replay-control-short {
+    display: block;
+    font-size: 8px;
+    line-height: 1;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+  .replay-transport .game-btn:has(.replay-control-short),
+  .replay-transport .replay-link:has(.replay-control-short) {
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 2px;
+  }
+  .replay-controls .replay-status #replay-time {
+    font-size: 11px;
+  }
+}
+@media (max-height: 440px) and (orientation: landscape) {
+  .battle-replay-top {
+    grid-template-columns: minmax(0,1.5fr) minmax(0,1fr) minmax(0,.75fr);
+    gap: 4px 6px;
+  }
+  .battle-replay-top .battle-enemy h2 {
+    font-size: 14px;
+    line-height: 1.1;
+  }
+  .battle-replay-top .battle-enemy {
+    gap: 2px;
+  }
+  .battle-replay-top .replay-loot-rows {
+    gap: 1px;
+  }
+  .battle-replay-top .replay-loot-head {
+    font-size: 8px;
+  }
+  .battle-replay-top .battle-enemy .replay-mode-label {
+    font-size: 9px;
+  }
+  .replay-loot-head,
+  .replay-loot-row {
+    grid-template-columns: 15px minmax(0,1fr) minmax(0,1fr);
+    gap: 3px;
+  }
+  .replay-loot-row .resource-icon {
+    width: 13px;
+    height: 14px;
+  }
+  .replay-loot-row b {
+    font-size: 10px;
+  }
+  .replay-controls .replay-status #replay-time {
+    font-size: 10px;
+  }
+}
+
+/* A pending rebuild and an art wait share one compact transport status. */
+@media (orientation: landscape) and (min-width: 540px) and (max-height: 450px) {
+  .replay-transport[data-replay-seeking='true']:is([data-replay-phase='loading'],[data-replay-phase='offline']) .replay-status {
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    gap: 1px;
+    max-width: min(42vw,240px);
+  }
+  .replay-transport[data-replay-seeking='true']:is([data-replay-phase='loading'],[data-replay-phase='offline']) .replay-status strong {
+    font-size: 11px;
+    line-height: 1.15;
   }
 }

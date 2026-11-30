@@ -59,7 +59,7 @@ unverified native screen is described as an exact match.
 | 40 | Surrender confirmation | Complete |
 | 41 | Battle results | Complete |
 | 42 | Battle Log | Complete |
-| 43 | Replay transport | Pending |
+| 43 | Replay transport | Complete |
 | 44 | Saved layouts | Pending |
 | 45 | Settings | Pending |
 | 46 | Backup import review | Pending |
@@ -2413,3 +2413,69 @@ history interface is authored. The production build was not rerun.
 Commit: `Refine Battle Log records, archived cargo and retry navigation`.
 
 **Next:** 43 — Replay transport.
+
+### 43 — Replay transport
+
+The [REA recorded-battle findings](REA-FIDELITY-AUDIT.md), retained
+battle/roster data and [replay transport rules](REPLAYS.md#replay-transport-and-recorded-context)
+cover local and shared playback, the introductory Goblin raid, all 154
+current campaign layouts, available legacy recordings, and practice,
+cargo, supplied-army, fan-made and Ladder replay states.
+
+- The field-safe replay header identifies the replay origin and actual
+  recorded battle mode, name, destruction/stars and underlying battle
+  phase clock. The remaining and recorded-credit resource columns and
+  loss amounts come from the recording, never the viewing village's
+  storages. Ladder's recorded stake is explicit; local completed
+  matches can report the actual saved trophy change, including the floor.
+- Each control uses the current playback gate. Play/Pause reflects the
+  requested arrival intent while a seek is pending; the timeline
+  distinguishes requested position from actual reconstruction progress.
+  First deployment is the actual recorded event rather than a fabricated
+  thirty-second fallback. Start/end and zero-duration states are
+  represented, jumps are gated while seeking, and Restart preserves the
+  selected speed. Export and Back remain available where applicable.
+  Loading and offline art states explicitly explain the pause.
+- The transport and range remain mounted through changes within one
+  replay. Keyboard seeks, pointer previews, second-pointer handling,
+  queued Play, blur/hidden/resize cancellation and stale held action
+  intent are rechecked. An action from a replaced replay cannot close
+  or toggle its successor. The opening raid keeps its three speed
+  controls and Return to village, rather than exposing hidden study
+  controls. The shared controls do not change village rewards or army.
+- The scoped replay header grid removes overlap; compact captions and
+  full accessible names identify Play/Pause, Restart, First deployment,
+  Export and Back. All 44-pixel targets stay on-screen, and short
+  landscape uses a 100-pixel transport, independently of replay length.
+
+**Verified:** 283 states × nine viewport sizes (2,547 before and 2,547
+after presentations); 27,702 control observations in each pass. The
+166 baseline overlapping-header presentations were corrected, with no
+final header/transport overlap, off-screen or undersized/unreachable
+controls or horizontal transport overflow. The shortest landscape
+retains at least 80 pixels of clear field in this representative pass.
+An additional three-resource recorded-loss stress with a long pending seek
+(ready, loading and offline art × nine sizes, 27 presentations) retains all
+controls and a minimum 67-pixel field at 568 × 320.
+All 536 focused unit tests passed, including the 154 current recordings,
+empty and timed no-deployment gates, actual recorded payout vs viewing
+wallet, pending seek/restart behavior and existing deterministic replay,
+shared-file and settlement/history checks.
+
+24 distinct Chromium browser checks passed, covering all mounted campaign
+headers, stable timeline and controls, actual first-deployment/jump/seek/
+pause/restart/speed, stale held actions and art states, portable Export,
+introductory raid, and the existing loaded-art and replay regressions. The
+regressions confirmed that pending seeks survive an art wait, rotation cannot
+commit a cancelled scrub, and return from a result replay reveals the exact
+Battle Log record. TypeScript and documentation links passed.
+
+Geometry captures are in `output/ui-page-iterations/43-replay/`.
+The large frozen audit does not load every recorded battlefield; the
+loaded-art and actual touch/keyboard checks are separate. Exact
+original-client visual and full-text parity remains unverified; this
+transport is authored. The production build was not rerun.
+
+Commit: `Refine replay transport, recorded context and seek-safe controls`.
+
+**Next:** 44 — Saved layouts.
