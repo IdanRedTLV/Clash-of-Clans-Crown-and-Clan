@@ -13,7 +13,7 @@ describe('HUD icons', () => {
   for (const match of hud.matchAll(/^\s*'([A-Z][a-z]+[A-Z][A-Za-z]+)',$/gm)) names.add(match[1]);
 
   // Tuples that start with a capitalised word but are labels, not glyphs.
-  for (const label of ['All', 'Walls', 'Damage']) names.delete(label);
+  for (const label of ['All', 'Walls', 'Damage', 'Home', 'End']) names.delete(label);
   it('registers every glyph the HUD names', () => {
     expect(names.size).toBeGreaterThan(40);
     expect([...names].filter((name) => !hasIcon(name))).toEqual([]);

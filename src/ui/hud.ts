@@ -16,24 +16,10 @@ import {
 } from './hud-state';
 import { buildingPortrait } from './building-portrait-art';
 import {
-  builderBadgeSvg,
   clashStarsMarkup,
-  leagueBadgeSvg,
-  shieldBadgeSvg,
   xpStarSvg,
 } from './clash-emblems';
 import { CloudTransition } from './cloud-transition';
-import {
-  battleStarMilestones,
-  campaignBiome,
-  deployedArmySummary,
-  leagueLabel,
-  leagueTier,
-  nextReplayEventTime,
-  numericStatBarMarkup,
-  replayTimelineMarkers,
-  statBarMarkup,
-} from './rea-helpers';
 import { heroRosterIcon, petRosterIcon, rosterIcon } from './roster-art';
 import { eternalTomeRemaining } from './eternal-tome-feedback';
 import { rageVialRemaining } from './rage-vial-feedback';
@@ -1349,7 +1335,6 @@ export class HUD {
   private readonly canvasPlaceEl: HTMLElement;
   private starCalloutTimer: number | null = null;
   private lastCountdownSec = -1;
-  private campaignView: 'list' | 'trail' = 'list';
   private hasRendered = false;
   constructor(
     private model: GameModel,
@@ -4254,13 +4239,6 @@ export class HUD {
         this.audio.play('click');
         this.render();
         break;
-      case 'campaign-view':
-        if (arg === 'list' || arg === 'trail') {
-          this.campaignView = arg;
-          this.audio.play('click');
-          this.render();
-        }
-        break;
       case 'next-ladder':
         if (m.nextLadderMatch()) {
           this.clouds.play(m.reducedMotion);
@@ -4313,6 +4291,12 @@ export class HUD {
         m.beginBuild(arg as BuildingKind);
         if (m.placement) this.drawerPanel = null;
         this.render();
+        break;
+      case 'confirm-place':
+        if (this.scene.confirmGhostPlacement()) {
+          this.render();
+          document.getElementById('game')?.focus({ preventScroll: true });
+        }
         break;
       case 'decoration':
         m.beginDecoration(arg);
@@ -5821,7 +5805,6 @@ export class HUD {
     count: number,
     action: string,
     selected = false,
-    readyNext = false,
   ) {
     const siege = action.startsWith('troop:') ? this.model.deployedSiege : undefined;
     if (siege?.kind === k) return this.siegeReleaseCard(siege);
@@ -5845,7 +5828,7 @@ export class HUD {
     const battleState = battleView
       ? `aria-pressed="${selected}" data-card-state="${state}" aria-description="Level ${level} · ${html(battleView.reason)}"${hotkey ? ` aria-keyshortcuts="${hotkey.toUpperCase()}"` : ''}`
       : '';
-    return `<button class="troop-card ${isSplitHog(k) ? 'recalled-card' : ''} ${selected ? 'selected' : ''} ${unavailable ? 'empty' : ''}" data-action="${action}" ${battleState} aria-label="${this.troopCardLabel(k, count, siegeBlocked)}" ${levelHint} ${isSplitHog(k) ? 'title="Recalled unit · this attack"' : ''} ${action.startsWith('troop') && unavailable ? 'disabled' : ''}><span class="troop-count">x${count}</span>${action.startsWith('troop:') && hotkey ? `<kbd class="troop-key">${hotkey.toUpperCase()}</kbd>` : ''}<img src="${image}" alt="" draggable="false">${flying}<span class="troop-level"${bonus > 0 ? ' title="Power Potion"' : ''}>★ ${level}</span><span class="troop-name">${TROOPS[k].name}</span></button>`;
+    return `<button class="troop-card ${isSplitHog(k) ? 'recalled-card' : ''} ${selected ? 'selected' : ''} ${unavailable ? 'empty' : ''}" data-action="${action}" ${battleState} aria-label="${this.troopCardLabel(k, count, siegeBlocked)}" ${levelHint} ${isSplitHog(k) ? 'title="Recalled unit · this attack"' : ''} ${action.startsWith('troop') && unavailable ? 'disabled' : ''}><span class="troop-count">x${count}</span>${action.startsWith('troop:') && hotkey ? `<kbd class="troop-key">${hotkey.toUpperCase()}</kbd>` : ''}<img src="${image}" alt="" draggable="false">${flying}<span class="troop-level${levelCls}"${bonus > 0 ? ' title="Power Potion"' : ''}>★ ${level}</span><span class="troop-name">${TROOPS[k].name}</span></button>`;
   }
   private spellCard(k: SpellKind, count: number, action: string, selected = false) {
     const battleView = action.startsWith('spell:') ? battleSpellView(this.model, k) : null;
@@ -5863,7 +5846,7 @@ export class HUD {
     const battleState = battleView
       ? `aria-pressed="${selected}" data-card-state="${state}" aria-description="Level ${level} · ${html(battleView.reason)}"${SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)] ? ` aria-keyshortcuts="${SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)]}"` : ''}`
       : '';
-    return `<button class="troop-card spell-card ${selected ? 'selected' : ''} ${count === 0 ? 'empty' : ''}" data-action="${action}" ${battleState} aria-label="${SPELLS[k].name}, ${count} available" ${levelHint} ${battleView && !battleView.canSelect ? 'disabled' : ''}><span class="troop-count">x${count}</span>${action.startsWith('spell:') && SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)] ? `<kbd class="troop-key">${SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)]}</kbd>` : ''}<img src="${hudAsset(k)}" alt="" draggable="false"><span class="troop-level"${boosted ? ' title="Power Potion"' : ''}>★ ${level}</span><span class="troop-name">${SPELLS[k].name.replace(' Spell', '')}</span></button>`;
+    return `<button class="troop-card spell-card ${selected ? 'selected' : ''} ${count === 0 ? 'empty' : ''}" data-action="${action}" ${battleState} aria-label="${SPELLS[k].name}, ${count} available" ${levelHint} ${battleView && !battleView.canSelect ? 'disabled' : ''}><span class="troop-count">x${count}</span>${action.startsWith('spell:') && SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)] ? `<kbd class="troop-key">${SPELL_HOTKEYS[SPELL_ORDER.indexOf(k)]}</kbd>` : ''}<img src="${hudAsset(k)}" alt="" draggable="false"><span class="troop-level${levelCls}"${boosted ? ' title="Power Potion"' : ''}>★ ${level}</span><span class="troop-name">${SPELLS[k].name.replace(' Spell', '')}</span></button>`;
   }
 
   private siegeHasCargo(id: number) {
@@ -9722,25 +9705,6 @@ export class HUD {
       foot: `<footer class="drawer-foot">${icon('Hammer', 16)} ${m.builders - m.busy} of ${m.builders} builders free <span>Drag a building onto the village, or tap to pick it up</span></footer>`,
     };
   }
-  /** Sticky live summary strip of prepared troops and spells with 1-tap removal. */
-  private armyOverviewStrip() {
-    const m = this.model;
-    const preparedTroops = TROOP_ORDER.filter((k) => m.state.army[k] > 0);
-    const preparedSpells = SPELL_ORDER.filter((k) => m.state.spells[k] > 0);
-    const overviewChips = [
-      ...preparedTroops.map(
-        (k) =>
-          `<button class="army-chip" data-action="remove-troop:${k}" aria-label="Remove one ${TROOPS[k].name} (${m.state.army[k]} ready)" title="Tap to remove 1 ${TROOPS[k].name}"><img src="${hudAsset(k)}" alt="" draggable="false"><b>×${m.state.army[k]}</b><span class="army-chip-minus" aria-hidden="true">−</span></button>`,
-      ),
-      ...preparedSpells.map(
-        (k) =>
-          `<button class="army-chip spell" data-action="remove-spell:${k}" aria-label="Remove one ${SPELLS[k].name} (${m.state.spells[k]} ready)" title="Tap to remove 1 ${SPELLS[k].name}"><img src="${hudAsset(k)}" alt="" draggable="false"><b>×${m.state.spells[k]}</b><span class="army-chip-minus" aria-hidden="true">−</span></button>`,
-      ),
-    ];
-    const spellCapacity = m.spellCapacity;
-    const siegeCapacity = m.siegeCapacity;
-    return `<div class="army-overview-bar" aria-label="Prepared army summary"><div class="army-overview-meta"><span class="army-overview-title">CURRENT ARMY</span><small>${m.armySize}/${m.capacity} troops${spellCapacity ? ` · ${m.spellHousing}/${spellCapacity} spells` : ''}${siegeCapacity ? ` · ${m.siegeCount}/${siegeCapacity} siege` : ''}</small></div><div class="army-overview-chips">${overviewChips.length ? overviewChips.join('') : '<span class="army-overview-empty">No troops or spells prepared yet — tap + Add below</span>'}</div></div>`;
-  }
   private army() {
     const m = this.model;
     const fills = new Map<string, ArmyFill>();
@@ -12183,8 +12147,6 @@ export class HUD {
       lootBars,
     };
   }
-  /** Cached resource amounts to detect increases across both live patches and full HUD rebuilds. */
-  private prevResources: Partial<Record<'gold' | 'elixir' | 'dark' | 'gems', number>> = {};
   private updateLive() {
     const m = this.model;
     this.audio.musicScene(musicScene(m.battle));
