@@ -82,9 +82,9 @@ specs; the integrated gallery does not enumerate every possible game state.
 
 See [Page-by-page visual gallery](QA.md#page-by-page-visual-gallery) for generating
 the gallery on a fresh checkout. Screenshots and JSON inventories are ignored
-build/test artifacts. A missing capture is explicitly distinguished from a
-completed capture in the report. For the local Chromium executable in this
-workspace, the run uses `playwright.local-onboarding.config.ts`.
+build/test artifacts. An interrupted journey is distinguished from a completed
+one in the report. The earlier run used a workspace-local Chromium
+configuration; the cross-engine continuation uses the checked-in config.
 
 ## Integrated verification results
 
@@ -132,3 +132,40 @@ The build generated a 14-file offline shell and 3,926 hashed runtime files.
 - This pass verifies the existing authored field-atlas UI; legacy alternative
   native-style visual milestone expectations, native screen reproductions,
   asset extraction and multiplayer/service parity are not part of this pass.
+
+## Cross-engine and safe-area continuation
+
+The earlier audit could pass while a control was covered by its own drawer
+footer, a select caption was truncated or a message was drawn over a catalog.
+The continuation verifies content inside those frames, rather than counting a
+visible outer rectangle as proof of reachability.
+
+| Surface | Corrected behavior |
+| --- | --- |
+| Village HUD and onboarding | The profile, resource labels, status and coach clear a portrait cutout. The profile no longer draws into the wallet at 320px or into the centered title at 568px with side insets. |
+| Shop and Army | The catalog scrollport stays between side insets even after scrolling; the surrounding sheet still paints to the screen edges. Transient notices prefer the free map area above an open drawer rather than covering its tabs or actions. |
+| Army catalog | The taller portrait/desktop sheet keeps the first prepared unit's removal controls above the footer. Short landscape reserves space for the home indicator; at 844 × 390 all seven Army tools fit at 44px tall without scrolling. The 320px pickers and search prompt fit with 16px touch text. Super Troop cards grow to fit their boost controls instead of clipping them in WebKit. |
+| Shared field controls | The paper theme preserves the dropdown indicator rather than overriding it with the background color, across both drawers and modal pages. |
+| Replay | The transport centers in the safe width. Short landscape now keeps one action row when it fits and wraps into two when side insets would otherwise put controls under the cutout. The timeline, input order and playback behavior are unchanged. |
+
+The final gallery is at `output/ui-fidelity-verified/index.html`. Each engine
+covered four 2× touch sizes and one 1× mouse size. Chromium added an emulated
+portrait cutout (59px top, 34px bottom) and a short landscape cutout (59px on
+each side, 21px bottom), verified through the CSS environment values.
+
+| Engine | Profiles | Presentations and captures | Control observations |
+| --- | ---: | ---: | ---: |
+| Chromium 153.0.8010.12 | 7 | 846 | 17,307 |
+| WebKit 26.6 | 5 | 599 | 12,146 |
+| **Total** | **12** | **1,445** | **29,453** |
+
+Across 35 panel types and 191 distinct action families, the final inventory
+recorded no missing panels, control findings or page errors. The companion
+browser checks exercised Army labels and actions, replay seek and restart,
+and Chromium notch touch targets. The packaged 320 × 568 Chromium smoke
+opened Shop, Army and Campaign, then reloaded offline with no page errors
+(`output/fidelity-verified-packaged/report.json`).
+
+This is an authored-browser reference, not a native-client comparison.
+Physical devices, untested conditional states and version-matched native
+screenshots remain separate evidence requirements.

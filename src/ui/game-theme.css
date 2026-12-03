@@ -134,7 +134,7 @@
 
 :is(.modal, .drawer-sheet)
   :is(select, input:not([type='range']):not([type='checkbox']):not([type='file'])) {
-  background: var(--ui-paper);
+  background-color: var(--ui-paper);
   color: var(--ink);
   border-color: var(--ui-line);
 }
@@ -1209,6 +1209,10 @@
   touch-action: pan-x pan-y;
   min-width: 0;
 }
+.army-tile[data-army-super='true'] {
+  /* Boost offers and cancellation can be taller than the catalog scrollport. */
+  align-self: start;
+}
 .army-strip .army-tile > .shop-tile-art {
   min-width: 60px;
   max-width: 100%;
@@ -1320,6 +1324,21 @@
   color: #8b4827;
 }
 
+@media (max-width: 700px) {
+  .army-head .army-filters select {
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 360px) and (orientation: portrait) {
+  .army-head .army-filters select {
+    padding-inline: 5px 18px;
+    background-position: right 3px center;
+  }
+  .army-head .army-filters input {
+    padding-inline: 6px;
+  }
+}
+
 /* Keep text labels on every Army tool, not only on tall touch phones. */
 @media (max-width: 700px) {
   .modern-army-actions .game-btn {
@@ -1373,6 +1392,19 @@
   }
   .army-tile .troop-info-button {
     min-height: 22px;
+  }
+}
+@media (max-height: 400px) and (width > 700px) and (orientation: landscape) {
+  .modern-army-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-self: start;
+  }
+  .modern-army-actions .game-btn {
+    flex-direction: column;
+    gap: 2px;
+    min-height: 44px;
+    padding: 3px 4px;
+    font-size: 11px;
   }
 }
 

@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { useDevelopedVillage } from './developed-village';
 import { uiActionContract } from '../fixtures/ui-action-contract';
@@ -13,6 +13,16 @@ const special = new Set([
   'surrender',
 ]);
 const ordinary = [...contract.panels].filter((panel) => !special.has(panel));
+
+type Insets = { top: number; right: number; bottom: number; left: number };
+type AuditProfile = {
+  width: number;
+  height: number;
+  input: 'touch' | 'mouse';
+  advancedOnly?: boolean;
+  insets?: Insets;
+};
+type RenderingEnvironment = { width: number; height: number; dpr: number; pointer: string };
 
 async function boot(page: Page) {
   await page.goto('/?lazyart');
@@ -52,19 +62,22 @@ async function develop(page: Page) {
   });
 }
 
-async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
+async function inventory(page: Page, info: TestInfo, profile: AuditProfile) {
   const records: { surface: string; controls: any[]; geometry: unknown; screenshot?: string }[] =
     [];
   const errors: string[] = [];
   const findings: string[] = [];
   const opened = new Set<string>();
   let completed = false;
+  let environment: RenderingEnvironment | undefined;
   const captureAll = process.env.UI_AUDIT_CAPTURE_ALL === '1';
   const extended = process.env.UI_AUDIT_EXTENDED === '1';
+  const { advancedOnly, input, insets } = profile;
+  const activate = (control: Locator) => (input === 'touch' ? control.tap() : control.click());
   const capture = async (name: string) => {
     if (captureAll) {
       await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({ path: info.outputPath('pages', `${name}.png`) });
+      await page.screenshot({ path: info.outputPath('pages', `${name}.png`), scale: 'css' });
       const record = records.at(-1);
       if (record) record.screenshot = `pages/${name}.png`;
     }
@@ -72,9 +85,81 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
   page.on('pageerror', (error) => errors.push(error.message));
   const audit = async (surface: string, selector: string) => {
     const scope = page.locator(selector);
-    const report = await scope.evaluate((element) => {
+    if (selector === '.drawer-sheet') {
+      await expect
+        .poll(() =>
+          scope.evaluate((sheet) =>
+            sheet.getAnimations().every((a) => !a.pending && a.playState !== 'running'),
+          ),
+        )
+        .toBe(true);
+    }
+    const report = await scope.evaluate((element, insets) => {
       const visible = (el: HTMLElement) =>
         el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      const onScreen = (r: DOMRect, safe?: typeof insets) =>
+        r.left >= (safe?.left ?? 0) - 1 &&
+        r.right <= innerWidth - (safe?.right ?? 0) + 1 &&
+        r.top >= (safe?.top ?? 0) - 1 &&
+        r.bottom <= innerHeight - (safe?.bottom ?? 0) + 1;
+      const hitAtCenter = (el: Element, r: DOMRect) =>
+        el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      const paintBounds = (el: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getBoundingClientRect();
+      };
+      const fixedIssues: string[] = [];
+      if (element.id === 'ui') {
+        const name = element.querySelector('.player-name');
+        const side = element.querySelector(
+          matchMedia('(orientation: landscape) and (max-height: 600px)').matches
+            ? '.village-status'
+            : '.resources',
+        );
+        if (name && side && paintBounds(name).right > side.getBoundingClientRect().left)
+          fixedIssues.push('village name overlaps adjacent HUD');
+        for (const label of element.querySelectorAll(
+          '.player-name, .resource-topline, .village-status .brand, .coach-banner',
+        )) {
+          if (!onScreen(label.getBoundingClientRect(), insets))
+            fixedIssues.push(`unsafe ${label.className}`);
+        }
+        const replay = element.querySelector('.replay-transport');
+        if (replay && !onScreen(replay.getBoundingClientRect(), insets))
+          fixedIssues.push('unsafe replay frame');
+        for (const control of replay?.querySelectorAll('input, button') ?? []) {
+          const r = control.getBoundingClientRect();
+          if (!onScreen(r, insets) || (!control.matches(':disabled') && !hitAtCenter(control, r)))
+            fixedIssues.push(`unsafe or unreachable ${control.getAttribute('data-action')}`);
+        }
+      }
+      if (element.matches('.drawer-sheet')) {
+        const strip = element.querySelector('.drawer-body')!;
+        const stripBox = strip.getBoundingClientRect();
+        if (!onScreen(stripBox, insets)) fixedIssues.push('unsafe drawer scrollport');
+        // Boost offers can require vertical scrolling. The primary add/remove
+        // controls of the leading prepared troop should fit before any scroll.
+        if (element.matches('[data-drawer="army"]')) {
+          const remove = strip.querySelector(
+            '.army-tile[data-army-prepared="true"] [data-action^="remove-troop:"]',
+          );
+          const r = remove?.getBoundingClientRect();
+          if (r && r.bottom > stripBox.bottom + 1)
+            fixedIssues.push('leading Army removal is clipped');
+          const tools = strip.querySelector('.modern-army-actions');
+          if (tools) {
+            const toolsBox = tools.getBoundingClientRect();
+            const top = Math.max(stripBox.top, toolsBox.top);
+            const bottom = Math.min(stripBox.bottom, toolsBox.bottom);
+            for (const button of tools.querySelectorAll('button')) {
+              const r = button.getBoundingClientRect();
+              if (r.top < top - 1 || r.bottom > bottom + 1)
+                fixedIssues.push(`clipped Army tool ${button.getAttribute('data-action')}`);
+            }
+          }
+        }
+      }
       const controls = [
         ...element.querySelectorAll<HTMLElement>(
           'button, a[href], input:not([type="hidden"]):not([type="file"]), select, [data-add], [data-drag], summary',
@@ -142,11 +227,6 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
       const geometry = shell
         ? (() => {
             const box = shell.getBoundingClientRect();
-            const onScreen = (r: DOMRect) =>
-              r.left >= -1 &&
-              r.right <= innerWidth + 1 &&
-              r.top >= -1 &&
-              r.bottom <= innerHeight + 1;
             const withinShell = (r: DOMRect) =>
               onScreen(r) &&
               r.left >= box.left - 1 &&
@@ -155,7 +235,7 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
               r.bottom <= box.bottom + 1;
             const sections = [
               ...shell.querySelectorAll<HTMLElement>(
-                ':scope > .modal-header, :scope > .modal-body, :scope > .modal-footer, :scope > .drawer-head, :scope > .drawer-body, :scope > .drawer-foot, :scope > .campaign-summary, :scope > .campaign-nav, :scope > .campaign-rules',
+                ':scope > .modal-header, :scope > .modal-body, :scope > .modal-footer, :scope > .drawer-head, :scope > .drawer-body, :scope > .drawer-foot, :scope > .campaign-summary, :scope > .campaign-nav, :scope > .campaign-rules, :scope > .result-actions',
               ),
             ].map((part) => ({
               section: part.className,
@@ -169,17 +249,13 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
             }));
             const close = shell.querySelector<HTMLElement>('.close-btn');
             const closeBox = close?.getBoundingClientRect();
-            const hit =
-              closeBox &&
-              document.elementFromPoint(
-                closeBox.x + closeBox.width / 2,
-                closeBox.y + closeBox.height / 2,
-              );
             return {
               width: box.width,
               height: box.height,
-              onScreen: onScreen(box),
-              closeReachable: !closeBox || (onScreen(closeBox) && !!hit && close!.contains(hit)),
+              // Drawers are full-bleed; their controls, not their paint, must clear insets.
+              onScreen: onScreen(box, shell.matches('.drawer-sheet') ? undefined : insets),
+              closeReachable:
+                !close || (onScreen(closeBox!, insets) && hitAtCenter(close, closeBox!)),
               sections,
             };
           })()
@@ -189,9 +265,10 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
         invalidTabGroup: tabs.some((valid) => !valid),
         clipped,
         detachedPresetTitles,
+        fixedIssues,
         geometry,
       };
-    });
+    }, insets);
     const unnamed = await Promise.all(
       ['button', 'tab', 'switch', 'combobox', 'textbox', 'slider', 'link'].map(async (role) => ({
         role,
@@ -207,6 +284,7 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
       findings.push(
         `${surface}: ${report.detachedPresetTitles} detached or overlapping army slot titles`,
       );
+    for (const issue of report.fixedIssues) findings.push(`${surface}: ${issue}`);
     if (report.geometry) {
       if (!report.geometry.onScreen || !report.geometry.closeReachable)
         findings.push(`${surface}: window or close control is not fully reachable`);
@@ -236,7 +314,7 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
       model.shortfall = null;
       hud.render();
     });
-  const visit = async (panel: string, profile: string) => {
+  const visit = async (panel: string, village: string) => {
     await page.evaluate((panel) => {
       const { model: m, hud } = window.__game;
       if (panel === 'info') m.selected = m.townhall!.id;
@@ -273,14 +351,15 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
       hud.show(panel);
     }, panel);
     const modal = page.locator(`[data-panel="${panel}"]`);
-    await expect(modal, `${profile} ${panel}`).toBeVisible();
+    await expect(modal, `${village} ${panel}`).toBeVisible();
     await expect(modal.locator('#modal-title')).not.toBeEmpty();
-    await audit(`${profile} ${panel}`, '.modal');
+    await audit(`${village} ${panel}`, '.modal');
     opened.add(panel);
-    if (profile === 'developed') await capture(panel);
-    else if (extended) await capture(`${profile}-${panel}`);
+    if (village === 'developed') await capture(panel);
+    else if (extended) await capture(`${village}-${panel}`);
     if (
-      profile === 'developed' &&
+      village === 'developed' &&
+      !captureAll &&
       [
         'merge-details',
         'settings',
@@ -292,37 +371,59 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
     )
       await page.screenshot({ path: info.outputPath(`${panel}.png`) });
     await closePanel();
-    if (profile === 'developed' && ['recipe-confirm', 'cookbook'].includes(panel))
+    if (village === 'developed' && ['recipe-confirm', 'cookbook'].includes(panel))
       await page.evaluate(() => {
         window.__game.model.townhall!.level = 18;
         window.__game.hud.render();
       });
   };
-  const drawers = async (profile: string) => {
-    await page.locator('.shop-btn').tap();
+  const drawers = async (village: string) => {
+    await activate(page.locator('.shop-btn'));
     const tabs = await page
       .locator('.shop-tabs [data-action]')
       .evaluateAll((els) => els.map((el) => el.getAttribute('data-action')!));
     for (const tab of tabs) {
-      await page.locator(`[data-action="${tab}"]`).tap();
-      await audit(`${profile} ${tab}`, '.drawer-sheet');
-      if (profile === 'developed') await capture(tab.replace(':', '-').toLowerCase());
-      else if (extended) await capture(`${profile}-${tab.replace(':', '-').toLowerCase()}`);
+      await activate(page.locator(`[data-action="${tab}"]`));
+      await audit(`${village} ${tab}`, '.drawer-sheet');
+      if (village === 'developed') await capture(tab.replace(':', '-').toLowerCase());
+      else if (extended) await capture(`${village}-${tab.replace(':', '-').toLowerCase()}`);
     }
-    await page.locator('[data-action="close-drawer"]').tap();
-    await page.locator('.train-add').tap();
-    await audit(`${profile} army`, '.drawer-sheet');
-    if (profile === 'developed') await capture('army-drawer');
-    else if (extended) await capture(`${profile}-army-drawer`);
-    await page.locator('[data-action="close-drawer"]').tap();
+    await activate(page.locator('[data-action="close-drawer"]'));
+    await activate(page.locator('.train-add'));
+    await audit(`${village} army`, '.drawer-sheet');
+    if (village === 'developed') await capture('army-drawer');
+    else if (extended) await capture(`${village}-army-drawer`);
+    await activate(page.locator('[data-action="close-drawer"]'));
   };
   try {
     await boot(page);
-    if (!advancedOnly) {
+    environment = await page.evaluate(() => ({
+      width: window.innerWidth,
+      height: window.innerHeight,
+      dpr: window.devicePixelRatio,
+      pointer: matchMedia('(pointer: coarse)').matches ? 'coarse' : 'fine',
+    }));
+    expect([environment.width, environment.height], 'CSS viewport size').toEqual([
+      profile.width,
+      profile.height,
+    ]);
+    if (insets) {
+      const applied = await page.locator('#safe-probe').evaluate((probe) => {
+        const style = getComputedStyle(probe);
+        return {
+          top: parseFloat(style.paddingTop),
+          right: parseFloat(style.paddingRight),
+          bottom: parseFloat(style.paddingBottom),
+          left: parseFloat(style.paddingLeft),
+        };
+      });
+      expect(applied, 'CSS safe-area insets').toEqual(insets);
+    }
+    if (extended || !advancedOnly) {
       await audit('onboarding', '#ui');
       if (extended) await capture('onboarding');
     }
-    await page.locator('[data-action="skip-tutorial"]').tap();
+    await activate(page.locator('[data-action="skip-tutorial"]'));
     if (!advancedOnly) {
       await audit('starter village', '#ui');
       if (extended) await capture('starter-village');
@@ -399,7 +500,7 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
         scene.sync();
         hud.render();
       }, objectIds);
-      await page.locator('.selected-building [data-action^="move:"]').tap();
+      await activate(page.locator('.selected-building [data-action^="move:"]'));
       const aim = await page.evaluate(() => {
         const { model: m, scene } = window.__game;
         let nearest: { x: number; y: number; distance: number } | undefined;
@@ -434,18 +535,18 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
       );
       await audit('blocked placement', '#ui');
       await capture('placement-blocked');
-      await page.getByRole('button', { name: 'Discard placement' }).tap();
+      await activate(page.getByRole('button', { name: 'Discard placement' }));
       await expect(page.locator('.placement-banner')).toHaveCount(0);
       await page.evaluate(() => window.__game.scene.toggleKeyCursor(false));
     }
-    await page.locator('[data-action="edit"]').tap();
+    await activate(page.locator('[data-action="edit"]'));
     await expect(page.locator('#toast')).toContainText('Edit mode');
     await audit('village edit', '#ui');
     await capture('edit');
-    await page.locator('[data-action="edit-done"]').tap();
+    await activate(page.locator('[data-action="edit-done"]'));
     await expect(page.locator('#toast')).not.toHaveClass(/show/);
-    await page.locator('.attack-btn').tap();
-    await page.locator('[data-action="attack:0"]').tap();
+    await activate(page.locator('.attack-btn'));
+    await activate(page.locator('[data-action="attack:0"]'));
     await page.waitForFunction(() => !window.__game.scene.battleArtPending());
     await audit('scouting', '#ui');
     await capture('battle-scouting');
@@ -458,24 +559,24 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
     });
     await audit('live battle', '#ui');
     await capture('live-battle');
-    await page.locator('[data-action="surrender"]').tap();
+    await activate(page.locator('[data-action="surrender"]'));
     await audit('surrender', '.modal');
     await capture('surrender');
     opened.add('surrender');
-    await page.locator('[data-action="end"]').tap();
+    await activate(page.locator('[data-action="end"]'));
     await expect(page.locator('.result-modal')).toBeVisible();
     await audit('battle results', '#modal-root');
     await capture('battle-results');
-    await page.locator('[data-action="home"]').tap();
-    await page.locator('[data-action="battle-log"]').tap();
+    await activate(page.locator('[data-action="home"]'));
+    await activate(page.locator('[data-action="battle-log"]'));
     await audit('populated battle log', '.modal');
     await capture('populated-battle-log');
     const replay = page.locator('.modal [data-action^="replay:"]').first();
     await expect(replay).toBeVisible();
-    await replay.tap();
+    await activate(replay);
     await audit('replay transport', '#ui');
     await capture('replay');
-    await page.locator('[data-action="replay-exit"]').tap();
+    await activate(page.locator('[data-action="replay-exit"]'));
     completed = true;
   } finally {
     await writeFile(
@@ -483,6 +584,11 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
       JSON.stringify(
         {
           viewport: page.viewportSize(),
+          browser: page.context().browser()?.browserType().name(),
+          browserVersion: page.context().browser()?.version(),
+          input,
+          insets,
+          environment,
           completed,
           missingPanels: [...contract.panels].filter((panel) => !opened.has(panel)),
           records,
@@ -510,20 +616,52 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
   expect(findings, 'Control audit findings').toEqual([]);
 }
 
-const auditViewports = [
-  [390, 844],
-  [568, 320],
+const extended = process.env.UI_AUDIT_EXTENDED === '1';
+const auditProfiles: AuditProfile[] = [
+  { width: 390, height: 844, input: 'touch' },
+  { width: 568, height: 320, input: 'touch', advancedOnly: true },
 ];
-if (process.env.UI_AUDIT_EXTENDED === '1') {
-  auditViewports.push([320, 568], [844, 390], [1200, 800]);
+if (extended) {
+  auditProfiles.push(
+    { width: 320, height: 568, input: 'touch' },
+    { width: 844, height: 390, input: 'touch', advancedOnly: true },
+    { width: 1200, height: 800, input: 'mouse', advancedOnly: true },
+    {
+      width: 390,
+      height: 844,
+      input: 'touch',
+      insets: { top: 59, right: 0, bottom: 34, left: 0 },
+    },
+    {
+      width: 568,
+      height: 320,
+      input: 'touch',
+      advancedOnly: true,
+      insets: { top: 0, right: 59, bottom: 21, left: 59 },
+    },
+  );
 }
-for (const [width, height] of auditViewports) {
-  test(`all page and control families have named, dispatched controls at ${width}×${height}`, async ({
-    page,
-  }, info) => {
-    test.setTimeout(240000);
-    await page.setViewportSize({ width, height });
-    await inventory(page, info, width === 568 || width === 844 || width === 1200);
+for (const profile of auditProfiles) {
+  const { width, height, input, insets } = profile;
+  test.describe(`${width}×${height}${insets ? ' with insets' : ''}`, () => {
+    test.use({
+      viewport: { width, height },
+      hasTouch: input === 'touch',
+      isMobile: input === 'touch',
+      deviceScaleFactor: extended && input === 'touch' ? 2 : 1,
+    });
+    test('all page and control families have named, dispatched controls', async ({
+      page,
+      browserName,
+    }, info) => {
+      test.setTimeout(240000);
+      if (insets) {
+        test.skip(browserName !== 'chromium', 'Safe-area emulation requires CDP.');
+        const session = await page.context().newCDPSession(page);
+        await session.send('Emulation.setSafeAreaInsetsOverride' as never, { insets } as never);
+      }
+      await inventory(page, info, profile);
+    });
   });
 }
 

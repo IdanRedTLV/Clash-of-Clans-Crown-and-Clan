@@ -19,7 +19,10 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
   const editor = root.querySelector('.editor-header');
   const coach = root.querySelector('.coach-banner:not([inert])');
   const coaching = !!coach && !coach.closest('[inert]');
-  if (!battle && !objectCard && !placement && !editor && !coaching) return;
+  // The host has the drawer's final bounds even while the sheet animates in.
+  const drawer = '#drawer:not(.dragging):not([inert]):has(.drawer-sheet)';
+  const drawerOpen = !!root.querySelector(drawer);
+  if (!battle && !objectCard && !placement && !editor && !coaching && !drawerOpen) return;
   const protectedHud = battle
     ? '.battle-enemy,.battle-clock,.destruction,.prep-banner,.practice-guide,' +
       '.battle-bottom > button,.deploy-tray,.replay-controls'
@@ -28,7 +31,8 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
       (editor
         ? ',.editor-heading,.editor-camera,.edit-toolbar,.wall-move-toolbar,.building-context'
         : '') +
-      (coaching ? ',.coach-banner,.coach-target,.drawer-sheet' : '');
+      (coaching ? ',.coach-banner,.coach-target' : '') +
+      (drawerOpen ? `,${drawer}` : '');
   const bounds = root.getBoundingClientRect();
   const area: Box = {
     left: insets.left + GAP,
@@ -68,7 +72,9 @@ export function positionHudToast(root: HTMLElement, insets: Insets) {
         ]
       : placement
         ? [blockers, boxes('.placement-banner')]
-        : [blockers];
+        : drawerOpen
+          ? [blockers, boxes(drawer)]
+          : [blockers];
   const preferredTop = parseFloat(getComputedStyle(toast).top) || area.top;
   const originalWidth = Math.min(toast.getBoundingClientRect().width, area.right - area.left);
   toast.dataset.toastAnchor = '';

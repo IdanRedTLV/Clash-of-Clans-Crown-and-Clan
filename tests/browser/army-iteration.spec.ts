@@ -297,6 +297,80 @@ test('held preparation updates housing live, stops at capacity and retains unava
   await expect(page.locator('.army-over-capacity')).toContainText('Deploy or remove spells');
 });
 
+test('compact Army pickers fit their longest labels without shrinking the search prompt', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await boot(page);
+  await page.locator('.train-add').tap();
+  await page.getByLabel('Army availability').selectOption('unlocked');
+  const search = page.getByRole('searchbox', { name: 'Search troops and spells' });
+  expect(
+    await search.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+  ).toBeGreaterThanOrEqual(16);
+  const clipped = await page.locator('.army-filters').evaluate(async (filters) => {
+    await document.fonts.ready;
+    const context = document.createElement('canvas').getContext('2d')!;
+    return [...filters.querySelectorAll<HTMLInputElement | HTMLSelectElement>('select,input')]
+      .filter((control) => {
+        const style = getComputedStyle(control);
+        const usableWidth =
+          control.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const labels =
+          control instanceof HTMLSelectElement
+            ? [...control.options].map((option) => option.label)
+            : [control.placeholder];
+        return labels.some((label) => context.measureText(label).width > usableWidth + 1);
+      })
+      .map((control) => control.id);
+  });
+  expect(clipped).toEqual([]);
+  await expect(page.getByLabel('Army family')).toHaveCSS('background-image', /url\(/);
+  await page.getByLabel('Army family').selectOption('elixir');
+  await expect(page.locator('.army-tile[data-army-prepared="true"]').first()).toBeVisible();
+});
+
+test('transient notices stay clear of Shop tabs and Army actions in compact landscape', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  await boot(page);
+  for (const [launcher, drawer] of [
+    ['.shop-btn', 'shop'],
+    ['.train-add', 'army'],
+  ]) {
+    await page.evaluate(() => window.__game.hud.toast('Diggy is ready at the Pet House!'));
+    await page.locator(launcher).tap();
+    const toast = page.locator('#toast');
+    await expect(toast).toHaveClass('show');
+    await expect
+      .poll(() =>
+        toast.evaluate((el) => {
+          const message = el.getBoundingClientRect();
+          const sheet = document.querySelector('.drawer-sheet')!.getBoundingClientRect();
+          return message.bottom <= sheet.top && message.top >= 0;
+        }),
+      )
+      .toBe(true);
+    if (drawer === 'shop') {
+      await page.getByRole('tab', { name: 'Resources' }).tap();
+      await expect(page.getByRole('tab', { name: 'Resources' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+    } else {
+      const remove = page.locator('[data-action="remove-troop:swordsman"]');
+      const count = page.locator('[data-army-count="troop:swordsman"]');
+      const before = Number(await count.textContent());
+      await expect(remove).toBeInViewport({ ratio: 1 });
+      await remove.tap();
+      await expect(count).toHaveText(String(before - 1));
+    }
+    await page.locator('[data-action="close-drawer"]').tap();
+  }
+});
+
 test('every Super Troop quote, availability filter, cancellation and potion action agrees with the model', async ({
   page,
 }) => {
