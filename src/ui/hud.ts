@@ -45,6 +45,7 @@ import { nativeUnitStats } from '../game/native-units';
 import { SPLIT_HOG_KINDS, isSplitHog, type DeployTroopKind } from '../game/recalled-split-troops';
 import { archerTowerPortrait } from './archer-tower-portrait';
 import { positionHudToast } from './hud-toast';
+import { floatingPlacementPosition, type PlacementBox } from './floating-placement';
 import { visibleInterval } from './visible-interval';
 import { infernoStats } from '../game/inferno-weapon';
 import { cannonIconAsset } from '../game/cannon-art';
@@ -1333,6 +1334,7 @@ export class HUD {
   private readonly clouds: CloudTransition;
   private readonly starCalloutEl: HTMLElement;
   private readonly canvasPlaceEl: HTMLElement;
+  private canvasPlacementBoxes: PlacementBox[] | null = null;
   private starCalloutTimer: number | null = null;
   private lastCountdownSec = -1;
   private hasRendered = false;
@@ -1481,6 +1483,8 @@ export class HUD {
           this.updateLive();
         }
         this.safeInsets = null;
+        this.canvasPlacementBoxes = null;
+        this.positionCanvasPlaceActions(this.scene.ghostScreenPoint());
         // Narrowing the viewport can leave the selected deployment card offscreen.
         // Move only the tray, keeping both the selection and the battlefield in place.
         const tray = this.hudEl.querySelector<HTMLElement>('.deploy-tray .army-tray');
@@ -1737,17 +1741,34 @@ export class HUD {
     );
   }
   private positionCanvasPlaceActions(point: { x: number; y: number; valid: boolean } | null) {
-    if (!point || this.model.battle) {
+    if (!point || this.model.battle || this.panel || this.drawerPanel || this.dragging) {
       if (!this.canvasPlaceEl.hidden) this.canvasPlaceEl.hidden = true;
       return;
     }
-    const pad = 54;
-    const x = Math.max(pad, Math.min(window.innerWidth - pad, point.x));
-    const y = Math.max(76, Math.min(window.innerHeight - 96, point.y + 18));
-    this.canvasPlaceEl.style.left = `${Math.round(x)}px`;
-    this.canvasPlaceEl.style.top = `${Math.round(y)}px`;
+    this.patchPlacementStatus();
+    const safe = this.insets();
+    // Measure fixed chrome on structural/size changes, not on every ghost frame.
+    this.canvasPlacementBoxes ??= Array.from(this.root.querySelectorAll<HTMLElement>(
+      '#hud button,.player-hud,.village-status,.resources,.left-tools,.right-tools,.bottom-left,.bottom-right,.bottom-center,.editor-heading,.editor-camera,.edit-toolbar,.placement-banner,.coach-banner',
+    )).flatMap((element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.width && rect.height && getComputedStyle(element).visibility === 'visible'
+        ? [{ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }]
+        : [];
+    });
+    const next = floatingPlacementPosition({
+      left: safe.left + 8, top: safe.top + 8,
+      right: innerWidth - safe.right - 8, bottom: innerHeight - safe.bottom - 8,
+    }, this.canvasPlacementBoxes, point);
+    if (!next) {
+      // Tap/drop, keyboard placement and the main Cancel action remain usable.
+      this.canvasPlaceEl.hidden = true;
+      return;
+    }
+    this.canvasPlaceEl.style.left = `${Math.round(next.x)}px`;
+    this.canvasPlaceEl.style.top = `${Math.round(next.y)}px`;
     const confirmBtn = this.canvasPlaceEl.querySelector<HTMLButtonElement>('.confirm');
-    if (confirmBtn) confirmBtn.disabled = !point.valid;
+    if (confirmBtn) confirmBtn.disabled = !point.valid || !!this.placementBlocker();
     if (this.canvasPlaceEl.hidden) this.canvasPlaceEl.hidden = false;
   }
   private clearStarCallout() {
@@ -4292,12 +4313,25 @@ export class HUD {
         if (m.placement) this.drawerPanel = null;
         this.render();
         break;
-      case 'confirm-place':
+      case 'confirm-place': {
+        // The floating button confirms the recorded ghost tile, not the tile
+        // underneath the button. Recheck live eligibility before spending.
+        if (
+          m.battle ||
+          this.panel ||
+          this.drawerPanel ||
+          this.dragging ||
+          this.canvasPlaceEl.hidden ||
+          !this.scene.ghostScreenPoint()?.valid ||
+          this.placementBlocker()
+        ) break;
         if (this.scene.confirmGhostPlacement()) {
+          this.positionCanvasPlaceActions(null);
           this.render();
           document.getElementById('game')?.focus({ preventScroll: true });
         }
         break;
+      }
       case 'decoration':
         m.beginDecoration(arg);
         if (m.decorationPlacement) this.drawerPanel = null;
@@ -5217,6 +5251,9 @@ export class HUD {
     if (buildingShortcut) buildingShortcut.hidden = !!b || this.scene.uiBlocked;
     this.contextEl.inert = this.scene.uiBlocked;
     this.drawerEl.inert = this.scene.uiBlocked;
+    this.canvasPlaceEl.inert = this.scene.uiBlocked;
+    this.canvasPlacementBoxes = null;
+    this.positionCanvasPlaceActions(this.scene.ghostScreenPoint());
     const modalMarkup = result ? this.result() : this.panel ? this.modal() : '';
     if (modalMarkup !== this.modalMarkup) {
       const root = this.modalEl;
@@ -6583,6 +6620,28 @@ export class HUD {
           : '';
     return `<section class="placement-banner${m.editing ? ' placement-in-editor' : ''}" aria-label="Placement controls" data-placement-kind="${m.placement || m.decorationPlacement || movingObstacle?.kind}" data-placement-mode="${moving ? 'move' : stashed ? 'stash' : 'buy'}"><div class="placement-copy"><b>${moving ? 'Move' : 'Place'} ${html(d.name)}</b><small class="placement-quote">${d.size}×${d.size} ${d.size === 1 ? 'tile' : 'tiles'} · ${html(quote)}</small></div>${button('cancel', 'Cancel', 'game-btn stone placement-cancel', `aria-label="${movingObstacle ? 'Cancel moving' : 'Cancel placement'}" title="Cancel · Escape"`)}<small class="placement-status" data-placement-state="aim">Choose a tile on the map</small></section>`;
   }
+  private placementBlocker(): string | null {
+    const m = this.model;
+    if (m.placement && m.moving === null) {
+      const price = buildPrice(m.placement, m.countOf(m.placement));
+      if (isMergedKind(m.placement)) return 'Requires a defense merge';
+      if (m.countOf(m.placement) >= m.maxCount(m.placement)) return 'Building limit reached';
+      if (needsBuilder(m.placement) && m.busy >= m.builders) return 'All builders are busy';
+      if (m.state[price.resource] < price.cost)
+        return `Need ${price.resource === 'gems' ? 'Gems' : GEM_TEXTS[price.resource]} to build`;
+    } else if (
+      m.decorationPlacement &&
+      m.movingDecoration === null &&
+      !m.stashedDecorations[m.decorationPlacement]
+    ) {
+      const d = DECORATIONS[m.decorationPlacement];
+      if (m.chiefLevel < d.chiefLevel || m.decorationCount(m.decorationPlacement) >= d.max)
+        return 'Shop requirement not met';
+      if (m.state[d.resource] < d.cost)
+        return `Need ${d.resource === 'gems' ? 'Gems' : GEM_TEXTS[d.resource]} to place`;
+    }
+    return null;
+  }
   private placementStatus() {
     const m = this.model;
     const target = this.scene.placementTarget();
@@ -6602,33 +6661,20 @@ export class HUD {
       };
     if (target.issue === 'occupied')
       return { state: 'blocked', text: 'Space blocked · choose another tile' };
-    if (m.placement && m.moving === null) {
-      const price = buildPrice(m.placement, m.countOf(m.placement));
-      if (isMergedKind(m.placement)) return { state: 'blocked', text: 'Requires a defense merge' };
-      if (m.countOf(m.placement) >= m.maxCount(m.placement))
-        return { state: 'blocked', text: 'Building limit reached' };
-      if (needsBuilder(m.placement) && m.busy >= m.builders)
-        return { state: 'blocked', text: 'All builders are busy' };
-      if (m.state[price.resource] < price.cost)
-        return {
-          state: 'blocked',
-          text: `Need ${price.resource === 'gems' ? 'Gems' : GEM_TEXTS[price.resource]} to build`,
-        };
-    } else if (
-      m.decorationPlacement &&
-      m.movingDecoration === null &&
-      !m.stashedDecorations[m.decorationPlacement]
-    ) {
-      const d = DECORATIONS[m.decorationPlacement];
-      if (m.chiefLevel < d.chiefLevel || m.decorationCount(m.decorationPlacement) >= d.max)
-        return { state: 'blocked', text: 'Shop requirement not met' };
-      if (m.state[d.resource] < d.cost)
-        return {
-          state: 'blocked',
-          text: `Need ${d.resource === 'gems' ? 'Gems' : GEM_TEXTS[d.resource]} to place`,
-        };
-    }
+    const blocker = this.placementBlocker();
+    if (blocker) return { state: 'blocked', text: blocker };
     return { state: 'clear', text: `Clear tile · ${text}` };
+  }
+  private patchPlacementStatus() {
+    const label = this.contextEl.querySelector<HTMLElement>('.placement-status');
+    if (!label) return;
+    const status = this.placementStatus();
+    if (label.dataset.placementState !== status.state) label.dataset.placementState = status.state;
+    if (label.textContent !== status.text) {
+      setText(label, status.text);
+      this.canvasPlacementBoxes = null;
+      if (this.root.querySelector('#toast.show')) this.scheduleToastPosition();
+    }
   }
   private context() {
     const m = this.model;
@@ -12229,15 +12275,13 @@ export class HUD {
       }
     }
     if (m.placement || m.decorationPlacement || m.movingObstacle !== null) {
-      const label = this.contextEl.querySelector<HTMLElement>('.placement-status');
-      if (label) {
-        const status = this.placementStatus();
-        if (label.dataset.placementState !== status.state)
-          label.dataset.placementState = status.state;
-        if (label.textContent !== status.text) {
-          setText(label, status.text);
-          if (this.root.querySelector('#toast.show')) this.scheduleToastPosition();
-        }
+      this.patchPlacementStatus();
+      if (this.canvasPlacementBoxes === null)
+        this.positionCanvasPlaceActions(this.scene.ghostScreenPoint());
+      if (!this.canvasPlaceEl.hidden) {
+        const confirm = this.canvasPlaceEl.querySelector<HTMLButtonElement>('.confirm');
+        if (confirm)
+          confirm.disabled = !this.scene.ghostScreenPoint()?.valid || !!this.placementBlocker();
       }
     }
     this.patchBattleScout();

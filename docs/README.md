@@ -92,6 +92,7 @@ notes in those references are not current release guarantees.
 - [Army camp occupants](CAMP-PRESENTATION.md)
 - [Compact village controls](COMPACT-HUD.md)
 - [Shared game interface and UI alignment](UI-ALIGNMENT.md)
+- [Authored interface verification and page-by-page evidence](UI-FIDELITY-VERIFICATION.md)
 - [Canvas gesture cancellation](INPUT-GESTURES.md)
 - [Native-density rendering](DISPLAY-DENSITY.md)
 - [Level texture pages](TEXTURE-PAGES.md)

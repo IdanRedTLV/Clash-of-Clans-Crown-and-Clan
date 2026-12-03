@@ -53,13 +53,21 @@ async function develop(page: Page) {
 }
 
 async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
-  const records: { surface: string; controls: any[] }[] = [];
+  const records: { surface: string; controls: any[]; geometry: unknown; screenshot?: string }[] =
+    [];
   const errors: string[] = [];
   const findings: string[] = [];
   const opened = new Set<string>();
+  let completed = false;
   const captureAll = process.env.UI_AUDIT_CAPTURE_ALL === '1';
+  const extended = process.env.UI_AUDIT_EXTENDED === '1';
   const capture = async (name: string) => {
-    if (captureAll) await page.screenshot({ path: info.outputPath('pages', `${name}.png`) });
+    if (captureAll) {
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: info.outputPath('pages', `${name}.png`) });
+      const record = records.at(-1);
+      if (record) record.screenshot = `pages/${name}.png`;
+    }
   };
   page.on('pageerror', (error) => errors.push(error.message));
   const audit = async (surface: string, selector: string) => {
@@ -126,11 +134,62 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
           (!!next && header.bottom > next.top + 1)
         );
       }).length;
+      // Independently check fixed window chrome. Drawer catalogs intentionally
+      // scroll horizontally, so only the header and footer must fit their width.
+      const shell = element.matches('.modal, .drawer-sheet, .result-modal')
+        ? element
+        : element.querySelector('.result-modal');
+      const geometry = shell
+        ? (() => {
+            const box = shell.getBoundingClientRect();
+            const onScreen = (r: DOMRect) =>
+              r.left >= -1 &&
+              r.right <= innerWidth + 1 &&
+              r.top >= -1 &&
+              r.bottom <= innerHeight + 1;
+            const withinShell = (r: DOMRect) =>
+              onScreen(r) &&
+              r.left >= box.left - 1 &&
+              r.right <= box.right + 1 &&
+              r.top >= box.top - 1 &&
+              r.bottom <= box.bottom + 1;
+            const sections = [
+              ...shell.querySelectorAll<HTMLElement>(
+                ':scope > .modal-header, :scope > .modal-body, :scope > .modal-footer, :scope > .drawer-head, :scope > .drawer-body, :scope > .drawer-foot, :scope > .campaign-summary, :scope > .campaign-nav, :scope > .campaign-rules',
+              ),
+            ].map((part) => ({
+              section: part.className,
+              width: part.clientWidth,
+              height: part.clientHeight,
+              horizontalOverflow: Math.max(0, part.scrollWidth - part.clientWidth),
+              allowsHorizontalScroll:
+                ['auto', 'scroll'].includes(getComputedStyle(part).overflowX) &&
+                part.classList.contains('drawer-body'),
+              onScreen: withinShell(part.getBoundingClientRect()),
+            }));
+            const close = shell.querySelector<HTMLElement>('.close-btn');
+            const closeBox = close?.getBoundingClientRect();
+            const hit =
+              closeBox &&
+              document.elementFromPoint(
+                closeBox.x + closeBox.width / 2,
+                closeBox.y + closeBox.height / 2,
+              );
+            return {
+              width: box.width,
+              height: box.height,
+              onScreen: onScreen(box),
+              closeReachable: !closeBox || (onScreen(closeBox) && !!hit && close!.contains(hit)),
+              sections,
+            };
+          })()
+        : null;
       return {
         controls,
         invalidTabGroup: tabs.some((valid) => !valid),
         clipped,
         detachedPresetTitles,
+        geometry,
       };
     });
     const unnamed = await Promise.all(
@@ -148,13 +207,23 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
       findings.push(
         `${surface}: ${report.detachedPresetTitles} detached or overlapping army slot titles`,
       );
+    if (report.geometry) {
+      if (!report.geometry.onScreen || !report.geometry.closeReachable)
+        findings.push(`${surface}: window or close control is not fully reachable`);
+      for (const part of report.geometry.sections) {
+        if (!part.onScreen || part.height <= 0 || part.width <= 0)
+          findings.push(`${surface}: unusable ${part.section}`);
+        if (!part.allowsHorizontalScroll && part.horizontalOverflow > 1)
+          findings.push(`${surface}: ${part.section} overflows by ${part.horizontalOverflow}px`);
+      }
+    }
     for (const control of report.controls) {
       if (!control.action) continue;
       const verb = control.action.split(':')[0];
       if (!contract.handled.has(verb) && !contract.inputActions.has(verb))
         findings.push(`${surface}: no handler for ${control.action}`);
     }
-    records.push({ surface, controls: report.controls });
+    records.push({ surface, controls: report.controls, geometry: report.geometry });
   };
   const closePanel = () =>
     page.evaluate(() => {
@@ -174,7 +243,11 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
       if (panel === 'import-confirm') hud.pendingImport = structuredClone(m.state);
       if (panel === 'treasure') {
         const q = m.resourcePack('gold', 10);
-        hud.treasureConfirm = { resource: 'gold', share: 10, reviewed: { amount: q.amount, gems: q.gems } };
+        hud.treasureConfirm = {
+          resource: 'gold',
+          share: 10,
+          reviewed: { amount: q.amount, gems: q.gems },
+        };
       }
       if (panel === 'shortfall')
         m.shortfall = {
@@ -205,6 +278,7 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
     await audit(`${profile} ${panel}`, '.modal');
     opened.add(panel);
     if (profile === 'developed') await capture(panel);
+    else if (extended) await capture(`${profile}-${panel}`);
     if (
       profile === 'developed' &&
       [
@@ -233,19 +307,25 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
       await page.locator(`[data-action="${tab}"]`).tap();
       await audit(`${profile} ${tab}`, '.drawer-sheet');
       if (profile === 'developed') await capture(tab.replace(':', '-').toLowerCase());
+      else if (extended) await capture(`${profile}-${tab.replace(':', '-').toLowerCase()}`);
     }
     await page.locator('[data-action="close-drawer"]').tap();
     await page.locator('.train-add').tap();
     await audit(`${profile} army`, '.drawer-sheet');
     if (profile === 'developed') await capture('army-drawer');
+    else if (extended) await capture(`${profile}-army-drawer`);
     await page.locator('[data-action="close-drawer"]').tap();
   };
   try {
     await boot(page);
-    if (!advancedOnly) await audit('onboarding', '#ui');
+    if (!advancedOnly) {
+      await audit('onboarding', '#ui');
+      if (extended) await capture('onboarding');
+    }
     await page.locator('[data-action="skip-tutorial"]').tap();
     if (!advancedOnly) {
       await audit('starter village', '#ui');
+      if (extended) await capture('starter-village');
       await drawers('starter');
       for (const panel of ordinary.filter((p) => p !== 'cookbook')) await visit(panel, 'starter');
     }
@@ -277,12 +357,86 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
         kind,
       ).toHaveCount(1);
       await audit(`context ${kind}`, '#context');
+      if (extended) await capture(`context-${kind}`);
       await page.evaluate(() => {
         const { model: m, hud } = window.__game;
         m.state.buildings = m.state.buildings.filter((b) => b.id !== 999_999);
         m.cancel();
         hud.render();
       });
+    }
+    if (extended) {
+      // World-object selections and placement controls are not modal panel
+      // types. Include them explicitly in the visual inventory.
+      const objectIds = await page.evaluate(() => {
+        const { model: m, hud, scene } = window.__game;
+        const obstacle = m.state.nextId++,
+          decoration = m.state.nextId++;
+        m.state.obstacles.push({ id: obstacle, kind: 'pine-tree', x: 10, y: 10, movable: true });
+        (m.state.decorations ??= []).push({ id: decoration, kind: 'torch', x: 14, y: 10 });
+        m.selected = -obstacle;
+        scene.sync();
+        hud.render();
+        return { obstacle, decoration };
+      });
+      await expect(page.locator('.obstacle-context')).toBeVisible();
+      await audit('obstacle context', '#context');
+      await capture('obstacle-context');
+      await page.evaluate((id) => {
+        const { model: m, hud } = window.__game;
+        m.selectDecoration(id);
+        hud.render();
+      }, objectIds.decoration);
+      await expect(page.locator('.decoration-context')).toBeVisible();
+      await audit('decoration context', '#context');
+      await capture('decoration-context');
+      await page.evaluate(({ obstacle, decoration }) => {
+        const { model: m, hud, scene } = window.__game;
+        m.cancel();
+        m.state.obstacles = m.state.obstacles.filter((o) => o.id !== obstacle);
+        m.state.decorations = m.state.decorations!.filter((d) => d.id !== decoration);
+        m.selected = m.state.buildings.find((b) => b.kind === 'goldmine')!.id;
+        scene.sync();
+        hud.render();
+      }, objectIds);
+      await page.locator('.selected-building [data-action^="move:"]').tap();
+      const aim = await page.evaluate(() => {
+        const { model: m, scene } = window.__game;
+        let nearest: { x: number; y: number; distance: number } | undefined;
+        for (let x = 2; x < 45; x++)
+          for (let y = 2; y < 45; y++) {
+            if (!m.canPlace(m.placement!, x, y, m.moving ?? undefined)) continue;
+            const p = scene.screenFor(x + 1.5, y + 1.5);
+            const distance = Math.hypot(p.x - innerWidth / 2, p.y - innerHeight / 2);
+            if (!nearest || distance < nearest.distance) nearest = { x, y, distance };
+          }
+        if (!nearest) throw new Error('No clear placement fixture');
+        scene.keyCursor = { x: nearest.x, y: nearest.y };
+        return { x: nearest.x, y: nearest.y };
+      });
+      expect(aim).toBeDefined();
+      const confirm = page.getByRole('button', { name: 'Place here' });
+      await expect(confirm).toBeEnabled();
+      await expect(page.locator('.placement-status')).toHaveAttribute(
+        'data-placement-state',
+        'clear',
+      );
+      await audit('clear placement', '#ui');
+      await capture('placement-clear');
+      await page.evaluate(() => {
+        const { model: m, scene } = window.__game;
+        scene.keyCursor = { x: m.townhall!.x, y: m.townhall!.y };
+      });
+      await expect(confirm).toBeDisabled();
+      await expect(page.locator('.placement-status')).toHaveAttribute(
+        'data-placement-state',
+        'blocked',
+      );
+      await audit('blocked placement', '#ui');
+      await capture('placement-blocked');
+      await page.getByRole('button', { name: 'Discard placement' }).tap();
+      await expect(page.locator('.placement-banner')).toHaveCount(0);
+      await page.evaluate(() => window.__game.scene.toggleKeyCursor(false));
     }
     await page.locator('[data-action="edit"]').tap();
     await expect(page.locator('#toast')).toContainText('Edit mode');
@@ -322,12 +476,15 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
     await audit('replay transport', '#ui');
     await capture('replay');
     await page.locator('[data-action="replay-exit"]').tap();
+    completed = true;
   } finally {
     await writeFile(
       info.outputPath('controls.json'),
       JSON.stringify(
         {
           viewport: page.viewportSize(),
+          completed,
+          missingPanels: [...contract.panels].filter((panel) => !opened.has(panel)),
           records,
           errors,
           findings,
@@ -353,16 +510,20 @@ async function inventory(page: Page, info: TestInfo, advancedOnly: boolean) {
   expect(findings, 'Control audit findings').toEqual([]);
 }
 
-for (const [width, height] of [
+const auditViewports = [
   [390, 844],
   [568, 320],
-]) {
+];
+if (process.env.UI_AUDIT_EXTENDED === '1') {
+  auditViewports.push([320, 568], [844, 390], [1200, 800]);
+}
+for (const [width, height] of auditViewports) {
   test(`all page and control families have named, dispatched controls at ${width}×${height}`, async ({
     page,
   }, info) => {
     test.setTimeout(240000);
     await page.setViewportSize({ width, height });
-    await inventory(page, info, width === 568);
+    await inventory(page, info, width === 568 || width === 844 || width === 1200);
   });
 }
 

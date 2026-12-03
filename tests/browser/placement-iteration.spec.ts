@@ -283,6 +283,143 @@ test('Shop pickup shows invalid, clear and live purchase feedback and charges on
   ).toEqual({ elixir: 499850, count: 3 });
 });
 
+test('floating placement confirmation uses the ghost tile, respects live funds, and becomes inert when dismissed', async ({
+  page,
+}, info) => {
+  await openShopWithClearGround(page);
+  await page.locator('[data-action="build:goldmine"]').click();
+  const floating = page.locator('#canvas-place-actions');
+  const confirm = floating.getByRole('button', { name: 'Place here' });
+  const discard = floating.getByRole('button', { name: 'Discard placement' });
+  const occupied = await mapPoint(page, false);
+  await page.mouse.move(occupied.x, occupied.y);
+  await expect(confirm).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  const clear = await mapPoint(page, true);
+  await page.mouse.move(clear.x, clear.y);
+  await expect(confirm).toBeEnabled();
+  const tile = await page.evaluate(() => {
+    const { x, y } = window.__game.scene.placementTarget()!;
+    return { x, y };
+  });
+  await page.evaluate(() => {
+    const m = window.__game.model;
+    m.state.elixir = 0;
+    m.changed(true);
+  });
+  await expect(confirm).toBeDisabled();
+  expect(await page.evaluate(() => window.__game.model.state.buildings.length)).toBe(2);
+  await page.evaluate(() => {
+    const m = window.__game.model;
+    m.state.elixir = 500000;
+    m.changed(true);
+  });
+  await expect(confirm).toBeEnabled();
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('floating-confirm.png') });
+  await confirm.click();
+  await expect(floating).toBeHidden();
+  const committed = await page.evaluate(() => {
+    const { model: m } = window.__game;
+    const b = m.state.buildings.find((b) => b.kind === 'goldmine')!;
+    return { x: b.x, y: b.y, elixir: m.state.elixir, count: m.state.buildings.length };
+  });
+  expect(committed).toEqual({ ...tile, elixir: 499850, count: 3 });
+
+  // Move the new mine for free, then discard rather than committing its ghost.
+  await page.locator('.selected-building [data-action^="move:"]').click();
+  const next = await mapPoint(page, true);
+  await page.mouse.move(next.x, next.y);
+  await expect(discard).toBeVisible();
+  await discard.click();
+  await expect(floating).toBeHidden();
+  await page.evaluate(() =>
+    document.querySelector<HTMLButtonElement>('#canvas-place-actions .confirm')!.click(),
+  );
+  expect(
+    await page.evaluate(() => {
+      const m = window.__game.model;
+      const b = m.state.buildings.find((b) => b.kind === 'goldmine')!;
+      return { x: b.x, y: b.y, elixir: m.state.elixir, count: m.state.buildings.length };
+    }),
+  ).toEqual(committed);
+});
+
+test('floating placement actions never cover the instruction or fixed controls across five screen sizes', async ({
+  page,
+}, info) => {
+  await openShopWithClearGround(page);
+  await page.locator('[data-action="build:goldmine"]').click();
+  const samples = [];
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    const rows = await page.evaluate(() => {
+      const { model: m, scene } = window.__game;
+      const candidates = [];
+      for (let x = 2; x < 44; x++)
+        for (let y = 2; y < 44; y++) {
+          if (!m.canPlace('goldmine', x, y)) continue;
+          const p = scene.screenFor(x + 3, y + 3);
+          if (p.x > 0 && p.x < innerWidth && p.y > 0 && p.y < innerHeight)
+            candidates.push({ x, y, p });
+        }
+      const rows = [],
+        visited = new Set<string>();
+      for (const x of [0.2, 0.5, 0.8])
+        for (const y of [0.22, 0.5, 0.8]) {
+          const aim = candidates.reduce((best, candidate) => {
+            const distance = (p: { x: number; y: number }) =>
+              Math.hypot(p.x - innerWidth * x, p.y - innerHeight * y);
+            return !best || distance(candidate.p) < distance(best.p) ? candidate : best;
+          }, undefined);
+          if (!aim || visited.has(`${aim.x}:${aim.y}`)) continue;
+          visited.add(`${aim.x}:${aim.y}`);
+          scene.keyCursor = { x: aim.x, y: aim.y };
+          scene.drawOverlay(performance.now());
+          const floating = document.querySelector<HTMLElement>('#canvas-place-actions')!;
+          const box = floating.getBoundingClientRect();
+          const blockers = [...document.querySelectorAll('#hud button, .placement-banner')].flatMap(
+            (el) => {
+              const r = el.getBoundingClientRect();
+              if (!r.width || !r.height) return [];
+              return box.left < r.right &&
+                box.right > r.left &&
+                box.top < r.bottom &&
+                box.bottom > r.top
+                ? [el.getAttribute('data-action') ?? el.className]
+                : [];
+            },
+          );
+          const usable = [...floating.querySelectorAll('button')].every((el) => {
+            const r = el.getBoundingClientRect();
+            return (
+              r.width >= 44 &&
+              r.height >= 44 &&
+              el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+            );
+          });
+          rows.push({
+            aim: { x: aim.x, y: aim.y },
+            visible: !floating.hidden,
+            blockers,
+            usable,
+            fit:
+              box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight,
+          });
+        }
+      return rows;
+    });
+    expect(rows.length).toBeGreaterThan(0);
+    expect(
+      rows.filter((row) => !row.visible || !row.usable || !row.fit || row.blockers.length),
+      `${width}×${height} floating actions`,
+    ).toEqual([]);
+    samples.push({ width, height, rows });
+    await page.screenshot({ path: info.outputPath(`placement-${width}x${height}.png`) });
+  }
+  writeFileSync(info.outputPath('floating-geometry.json'), JSON.stringify(samples, null, 2));
+});
+
 test('keyboard movement evaluates its whole footprint for all three world-object types, with cancel and free placement', async ({
   page,
 }) => {

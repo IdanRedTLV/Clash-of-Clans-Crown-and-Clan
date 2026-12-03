@@ -1475,10 +1475,26 @@
   width: 44px;
   height: 44px;
   padding: 0;
+}
+/* Closing a selection never spends a resource or abandons a battle. Use the
+   same neutral face and rim for building, wall, obstacle and decoration cards. */
+.building-context > .context-close {
   border: 1px solid #c3b493;
   border-radius: 8px;
   color: #5d4f35;
   background: #f8f0dc;
+  box-shadow: inset 0 1px #fff9, var(--ui-paper-shadow);
+  text-shadow: none;
+}
+.canvas-place-btn.confirm {
+  background: var(--ui-primary);
+  border-color: var(--ui-primary-edge);
+  color: var(--ui-on-dark);
+}
+.canvas-place-btn.cancel {
+  background: var(--ui-card-paint);
+  border-color: var(--ui-line);
+  color: var(--ink);
 }
 .building-context:is(.selected-building, .world-object-context):not(.wall-context)
   > .context-close::after {
@@ -2422,6 +2438,7 @@
   flex: 0 0 44px;
 }
 .builder-menu {
+  background: var(--ui-enamel);
   scroll-padding: 8px;
   touch-action: pan-y;
 }
@@ -2479,8 +2496,9 @@
   font-weight: 600;
 }
 .builder-menu h3 {
-  color: #5f5034;
+  color: var(--ui-on-dark);
   font-size: 15px;
+  text-shadow: none;
 }
 .builder-menu .builder-list {
   gap: 7px;

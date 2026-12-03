@@ -575,3 +575,39 @@ test('selected-building and wall controls respect real safe-area insets', async 
     await cdp.detach();
   }
 });
+
+test('dismissing a wall selection uses the same neutral close treatment as other buildings', async ({
+  page,
+}, info) => {
+  await boot(page);
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    const treatments = [];
+    for (const kind of ['townhall', 'wall']) {
+      await page.evaluate((kind) => {
+        const { model, hud } = window.__game;
+        model.selected = model.state.buildings.find((building) => building.kind === kind)!.id;
+        hud.render();
+      }, kind);
+      const close = page.locator('#context .context-close');
+      treatments.push(
+        await close.evaluate((button) => {
+          const css = getComputedStyle(button);
+          return {
+            color: css.color,
+            backgroundColor: css.backgroundColor,
+            backgroundImage: css.backgroundImage,
+            borderColor: css.borderColor,
+            boxShadow: css.boxShadow,
+          };
+        }),
+      );
+      await expect(close).toBeInViewport({ ratio: 1 });
+      if (kind === 'wall')
+        await page.screenshot({ path: info.outputPath(`wall-${width}x${height}.png`) });
+      await close.tap();
+      await expect(close).toHaveCount(0);
+    }
+    expect(treatments[1], `${width}×${height} wall dismissal`).toEqual(treatments[0]);
+  }
+});

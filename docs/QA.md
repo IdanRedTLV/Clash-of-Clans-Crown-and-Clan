@@ -71,6 +71,29 @@ For visible changes, inspect desktop and phone layouts, pointer/touch input,
 reduced motion and relevant replay pause/seek behavior. Automated pixel or layout
 checks do not replace reviewing the actual rendered result.
 
+### Page-by-page visual gallery
+
+The integrated control audit has an opt-in five-viewport mode that includes
+320 × 568, 390 × 844, 568 × 320, 844 × 390 and 1200 × 800. It verifies
+window chrome fit, horizontal overflow (except intentionally scrolling drawer
+catalogs), close-control hit testing, named controls, tab semantics and action
+dispatch coverage. Captures include the developed village, every dialog and
+Shop category, battle and replay, individual building and world-object contexts,
+clear/blocked placement previews, and starter states on the two portrait phones.
+
+```sh
+UI_AUDIT_EXTENDED=1 UI_AUDIT_CAPTURE_ALL=1 npx playwright test \
+  ui-control-audit.spec.ts --grep 'all page and control' --output output/ui-fidelity
+node scripts/ui-audit-report.mjs output/ui-fidelity
+```
+
+Open `output/ui-fidelity/index.html` to review each original-size screenshot
+and the window geometry. Each inventory distinguishes a completed journey from
+an interrupted one, and reports observed findings; a report is not proof of
+every untested conditional state, cross-browser equality, or pixel parity with
+another game. The [48 focused page iterations](UI-PAGE-ITERATIONS.md) cover
+additional state combinations and real interaction routes.
+
 Touch-only styles (finger-sized controls, larger touch text and hit areas, the share sheet) key on
 `(pointer: coarse)`. A spec that depends on it checks `matchMedia('(pointer: coarse)')` after boot. If an
 engine's touch emulation does not report a coarse pointer, the spec skips with that reason rather than

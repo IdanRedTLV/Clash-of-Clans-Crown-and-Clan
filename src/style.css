@@ -15164,6 +15164,20 @@ body:has(#ui.drawer-open, #ui .battle-enemy, #ui .modal-backdrop) #update-ready 
   }
   .campaign-modal .campaign-list {
     padding: 5px 10px 8px;
+    /* The remaining flex height is the real scroll viewport. A 100px minimum
+       can extend underneath the frame on narrow or safe-area landscape screens. */
+    min-height: 0;
+  }
+}
+@media (max-width: 700px) and (max-height: 420px) and (orientation: landscape) {
+  /* With four mode buttons, decorative glyphs can force both the mode name
+     and its caption onto extra lines. Retain their complete readable labels. */
+  .campaign-mode-actions .game-btn svg {
+    display: none;
+  }
+  .campaign-modal .campaign-mode-actions .game-btn small {
+    font-size: 10px;
+    line-height: 1.1;
   }
 }
 

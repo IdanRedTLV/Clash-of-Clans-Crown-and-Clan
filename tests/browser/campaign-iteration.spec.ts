@@ -148,6 +148,16 @@ test('filters, locked jumps and live card patching retain picker and unaffected 
   ]) {
     await page.setViewportSize({ width, height });
     expect(await list.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(100);
+    // clientHeight alone can be misleading when a minimum-height flex child
+    // is clipped by the bottom of the window in a short viewport.
+    const fit = await list.evaluate((el) => {
+      const body = el.getBoundingClientRect();
+      const frame = el.closest('.modal')!.getBoundingClientRect();
+      return (
+        body.top >= frame.top && body.bottom <= frame.bottom + 1 && body.bottom <= innerHeight + 1
+      );
+    });
+    expect(fit, `${width}×${height} campaign list fully within the window`).toBe(true);
     await page.screenshot({ path: info.outputPath(`campaign-${width}x${height}.png`) });
   }
   await page.evaluate(() => {

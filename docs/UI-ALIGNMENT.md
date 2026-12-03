@@ -34,8 +34,8 @@ blue is navigation or a secondary action, copper identifies attack/reward
 actions and red identifies ending/cancelling a consequential operation.
 Equipment rarity and resource colors remain separate. Disabled buttons keep a
 legible label rather than disappearing into a reduced-opacity control.
-The Army has short visible shortcut labels on tall portrait phones; very short
-screens remain icon-only. On portrait phones, the Campaign's two pickers share a
+The Army has short visible shortcut labels on narrow portrait and landscape
+screens, including compact 320 × 568 and 568 × 320 viewports. On portrait phones, the Campaign's two pickers share a
 row, leaving more of the list visible. Research uses shrinkable columns and
 wrapped controls so long requirements cannot push its desktop cards out of view.
 The starter Army tray uses its content width on portrait phones instead of

@@ -77,6 +77,39 @@ test('Builder jobs and options have readable full names, prices, states and reac
           const modal = document.querySelector<HTMLElement>('[data-panel="builders"]')!,
             body = modal.querySelector<HTMLElement>('.builder-menu')!,
             controls = [];
+          // Section headings sit directly on the dark body gradient, not on
+          // the light job cards. Assess both ends of the gradient.
+          const rgb = (value: string) => value.match(/\d+(?:\.\d+)?/g)!.map(Number);
+          const luminance = (color: number[]) =>
+            color.slice(0, 3).reduce((sum, channel, index) => {
+              const s = channel / 255;
+              return (
+                sum +
+                [0.2126, 0.7152, 0.0722][index] *
+                  (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4)
+              );
+            }, 0);
+          const modalColor = rgb(getComputedStyle(modal).backgroundColor);
+          const backgrounds = (
+            getComputedStyle(body).backgroundImage.match(/rgba?\([^)]*\)/g) ?? []
+          ).map((stop) => {
+            const value = rgb(stop);
+            const alpha = value[3] ?? 1;
+            return luminance(
+              value
+                .slice(0, 3)
+                .map((channel, index) => channel * alpha + modalColor[index] * (1 - alpha)),
+            );
+          });
+          const headingRatios = [...body.querySelectorAll('h3')].flatMap((heading) => {
+            const foreground = luminance(rgb(getComputedStyle(heading).color));
+            return backgrounds.map(
+              (background) =>
+                (Math.max(foreground, background) + 0.05) /
+                (Math.min(foreground, background) + 0.05),
+            );
+          });
+          const headingContrast = headingRatios.length ? Math.min(...headingRatios) : 0;
           const menu = builderMenu(m),
             expected = new Map(
               [...menu.suggested, ...menu.other].map((o) => [
@@ -121,6 +154,7 @@ test('Builder jobs and options have readable full names, prices, states and reac
             profile,
             controls,
             bodyOverflow: body.scrollWidth > body.clientWidth + 2,
+            headingContrast,
             expected: expected.size,
             options: body.querySelectorAll('[data-builder-option]').length,
             jobs: menu.jobs.length,
@@ -138,6 +172,7 @@ test('Builder jobs and options have readable full names, prices, states and reac
       cases.filter(
         (c) =>
           c.bodyOverflow ||
+          c.headingContrast < 4.5 ||
           c.expected !== c.options ||
           c.jobs !== c.visibleJobs ||
           c.controls.some(
@@ -507,13 +542,16 @@ test.describe('Builder menu touch navigation', () => {
   }) => {
     test.skip(browserName !== 'chromium', 'Safe-area simulation uses CDP.');
     const cdp = await page.context().newCDPSession(page);
+    // The synthetic maximum-hut fixture deliberately stacks every building
+    // at one location. Do not reload that invalid, possibly auto-saved layout
+    // between the two responsive checks: recovery is tested separately.
+    await boot(page);
     for (const { width, height, insets } of [
       { width: 390, height: 844, insets: { top: 59, left: 0, right: 0, bottom: 34 } },
       { width: 568, height: 320, insets: { top: 0, left: 59, right: 59, bottom: 21 } },
     ]) {
       await page.setViewportSize({ width, height });
       await cdp.send('Emulation.setSafeAreaInsetsOverride' as never, { insets } as never);
-      await boot(page);
       await page.evaluate(async () => {
         const { BUILDINGS } = await import('/src/game/data.ts');
         const { makeBuilding } = await import('/src/game/model.ts');

@@ -92,8 +92,10 @@ for (const [width, height] of [
     await expect(army.locator('.drawer-head')).toHaveCSS('background-image', header);
     const armyShortcuts = army.locator('.army-action-compact');
     await expect(armyShortcuts).toHaveCount(7);
-    if (width === 390) {
-      await expect(armyShortcuts.first()).toBeVisible();
+    if (width <= 700) {
+      // Iteration 04 retains captions on narrow landscape and smaller phones,
+      // not just tall portrait phones. Check every label, not just the first.
+      for (const shortcut of await armyShortcuts.all()) await expect(shortcut).toBeVisible();
       await expect(army.getByRole('button', { name: 'Quick armies', exact: true })).toBeVisible();
     } else {
       await expect(armyShortcuts.first()).toBeHidden();
