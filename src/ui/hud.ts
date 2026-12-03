@@ -162,7 +162,7 @@ import {
 } from '../game/replay-file';
 import { deliverFile } from './share-file';
 import { Fullscreen, safariTab } from './fullscreen';
-import { typingTarget } from './keyboard';
+import { trapDialogTab, typingTarget } from './keyboard';
 import { heroHallState, heroHallUpgradeView } from './hero-hall';
 import { journeyView, journeyRewardPreview, journeySnapshot } from './journey-view';
 import { petHouseState, petHouseView, petAssignmentView, petAttributes, PET_DESCRIPTIONS } from './pet-house';
@@ -5027,28 +5027,8 @@ export class HUD {
     }
     if ((this.panel || result) && e.key === 'Tab') {
       const dialog = this.modalEl.querySelector<HTMLElement>('[role="dialog"]');
-      const items = Array.from(
-        dialog?.querySelectorAll<HTMLElement>('button,input,select,textarea,a[href],[tabindex]') ??
-          [],
-      ).filter(
-        (el) =>
-          el.tabIndex >= 0 &&
-          !el.matches(':disabled') &&
-          !el.closest('[inert]') &&
-          el.getClientRects().length > 0 &&
-          getComputedStyle(el).visibility === 'visible',
-      );
-      const first = items[0],
-        last = items.at(-1);
-      const outside = !!dialog && !dialog.contains(document.activeElement);
       const resultHeading = result && document.activeElement?.id === 'result-title';
-      if (e.shiftKey && (outside || resultHeading || document.activeElement === first)) {
-        e.preventDefault();
-        last?.focus();
-      } else if (!e.shiftKey && (outside || document.activeElement === last)) {
-        e.preventDefault();
-        first?.focus();
-      }
+      if (dialog) trapDialogTab(e, dialog, resultHeading);
     }
     if (this.panel || result || typingTarget(e.target instanceof Element ? e.target : null)) return;
     if (!e.metaKey && !e.ctrlKey && !e.altKey && this.mapKeys(e)) return;
