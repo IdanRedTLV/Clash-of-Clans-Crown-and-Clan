@@ -1085,6 +1085,23 @@ const troopFamily = (kind: TroopKind): Exclude<ArmyFamily, 'all' | 'spells'> =>
       : troopFacility(kind) === 'darkbarracks'
         ? 'dark'
         : 'elixir';
+type TrayButtonRef = {
+  el: HTMLButtonElement;
+  levelEl: HTMLElement | null;
+  countEl: HTMLElement | null;
+  nameEl: HTMLElement | null;
+  healthBar: HTMLElement | null;
+  healthFill: HTMLElement | null;
+};
+type LiveBattleRefs = {
+  clockNote: HTMLElement | null;
+  ladder: HTMLElement | null;
+  overflow: HTMLElement | null;
+  lootRows: Map<
+    string,
+    { el: HTMLElement; remaining: HTMLElement | null; keep: HTMLElement | null }
+  >;
+};
 type LiveRefs = {
   buildingListRows: { button: HTMLButtonElement; status: HTMLElement }[];
   heroTimers: HTMLElement[];
@@ -1095,8 +1112,9 @@ type LiveRefs = {
   petGems: HTMLElement[];
   nativeHeroCards: HTMLElement[];
   legacyHeroCard: HTMLElement | null;
-  trayButtons: HTMLButtonElement[];
+  trayButtons: TrayButtonRef[];
   deployLabel: HTMLElement | null;
+  liveBattle: LiveBattleRefs | null;
   resources: HTMLElement[];
   collectButton: HTMLElement | null;
   storageMeters: { kind: GemResource; bar: HTMLElement; fill: HTMLElement; topline: HTMLElement }[];
@@ -7285,33 +7303,33 @@ export class HUD {
     const name = row.kind === 'dark' ? 'Dark Elixir' : row.kind === 'gold' ? 'Gold' : 'Elixir';
     return `${name}: ${n(row.remaining)} remaining, ${n(row.taken)} removed, ${n(row.keep)} can be kept if ended now${row.lost ? `, ${n(row.lost)} lost to storage limits` : ''}`;
   }
-  private patchLiveBattle() {
-    const top = this.hudEl.querySelector<HTMLElement>('.battle-live-top');
-    if (!top) return;
+  private patchLiveBattle(live: LiveBattleRefs | null) {
+    if (!live) return;
     const view = battleLiveView(this.model);
     if (!view) return;
-    setText(top.querySelector('[data-live-clock-note]'), this.liveClockNote(view));
+    setText(live.clockNote, this.liveClockNote(view));
     if (view.ladderDelta !== undefined)
-      setText(
-        top.querySelector('[data-live-ladder]'),
-        `If ended now: ${this.signedTrophies(view.ladderDelta)} trophies`,
-      );
+      setText(live.ladder, `If ended now: ${this.signedTrophies(view.ladderDelta)} trophies`);
     for (const row of view.loot) {
-      const el = top.querySelector<HTMLElement>(`.loot-row.${row.kind}`);
-      if (!el) continue;
-      setText(el.querySelector('[data-loot]'), n(row.remaining));
-      setText(el.querySelector('[data-live-loot-keep]'), n(row.keep));
-      el.dataset.liveLootTaken = String(row.taken);
-      el.dataset.liveLootLost = String(row.lost);
+      const ref = live.lootRows.get(row.kind);
+      if (!ref) continue;
+      setText(ref.remaining, n(row.remaining));
+      setText(ref.keep, n(row.keep));
+      const taken = String(row.taken);
+      if (ref.el.dataset.liveLootTaken !== taken) ref.el.dataset.liveLootTaken = taken;
+      const lost = String(row.lost);
+      if (ref.el.dataset.liveLootLost !== lost) ref.el.dataset.liveLootLost = lost;
       const description = this.liveLootDescription(row);
-      for (const key of ['aria-description', 'title'])
-        if (el.getAttribute(key) !== description) el.setAttribute(key, description);
+      if (ref.el.getAttribute('aria-description') !== description)
+        ref.el.setAttribute('aria-description', description);
+      if (ref.el.getAttribute('title') !== description) ref.el.setAttribute('title', description);
     }
-    const note = top.querySelector<HTMLElement>('[data-live-overflow]');
+    const note = live.overflow;
     if (note) {
       const b = this.model.battle!;
       const limited = view.loot.some((r) => (b.lootRoom?.[r.kind] ?? r.total) < r.total);
-      note.hidden = !limited && !view.lost;
+      const hide = !limited && !view.lost;
+      if (note.hidden !== hide) note.hidden = hide;
       setText(note, view.lost ? 'Excess loot lost · keep shown' : 'Storage limited · keep capped');
     }
   }
@@ -12122,53 +12140,93 @@ export class HUD {
     for (const el of all('[data-loot]')) loot.set(el.dataset.loot!, el);
     for (const el of all('[data-lootbar]')) lootBars.set(el.dataset.lootbar!, el);
     const tray = this.hudEl.querySelector('.deploy-tray .army-tray');
+    const liveTop = this.hudEl.querySelector<HTMLElement>('.battle-live-top');
+    let liveBattle: LiveBattleRefs | null = null;
+    if (liveTop) {
+      const lootRows = new Map<
+        string,
+        { el: HTMLElement; remaining: HTMLElement | null; keep: HTMLElement | null }
+      >();
+      for (const kind of ['gold', 'elixir', 'dark'] as const) {
+        const el = liveTop.querySelector<HTMLElement>(`.loot-row.${kind}`);
+        if (el)
+          lootRows.set(kind, {
+            el,
+            remaining: el.querySelector<HTMLElement>('[data-loot]'),
+            keep: el.querySelector<HTMLElement>('[data-live-loot-keep]'),
+          });
+      }
+      liveBattle = {
+        clockNote: liveTop.querySelector<HTMLElement>('[data-live-clock-note]'),
+        ladder: liveTop.querySelector<HTMLElement>('[data-live-ladder]'),
+        overflow: liveTop.querySelector<HTMLElement>('[data-live-overflow]'),
+        lootRows,
+      };
+    }
+    const inBattle = !!this.model.battle;
     return {
-      buildingListRows: all<HTMLButtonElement>('[data-building-list-id]').map((button) => ({
-        button,
-        status: button.querySelector<HTMLElement>('[data-building-list-status]')!,
-      })),
-      heroTimers: all('[data-hero-timer]'),
-      helperTimers: all('[data-helper-timer]'),
-      helperJobTimes: all('[data-helper-job]'),
-      heroGems: all('[data-hero-gems]'),
-      petTimers: all('[data-pet-timer]'),
-      petGems: all('[data-pet-gems]'),
-      nativeHeroCards: all('.deploy-tray .hero-card[data-action^="hero-select:"]'),
-      legacyHeroCard: one('.hero-card'),
+      buildingListRows:
+        this.panel === 'buildings'
+          ? all<HTMLButtonElement>('[data-building-list-id]').map((button) => ({
+              button,
+              status: button.querySelector<HTMLElement>('[data-building-list-status]')!,
+            }))
+          : [],
+      heroTimers: inBattle ? [] : all('[data-hero-timer]'),
+      helperTimers: inBattle ? [] : all('[data-helper-timer]'),
+      helperJobTimes: inBattle ? [] : all('[data-helper-job]'),
+      heroGems: inBattle ? [] : all('[data-hero-gems]'),
+      petTimers: inBattle ? [] : all('[data-pet-timer]'),
+      petGems: inBattle ? [] : all('[data-pet-gems]'),
+      nativeHeroCards: inBattle
+        ? all('.deploy-tray .hero-card[data-action^="hero-select:"]')
+        : [],
+      legacyHeroCard: inBattle ? one('.hero-card') : null,
       trayButtons: tray
         ? Array.from(
             tray.querySelectorAll<HTMLButtonElement>(
               '[data-action^="troop:"],[data-action^="spell:"],[data-action="siege-end"]',
             ),
+            (el) => ({
+              el,
+              levelEl: el.querySelector<HTMLElement>('.troop-level'),
+              countEl: el.querySelector<HTMLElement>('.troop-count'),
+              nameEl: el.querySelector<HTMLElement>('.troop-name'),
+              healthBar: el.querySelector<HTMLElement>('.hero-health'),
+              healthFill: el.querySelector<HTMLElement>('.hero-health i'),
+            }),
           )
         : [],
-      deployLabel: this.hudEl.querySelector<HTMLElement>('.deploy-label'),
+      deployLabel: inBattle ? this.hudEl.querySelector<HTMLElement>('.deploy-label') : null,
+      liveBattle,
       resources: all('[data-resource]'),
-      collectButton: one('.collect-btn'),
-      storageMeters: all('[data-storage-meter]').map((bar) => ({
-        kind: bar.dataset.storageMeter as GemResource,
-        bar,
-        fill: bar.querySelector<HTMLElement>('.resource-fill')!,
-        topline: bar.querySelector<HTMLElement>('.resource-topline')!,
-      })),
-      obstacleTimes: all('[data-obstacle-time]'),
-      upgrades: all('[data-upgrade]'),
-      finishes: all('[data-finish]'),
-      research: one('[data-research]'),
-      researchCost: one('[data-research-cost]'),
-      boostTimers: all('[data-boost-end]'),
-      armyCounts: all('[data-army-count]'),
-      armyCapacityButtons: all('[data-army-capacity]'),
-      siegeReserve: one('[data-siege-reserve]'),
-      contextJob: one<HTMLProgressElement>('[data-context-job]'),
-      contextCollect: one<HTMLButtonElement>('[data-context-collect]'),
-      queue: one('[data-queue]'),
-      battleTimer: one('#battle-timer'),
-      battlePhase: one('.battle-clock > span'),
-      battlePrepFill: one('#battle-prep-fill'),
-      destructionValue: one('#destruction-value'),
-      destructionFill: one('#destruction-fill'),
-      battleStars: one('#battle-stars'),
+      collectButton: inBattle ? null : one('.collect-btn'),
+      storageMeters: inBattle
+        ? []
+        : all('[data-storage-meter]').map((bar) => ({
+            kind: bar.dataset.storageMeter as GemResource,
+            bar,
+            fill: bar.querySelector<HTMLElement>('.resource-fill')!,
+            topline: bar.querySelector<HTMLElement>('.resource-topline')!,
+          })),
+      obstacleTimes: inBattle ? [] : all('[data-obstacle-time]'),
+      upgrades: inBattle ? [] : all('[data-upgrade]'),
+      finishes: inBattle ? [] : all('[data-finish]'),
+      research: inBattle ? null : one('[data-research]'),
+      researchCost: inBattle ? null : one('[data-research-cost]'),
+      boostTimers: inBattle ? [] : all('[data-boost-end]'),
+      armyCounts: inBattle ? [] : all('[data-army-count]'),
+      armyCapacityButtons: inBattle ? [] : all('[data-army-capacity]'),
+      siegeReserve: inBattle ? null : one('[data-siege-reserve]'),
+      contextJob: inBattle ? null : one<HTMLProgressElement>('[data-context-job]'),
+      contextCollect: inBattle ? null : one<HTMLButtonElement>('[data-context-collect]'),
+      queue: inBattle ? null : one('[data-queue]'),
+      battleTimer: inBattle ? one('#battle-timer') : null,
+      battlePhase: inBattle ? one('.battle-clock > span') : null,
+      battlePrepFill: inBattle ? one('#battle-prep-fill') : null,
+      destructionValue: inBattle ? one('#destruction-value') : null,
+      destructionFill: inBattle ? one('#destruction-fill') : null,
+      battleStars: inBattle ? one('#battle-stars') : null,
       loot,
       lootBars,
     };
@@ -12284,8 +12342,10 @@ export class HUD {
           confirm.disabled = !this.scene.ghostScreenPoint()?.valid || !!this.placementBlocker();
       }
     }
-    this.patchBattleScout();
-    this.patchLiveBattle();
+    if (m.battle) {
+      if (!m.battle.started) this.patchBattleScout();
+      this.patchLiveBattle(refs.liveBattle);
+    }
     if (this.panel === 'surrender') this.patchSurrender();
     // Legacy King and per-hero upgrade timers in the roster panel.
     for (const el of refs.heroTimers) {
@@ -12365,7 +12425,8 @@ export class HUD {
       if (added) refs = this.liveRefs = this.collectLiveRefs();
       let siegeCardsChanged = false;
       const siege = m.deployedSiege;
-      for (const el of refs.trayButtons) {
+      for (const ref of refs.trayButtons) {
+        const el = ref.el;
         const action = el.dataset.action!;
         if (action === 'siege-end') {
           if (!siege || siege.kind !== el.dataset.siegeKind) {
@@ -12377,12 +12438,12 @@ export class HUD {
             el.outerHTML = this.troopCard(kind, m.troopRemaining(kind), `troop:${kind}`);
             siegeCardsChanged = true;
           } else {
-            const health = el.querySelector<HTMLElement>('.hero-health i');
-            if (health) health.style.width = pct((siege.hp / siege.maxHp) * 100);
-            el.querySelector('.hero-health')?.setAttribute(
-              'aria-valuenow',
-              String(Math.max(0, Math.min(100, Math.round((siege.hp / siege.maxHp) * 100)))),
-            );
+            const width = pct((siege.hp / siege.maxHp) * 100);
+            if (ref.healthFill && ref.healthFill.style.width !== width)
+              ref.healthFill.style.width = width;
+            const now = String(Math.max(0, Math.min(100, Math.round((siege.hp / siege.maxHp) * 100))));
+            if (ref.healthBar && ref.healthBar.getAttribute('aria-valuenow') !== now)
+              ref.healthBar.setAttribute('aria-valuenow', now);
             const issue = m.guideAbilityIssue({ troop: siege.kind as TroopKind });
             const label = issue
               ? 'Follow guide'
@@ -12390,21 +12451,23 @@ export class HUD {
                 ? 'Release cargo'
                 : 'End siege';
             if (!this.pressedActions.size) {
-              el.disabled = !!issue;
-              setText(el.querySelector('.troop-name'), label);
-              el.dataset.cardState = issue
+              if (el.disabled !== !!issue) el.disabled = !!issue;
+              setText(ref.nameEl, label);
+              const nextState = issue
                 ? 'guide-locked'
                 : this.siegeHasCargo(siege.id)
                   ? 'cargo-ready'
                   : 'siege-active';
+              if (el.dataset.cardState !== nextState) el.dataset.cardState = nextState;
               const name = TROOPS[siege.kind].name;
               const reason =
                 issue ??
                 (this.siegeHasCargo(siege.id)
                   ? `Destroy ${name} now and deploy its cargo.`
                   : `Destroy ${name} now. Already released troops and shots remain active.`);
-              for (const key of ['title', 'aria-description'])
-                if (el.getAttribute(key) !== reason) el.setAttribute(key, reason);
+              if (el.getAttribute('title') !== reason) el.setAttribute('title', reason);
+              if (el.getAttribute('aria-description') !== reason)
+                el.setAttribute('aria-description', reason);
             }
           }
           continue;
@@ -12428,11 +12491,11 @@ export class HUD {
         const siegeBlocked = !!troop && this.siegeUnavailable(troop),
           unavailable = !view.canSelect,
           selected = view.selected;
-        setText(el.querySelector('.troop-level'), `★ ${view.level}`);
+        setText(ref.levelEl, `★ ${view.level}`);
         const description = `Level ${view.level} · ${view.reason}`;
         if (el.getAttribute('aria-description') !== description)
           el.setAttribute('aria-description', description);
-        setText(el.querySelector('.troop-count'), `x${count}`);
+        setText(ref.countEl, `x${count}`);
         const state = deploymentCardState(count, siegeBlocked, selected);
         if (el.dataset.cardState !== state) el.dataset.cardState = state;
         if (el.getAttribute('aria-pressed') !== String(selected))

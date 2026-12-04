@@ -1,3 +1,4 @@
+import { lateGoblinBuildingsList } from './building-lists';
 import { BUILDINGS, TROOPS } from './data';
 import type { LateCombatContext } from './late-campaign';
 import type { Battle, Building } from './model';
@@ -76,13 +77,12 @@ const center = (b: Building) => ({
 function stateFor(battle: Battle) {
   const late = battle.late;
   if (!late) return undefined;
-  if (!late.goblinBuildings && !battle.buildings.some((b) => isLateGoblinIdentity(b.npc)))
-    return undefined;
+  if (!late.goblinBuildings && !lateGoblinBuildingsList(battle).length) return undefined;
   return (late.goblinBuildings ??= { weapons: {}, projectiles: [], destroyed: {} });
 }
 
 function stepWeapons(battle: Battle, dt: number, state: LateGoblinBuildingsBattleState) {
-  for (const building of battle.buildings) {
+  for (const building of lateGoblinBuildingsList(battle)) {
     const weapon = goblinWeaponFor(building);
     if (!weapon) continue;
     const s = (state.weapons[building.id] ??= {

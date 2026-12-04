@@ -52,10 +52,12 @@ import { sneezyCombatStats, sneezySpawner, sneezySummon } from './native-sneezy'
 import { distance2D } from './distance';
 import { furnaceReleasePoint } from './native-furnace-geometry';
 import {
-  stepNativeAttackWindup,
+  advanceNativeAttackWindup,
   beginNativeAttackWindup,
+  completeNativeAttackWindup,
   type NativeAttackWindupState,
 } from './native-attack-windup';
+import { nonWallBuildings } from './building-lists';
 import {
   BUILDINGS,
   TROOPS,
@@ -313,6 +315,8 @@ export interface NativeTroopContext extends NativeSpellContext {
   routableBuildings?: Building[];
   nextId(): number;
   troopLevel(kind: TroopKind): number;
+  /** Optional non-wall, non-trap building subset for fast target selection (same order). */
+  targetBuildings?: readonly Building[];
   /** Route lists shared by every search this tick (see routeBuildings). */
   routeCache?: { open: number; walker?: Building[]; jumper?: Building[] };
 }
@@ -619,9 +623,22 @@ function chooseTarget(ctx: NativeTroopContext, u: Unit, base: NativeUnitStats) {
     favoriteDistance = Infinity,
     defense: Building | undefined,
     defenseDistance = Infinity;
-  for (const b of ctx.buildings) {
+  const ux = u.x,
+    uy = u.y;
+  const scanBuildings = ctx.targetBuildings ?? ctx.buildings;
+  for (let i = 0; i < scanBuildings.length; i++) {
+    const b = scanBuildings[i];
     if (b.kind === 'wall' || !targetable(b)) continue;
-    const d = distanceTo(u, b);
+    const size = BUILDINGS[b.kind].size;
+    const dx = Math.max(b.x - ux, 0, ux - b.x - size);
+    const dy = Math.max(b.y - uy, 0, uy - b.y - size);
+    const cap = wantDefense
+      ? Math.max(bestDistance, favoriteDistance, defenseDistance)
+      : wantPreferred
+        ? Math.max(bestDistance, favoriteDistance)
+        : bestDistance;
+    if (dx > cap + 1e-9 || dy > cap + 1e-9) continue;
+    const d = Math.sqrt(dx * dx + dy * dy);
     if (nearer(d, bestDistance, b, best)) {
       best = b;
       bestDistance = d;
@@ -657,6 +674,9 @@ interface GroupCell {
   minY: number;
   maxY: number;
 }
+const GROUP_FLAT_SHIFT = 4;
+const GROUP_FLAT_SIDE = 64;
+const GROUP_FLAT_LIMIT = GROUP_FLAT_SIDE - GROUP_FLAT_SHIFT;
 interface GroupWeights {
   tick: number;
   radius: number;
@@ -664,19 +684,83 @@ interface GroupWeights {
   x: Float64Array;
   y: Float64Array;
   space: Float64Array;
-  /** Cell → indices into the snapshot arrays. */
+  /** Direct flat grid for normal board cells [-4..59]; Map fallback for out-of-range cells. */
+  flat: (GroupCell | undefined)[];
+  flatTouched: number[];
+  /** Cell → indices into the snapshot arrays (out-of-flat cells only). */
   grid: Map<number, GroupCell>;
   /** Empty cell lists kept for the next snapshot. */
   buckets: GroupCell[];
-  /** Snapshot index per living unit id. */
-  index: Map<number, number>;
-  /** Cluster weight per unit id, measured on demand from the snapshot. */
-  weights: Map<number, number>;
   anchors: Unit[];
+  /** Snapshot index and memoized weight (-1 = uncomputed) parallel to `anchors`. */
+  anchorIndices: Int32Array;
+  anchorWeights: Int32Array;
 }
 const groupWeightCache = new WeakMap<Battle, GroupWeights>();
 /** Numeric cell keys; units stay within a few tiles of either supported battle board. */
 const groupCell = (cx: number, cy: number) => (cx + 1024) * 4096 + (cy + 1024);
+
+function anchorWeight(snapshot: GroupWeights, anchorPos: number) {
+  const known = snapshot.anchorWeights[anchorPos];
+  if (known >= 0) return known;
+  const at = snapshot.anchorIndices[anchorPos];
+  const radius = snapshot.radius;
+  const cell = Math.max(1, radius);
+  const rLow = Math.max(0, radius - 1e-12);
+  const rHigh = radius + 1e-12;
+  const rSqLow = rLow * rLow;
+  const rSqHigh = rHigh * rHigh;
+  const sx = snapshot.x,
+    sy = snapshot.y,
+    sp = snapshot.space,
+    flat = snapshot.flat,
+    grid = snapshot.grid;
+  const ax = sx[at],
+    ay = sy[at];
+  const cx = Math.floor(ax / cell),
+    cy = Math.floor(ay / cell);
+  let space = 0;
+  for (let dy = -1; dy <= 1; dy++) {
+    const gy = cy + dy;
+    const inY = gy >= -GROUP_FLAT_SHIFT && gy < GROUP_FLAT_LIMIT;
+    const row = (gy + GROUP_FLAT_SHIFT) * GROUP_FLAT_SIDE;
+    for (let dx = -1; dx <= 1; dx++) {
+      const gx = cx + dx;
+      const bucket =
+        inY && gx >= -GROUP_FLAT_SHIFT && gx < GROUP_FLAT_LIMIT
+          ? flat[row + gx + GROUP_FLAT_SHIFT]
+          : grid.get(groupCell(gx, gy));
+      if (!bucket) continue;
+      const list = bucket.units;
+      const len = list.length;
+      if (len >= 8) {
+        const farX = Math.max(Math.abs(bucket.minX - ax), Math.abs(bucket.maxX - ax));
+        const farY = Math.max(Math.abs(bucket.minY - ay), Math.abs(bucket.maxY - ay));
+        const farSq = farX * farX + farY * farY;
+        if (farSq <= rSqLow || (farSq <= rSqHigh && Math.sqrt(farSq) <= radius)) {
+          space += bucket.space;
+          continue;
+        }
+        const nearX = Math.max(bucket.minX - ax, 0, ax - bucket.maxX);
+        const nearY = Math.max(bucket.minY - ay, 0, ay - bucket.maxY);
+        const nearSq = nearX * nearX + nearY * nearY;
+        if (nearSq > rSqHigh || (nearSq > rSqLow && Math.sqrt(nearSq) > radius)) continue;
+      }
+      for (let i = 0; i < len; i++) {
+        const other = list[i];
+        const ox = sx[other] - ax;
+        if (ox > radius || ox < -radius) continue;
+        const oy = sy[other] - ay;
+        if (oy > radius || oy < -radius) continue;
+        const d2 = ox * ox + oy * oy;
+        if (d2 <= rSqLow || (d2 <= rSqHigh && Math.sqrt(d2) <= radius)) space += sp[other];
+      }
+    }
+  }
+  snapshot.anchorWeights[anchorPos] = space;
+  return space;
+}
+
 function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boolean) {
   // Snapshot the living units once per tick; weigh an anchor only when a follower in range
   // asks for it. Weights read the snapshot, so they equal what a full pass at that moment
@@ -685,83 +769,147 @@ function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boo
   // Keyed by radius too: every group follower shares one radius today, but a unit with its
   // own must not read weights measured with another's.
   if (!cached || cached.tick !== battle.elapsed || cached.radius !== s.groupRadius) {
+    const units = battle.units;
+    const friendlyCheck = !!battle.nativeFriendlyEligibility;
+    const elapsed = battle.elapsed;
     let living = 0;
-    for (const other of battle.units)
-      if (
-        other.hp > 0 &&
-        (!battle.nativeFriendlyEligibility || friendlyCombatant(other, battle.elapsed))
-      )
-        living++;
+    for (let k = 0; k < units.length; k++) {
+      const other = units[k];
+      if (other.hp > 0 && (!friendlyCheck || friendlyCombatant(other, elapsed))) living++;
+    }
     if (!cached) {
+      const capacity = Math.max(16, living);
       cached = {
-        tick: battle.elapsed,
+        tick: elapsed,
         radius: s.groupRadius,
-        x: new Float64Array(living),
-        y: new Float64Array(living),
-        space: new Float64Array(living),
+        x: new Float64Array(capacity),
+        y: new Float64Array(capacity),
+        space: new Float64Array(capacity),
+        flat: new Array(GROUP_FLAT_SIDE * GROUP_FLAT_SIDE),
+        flatTouched: [],
         grid: new Map(),
         buckets: [],
-        index: new Map(),
-        weights: new Map(),
         anchors: [],
+        anchorIndices: new Int32Array(capacity),
+        anchorWeights: new Int32Array(capacity),
       };
       groupWeightCache.set(battle, cached);
     } else {
-      cached.tick = battle.elapsed;
+      cached.tick = elapsed;
       cached.radius = s.groupRadius;
       if (cached.x.length < living) {
         const capacity = living * 2;
         cached.x = new Float64Array(capacity);
         cached.y = new Float64Array(capacity);
         cached.space = new Float64Array(capacity);
+        cached.anchorIndices = new Int32Array(capacity);
+        cached.anchorWeights = new Int32Array(capacity);
       }
-      for (const bucket of cached.grid.values()) {
+      const flat = cached.flat,
+        touched = cached.flatTouched,
+        buckets = cached.buckets;
+      for (let t = 0; t < touched.length; t++) {
+        const idx = touched[t];
+        const bucket = flat[idx]!;
         bucket.units.length = 0;
-        cached.buckets.push(bucket);
+        buckets.push(bucket);
+        flat[idx] = undefined;
       }
-      cached.grid.clear();
-      cached.index.clear();
-      cached.weights.clear();
+      touched.length = 0;
+      if (cached.grid.size) {
+        for (const bucket of cached.grid.values()) {
+          bucket.units.length = 0;
+          buckets.push(bucket);
+        }
+        cached.grid.clear();
+      }
       cached.anchors.length = 0;
     }
     const cell = Math.max(1, s.groupRadius);
-    let i = 0;
-    for (const other of battle.units) {
+    const sx = cached.x,
+      sy = cached.y,
+      sp = cached.space,
+      flat = cached.flat,
+      touched = cached.flatTouched,
+      buckets = cached.buckets,
+      anchors = cached.anchors,
+      anchorIndices = cached.anchorIndices,
+      anchorWeights = cached.anchorWeights;
+    let i = 0,
+      anchorCount = 0;
+    for (let k = 0; k < units.length; k++) {
+      const other = units[k];
+      if (other.hp <= 0 || (friendlyCheck && !friendlyCombatant(other, elapsed))) continue;
+      const ox = other.x,
+        oy = other.y,
+        housing = TROOPS[other.kind].space;
+      sx[i] = ox;
+      sy[i] = oy;
+      sp[i] = housing;
+      const gx = Math.floor(ox / cell),
+        gy = Math.floor(oy / cell);
+      let bucket: GroupCell | undefined;
       if (
-        other.hp <= 0 ||
-        (battle.nativeFriendlyEligibility && !friendlyCombatant(other, battle.elapsed))
-      )
-        continue;
-      cached.x[i] = other.x;
-      cached.y[i] = other.y;
-      cached.space[i] = TROOPS[other.kind].space;
-      cached.index.set(other.id, i);
-      const key = groupCell(Math.floor(other.x / cell), Math.floor(other.y / cell));
-      let bucket = cached.grid.get(key);
-      if (!bucket) {
-        bucket = cached.buckets.pop() ?? {
-          units: [],
-          space: 0,
-          minX: 0,
-          maxX: 0,
-          minY: 0,
-          maxY: 0,
-        };
-        bucket.space = 0;
-        bucket.minX = bucket.maxX = other.x;
-        bucket.minY = bucket.maxY = other.y;
-        cached.grid.set(key, bucket);
+        gx >= -GROUP_FLAT_SHIFT &&
+        gx < GROUP_FLAT_LIMIT &&
+        gy >= -GROUP_FLAT_SHIFT &&
+        gy < GROUP_FLAT_LIMIT
+      ) {
+        const flatIdx = (gy + GROUP_FLAT_SHIFT) * GROUP_FLAT_SIDE + gx + GROUP_FLAT_SHIFT;
+        bucket = flat[flatIdx];
+        if (!bucket) {
+          bucket = buckets.pop() ?? {
+            units: [],
+            space: 0,
+            minX: 0,
+            maxX: 0,
+            minY: 0,
+            maxY: 0,
+          };
+          bucket.space = 0;
+          bucket.minX = bucket.maxX = ox;
+          bucket.minY = bucket.maxY = oy;
+          flat[flatIdx] = bucket;
+          touched.push(flatIdx);
+        } else {
+          if (ox < bucket.minX) bucket.minX = ox;
+          if (ox > bucket.maxX) bucket.maxX = ox;
+          if (oy < bucket.minY) bucket.minY = oy;
+          if (oy > bucket.maxY) bucket.maxY = oy;
+        }
       } else {
-        bucket.minX = Math.min(bucket.minX, other.x);
-        bucket.maxX = Math.max(bucket.maxX, other.x);
-        bucket.minY = Math.min(bucket.minY, other.y);
-        bucket.maxY = Math.max(bucket.maxY, other.y);
+        const key = groupCell(gx, gy);
+        bucket = cached.grid.get(key);
+        if (!bucket) {
+          bucket = buckets.pop() ?? {
+            units: [],
+            space: 0,
+            minX: 0,
+            maxX: 0,
+            minY: 0,
+            maxY: 0,
+          };
+          bucket.space = 0;
+          bucket.minX = bucket.maxX = ox;
+          bucket.minY = bucket.maxY = oy;
+          cached.grid.set(key, bucket);
+        } else {
+          if (ox < bucket.minX) bucket.minX = ox;
+          if (ox > bucket.maxX) bucket.maxX = ox;
+          if (oy < bucket.minY) bucket.minY = oy;
+          if (oy > bucket.maxY) bucket.maxY = oy;
+        }
       }
       bucket.units.push(i);
-      bucket.space += cached.space[i];
+      bucket.space += housing;
       // Anchor candidates in unit order: units that do not follow a group themselves. Units
       // missing from the snapshot (spawned later this tick) could never win a weight of 0.
-      if (!nativeUnitStats(other.kind, unitLevel(battle, other)).groups) cached.anchors.push(other);
+      if (!nativeUnitStats(other.kind, unitLevel(battle, other)).groups) {
+        anchors.push(other);
+        anchorIndices[anchorCount] = i;
+        anchorWeights[anchorCount] = -1;
+        anchorCount++;
+      }
       i++;
     }
   }
@@ -769,57 +917,27 @@ function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boo
   // followers must read those positions; only the unused anchor selection can be skipped.
   if (!following) return undefined;
   const snapshot = cached;
-  const cell = Math.max(1, snapshot.radius);
-  const weightOf = (ally: Unit) => {
-    const known = snapshot.weights.get(ally.id);
-    if (known !== undefined) return known;
-    const at = snapshot.index.get(ally.id);
-    if (at === undefined) return 0;
-    // Housing within the radius, summed over the 3x3 cells around the ally (integers: the
-    // sum is order-independent).
-    let space = 0;
-    const ax = snapshot.x[at],
-      ay = snapshot.y[at];
-    const cx = Math.floor(ax / cell),
-      cy = Math.floor(ay / cell);
-    for (let dx = -1; dx <= 1; dx++)
-      for (let dy = -1; dy <= 1; dy++) {
-        const bucket = snapshot.grid.get(groupCell(cx + dx, cy + dy));
-        if (!bucket) continue;
-        // Small buckets are cheaper to scan directly. For dense cells, classify the
-        // captured bounds once and include or reject the whole integer housing total.
-        // Boundary cells keep the original distance calculation and its rounding.
-        if (bucket.units.length >= 8) {
-          if (
-            distance2D(
-              Math.max(Math.abs(bucket.minX - ax), Math.abs(bucket.maxX - ax)),
-              Math.max(Math.abs(bucket.minY - ay), Math.abs(bucket.maxY - ay)),
-            ) <= snapshot.radius
-          ) {
-            space += bucket.space;
-            continue;
-          }
-          if (
-            distance2D(
-              Math.max(bucket.minX - ax, 0, ax - bucket.maxX),
-              Math.max(bucket.minY - ay, 0, ay - bucket.maxY),
-            ) > snapshot.radius
-          )
-            continue;
-        }
-        for (const other of bucket.units)
-          if (distance2D(snapshot.x[other] - ax, snapshot.y[other] - ay) <= snapshot.radius)
-            space += snapshot.space[other];
-      }
-    snapshot.weights.set(ally.id, space);
-    return space;
-  };
+  const anchors = snapshot.anchors;
+  const range = s.groupRange;
+  const rLow = Math.max(0, range - 1e-12);
+  const rHigh = range + 1e-12;
+  const rSqLow = rLow * rLow;
+  const rSqHigh = rHigh * rHigh;
+  const ux = u.x,
+    uy = u.y,
+    uid = u.id;
   let best: Unit | undefined,
     weight = 0;
-  for (const ally of snapshot.anchors) {
-    if (ally.id === u.id || ally.hp <= 0) continue;
-    if (distance2D(ally.x - u.x, ally.y - u.y) > s.groupRange) continue;
-    const space = weightOf(ally);
+  for (let a = 0; a < anchors.length; a++) {
+    const ally = anchors[a];
+    if (ally.id === uid || ally.hp <= 0) continue;
+    const dx = ally.x - ux;
+    if (dx > range || dx < -range) continue;
+    const dy = ally.y - uy;
+    if (dy > range || dy < -range) continue;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > rSqHigh || (d2 > rSqLow && Math.sqrt(d2) > range)) continue;
+    const space = anchorWeight(snapshot, a);
     if (space > weight) {
       weight = space;
       best = ally;
@@ -853,11 +971,245 @@ function routeBuildings(ctx: NativeTroopContext, jumping: boolean) {
     cache.open = ctx.passableWalls.size;
     cache.walker = cache.jumper = undefined;
   }
-  if (jumping) return (cache.jumper ??= ctx.buildings.filter((b) => b.kind !== 'wall'));
+  if (jumping)
+    return (cache.jumper ??=
+      ctx.buildings === ctx.battle.buildings
+        ? nonWallBuildings(ctx.battle)
+        : ctx.buildings.filter((b) => b.kind !== 'wall'));
   if (!ctx.passableWalls.size) return ctx.buildings;
   return (cache.walker ??= ctx.buildings.filter(
     (b) => b.kind !== 'wall' || !ctx.passableWalls.has(b.id),
   ));
+}
+
+function isSplitAttackKind(battle: Battle, kind: UnitKind): boolean {
+  switch (kind) {
+    case 'bowler':
+      return !!battle.nativeBowlerWindup;
+    case 'golem':
+    case 'golemite':
+      return !!battle.nativeGolemWindup;
+    case 'bear':
+      return !!battle.nativeBearWindup;
+    case 'ruinknight':
+      return !!battle.nativeRuinKnightWindup;
+    case 'booger':
+      return !!battle.nativeBoogerWindup;
+    case 'spellbat':
+      return !!battle.nativeSpellBatWindup;
+    case 'spellskeletonshielded':
+    case 'spellskeleton':
+      return !!battle.nativeSpellSkeletonWindup;
+    case 'supergiant':
+      return !!battle.nativeGiantWindup;
+    case 'icegolem':
+      return !!battle.nativeIceGolemWindup;
+    case 'rootrider':
+      return !!battle.nativeRootRiderWindup;
+    case 'electrotitan':
+      return !!battle.nativeElectroTitanWindup;
+    case 'yeti':
+    case 'superyeti':
+      return !!battle.nativeYetiWindup;
+    case 'miner':
+      return !!battle.nativeMinerWindup;
+    case 'superminer':
+      return !!battle.nativeSuperMinerWindup;
+    case 'apprenticewarden':
+      return !!battle.nativeApprenticeWindup;
+    case 'headhunter':
+      return !!battle.nativeHeadhunterWindup;
+    case 'thrower':
+      return !!battle.nativeThrowerWindup;
+    case 'dragonrider':
+      return !!battle.nativeDragonRiderWindup;
+    case 'rocketballoon':
+      return !!battle.nativeRocketBalloonWindup;
+    case 'balloon':
+      return !!battle.nativeBalloonWindup;
+    case 'stoneslammer':
+      return !!battle.nativeStoneSlammerAttacks;
+    case 'wallwrecker':
+      return !!battle.nativeWallWreckerWindup;
+    case 'battledrill':
+      return !!battle.nativeBattleDrillWindup;
+    case 'babydragon':
+      return !!battle.nativeBabyDragonWindup;
+    case 'superdragon':
+      return !!battle.nativeSuperDragonBurst;
+    case 'flameflinger':
+      return !!battle.nativeFlameFlingerBursts;
+    case 'superminion':
+      return !!battle.nativeSuperMinionLongShots;
+    case 'minion':
+      return !!battle.nativeMinionWindup;
+    case 'archer':
+      return !!battle.nativeArcherWindup;
+    case 'superbarbarian':
+      return !!battle.nativeSuperBarbarianWindup;
+    case 'sneakygoblin':
+      return !!battle.nativeSneakyGoblinWindup;
+    case 'superarcher':
+      return !!battle.nativeSuperArcherWindup;
+    case 'superwizard':
+      return !!battle.nativeSuperWizardWindup;
+    case 'superbowler':
+      return !!battle.nativeSuperBowlerWindup;
+    case 'superwallbreaker':
+      return !!battle.nativeSuperWallBreakerWindup;
+    case 'wallbreaker':
+      return !!battle.nativeWallBreakerWindup;
+    case 'valkyrie':
+    case 'supervalkyrie':
+      return !!battle.nativeValkyrieWindup;
+    case 'witch':
+    case 'superwitch':
+      return !!battle.nativeWitchWindup;
+    case 'skeleton':
+    case 'bigboy':
+      return !!battle.nativeWitchSummonWindup;
+    case 'lavahound':
+    case 'icehound':
+      return !!battle.nativeHoundWindup;
+    case 'lavapup':
+    case 'icehoundpup':
+      return !!battle.nativeHoundPupWindup;
+    default:
+      return !!(battle.nativeHogWindup && hogAttackKind(kind));
+  }
+}
+
+function releaseSplitAttack(
+  ctx: NativeTroopContext,
+  u: Unit,
+  s: NativeUnitStats,
+  damage: number,
+  burstRate: number,
+  damageRamp: NativeUnitStats['damageRamp'],
+  target: ChainTarget,
+) {
+  const battle = ctx.battle,
+    state = u.native!,
+    at = battle.elapsed,
+    kind = u.kind;
+  const superMiner = kind === 'superminer' && !!battle.nativeSuperMinerWindup;
+  const power =
+    superMiner && damageRamp
+      ? rampedDamage(
+          u,
+          damageRamp,
+          damage,
+          'building' in target ? target.building.id : target.defender.id,
+          'defender' in target,
+          at,
+        )
+      : damage;
+  if (kind === 'superdragon' && battle.nativeSuperDragonBurst) {
+    const launched = beginSuperDragonBurst(u, target, at, burstRate),
+      flame = superDragonBurstStats(s.level).damage * (damage / s.damage);
+    releaseSuperDragonFlame(ctx, u, s, flame, target, launched);
+  } else if (kind === 'flameflinger' && battle.nativeFlameFlingerBursts) {
+    const launched = beginFlameFlingerBurst(u, s.level, target, at, burstRate),
+      shot = flameFlingerBurstStats(s.level).damage * (damage / s.damage);
+    releaseFlameFlingerShot(ctx, u, s, shot, target, launched);
+  } else if (kind === 'stoneslammer' && battle.nativeStoneSlammerAttacks)
+    attackStoneSlammer(ctx, u, s, damage, target);
+  else if (kind === 'superarcher' && battle.nativeSuperArcherWindup)
+    launchArcherPiercing(ctx, u, damage, target);
+  else if (kind === 'superwizard' && battle.nativeSuperWizardWindup)
+    attackSuperWizard(ctx, u, damage, target);
+  else if ((kind === 'valkyrie' || kind === 'supervalkyrie') && battle.nativeValkyrieWindup)
+    sweepValkyrie(ctx, u, s, damage);
+  else if ('building' in target) strike(ctx, u, s, target.building, power);
+  else if (
+    (kind === 'rocketballoon' && battle.nativeRocketBalloonWindup) ||
+    (kind === 'balloon' && battle.nativeBalloonWindup)
+  ) {
+    selfAreaHit(ctx, u, s, damage);
+    state.lastAttackAt = at;
+    state.attacks = (state.attacks ?? 0) + 1;
+  } else if (
+    kind === 'witch' ||
+    kind === 'superwitch' ||
+    kind === 'apprenticewarden' ||
+    kind === 'headhunter' ||
+    kind === 'thrower' ||
+    kind === 'dragonrider' ||
+    kind === 'babydragon' ||
+    kind === 'superminion' ||
+    kind === 'minion' ||
+    kind === 'archer' ||
+    kind === 'superbowler' ||
+    kind === 'lavapup' ||
+    kind === 'icehoundpup'
+  ) {
+    releaseRangedAtDefender(
+      ctx,
+      u,
+      s,
+      target.defender,
+      damage * (kind === 'headhunter' && target.defender.kind === 'hero' ? s.heroMultiplier : 1),
+    );
+  } else if (kind === 'lavahound' || kind === 'icehound')
+    releaseHoundAtDefender(ctx, u, s, target.defender, damage);
+  else if (kind === 'bowler') {
+    // Retain the existing defender-targeted release path at this timing boundary.
+    launchProjectile(
+      battle,
+      {
+        weapon: battle.nativeBowlerBoulders ? 'native' : 'arrow',
+        ...(battle.nativeBowlerBoulders
+          ? {
+              native: {
+                name: s.projectile,
+                kind: u.kind,
+                level: s.level,
+                bowlerAim: { x: target.defender.x, y: target.defender.y },
+              },
+            }
+          : {}),
+        sourceId: u.id,
+        targetId: target.defender.id,
+        targetBuilding: false,
+        targetDefender: true,
+        fromX: u.x,
+        fromY: u.y,
+        x: target.defender.x,
+        y: target.defender.y,
+        fromAir: false,
+        toAir: false,
+        damage,
+        splash: s.splash,
+      },
+      ctx.effect,
+    );
+    state.lastAttackAt = at;
+    state.attacks = (state.attacks ?? 0) + 1;
+  } else {
+    hurtDefender(battle, target.defender, power, at);
+    if (kind === 'icegolem')
+      applyDefenderFrost(target.defender, { seconds: s.frostTime, percent: s.frostPercent }, at);
+    ctx.effect({
+      type: 'hit',
+      sourceId: u.id,
+      targetId: target.defender.id,
+      targetDefender: true,
+      ...(kind === 'booger' || kind === 'spellbat'
+        ? { fromAir: true, toAir: target.defender.mode === 'air' }
+        : kind === 'electrotitan'
+          ? { toAir: target.defender.mode === 'air' }
+          : {}),
+      x: u.x,
+      y: u.y,
+      toX: target.defender.x,
+      toY: target.defender.y,
+    });
+    state.lastAttackAt = at;
+    state.attacks = (state.attacks ?? 0) + 1;
+  }
+  if (superMiner && damageRamp)
+    finishRampingHit(u, 'building' in target ? target.building : target.defender, damageRamp);
+  if (kind === 'superminion' && battle.nativeSuperMinionLongShots) finishSuperMinionOpening(u, s);
 }
 
 export interface NativeStepStats {
@@ -1031,107 +1383,13 @@ export function stepNativeUnit(
   }
   const electroDragon = !!(u.kind === 'electrodragon' && battle.nativeElectroDragon);
   if (electroDragon && stepElectroDragonCharge(ctx, u, s, damage, speed, dt, actionDt)) return;
-  const bowler = !!(u.kind === 'bowler' && battle.nativeBowlerWindup);
-  const golem = !!((u.kind === 'golem' || u.kind === 'golemite') && battle.nativeGolemWindup);
-  const bear = !!(u.kind === 'bear' && battle.nativeBearWindup);
-  const ruinKnight = !!(u.kind === 'ruinknight' && battle.nativeRuinKnightWindup);
-  const booger = !!(u.kind === 'booger' && battle.nativeBoogerWindup);
-  const spellBat = !!(u.kind === 'spellbat' && battle.nativeSpellBatWindup);
-  const spellSkeleton = !!(
-    battle.nativeSpellSkeletonWindup &&
-    (u.kind === 'spellskeletonshielded' || u.kind === 'spellskeleton')
-  );
-  const giant = !!(u.kind === 'supergiant' && battle.nativeGiantWindup);
-  const iceGolem = !!(u.kind === 'icegolem' && battle.nativeIceGolemWindup);
-  const rootRider = !!(u.kind === 'rootrider' && battle.nativeRootRiderWindup);
-  const electroTitan = !!(u.kind === 'electrotitan' && battle.nativeElectroTitanWindup);
-  const yeti = !!((u.kind === 'yeti' || u.kind === 'superyeti') && battle.nativeYetiWindup);
-  const hog = !!(battle.nativeHogWindup && hogAttackKind(u.kind));
-  const miner = !!(u.kind === 'miner' && battle.nativeMinerWindup);
-  const superMiner = !!(u.kind === 'superminer' && battle.nativeSuperMinerWindup);
-  const apprentice = !!(u.kind === 'apprenticewarden' && battle.nativeApprenticeWindup);
-  const headhunter = !!(u.kind === 'headhunter' && battle.nativeHeadhunterWindup);
-  const thrower = !!(u.kind === 'thrower' && battle.nativeThrowerWindup);
-  const dragonRider = !!(u.kind === 'dragonrider' && battle.nativeDragonRiderWindup);
-  const rocketBalloon = !!(u.kind === 'rocketballoon' && battle.nativeRocketBalloonWindup);
-  const balloon = !!(u.kind === 'balloon' && battle.nativeBalloonWindup);
-  const rollingLog = !!(u.kind === 'loglauncher' && battle.nativeLogLauncherPiercing);
-  const stoneSlammer = !!(u.kind === 'stoneslammer' && battle.nativeStoneSlammerAttacks);
-  const wallWrecker = !!(u.kind === 'wallwrecker' && battle.nativeWallWreckerWindup);
-  const battleDrill = !!(u.kind === 'battledrill' && battle.nativeBattleDrillWindup);
-  const babyDragon = !!(u.kind === 'babydragon' && battle.nativeBabyDragonWindup);
   const superDragon = !!(u.kind === 'superdragon' && battle.nativeSuperDragonBurst);
   if (superDragon) prepareSuperDragonBurst(u, at);
   const flameFlinger = !!(u.kind === 'flameflinger' && battle.nativeFlameFlingerBursts);
   if (flameFlinger) prepareFlameFlingerBurst(u, at);
-  const minion = !!(u.kind === 'minion' && battle.nativeMinionWindup);
-  const archer = !!(u.kind === 'archer' && battle.nativeArcherWindup);
-  const superBarbarian = !!(u.kind === 'superbarbarian' && battle.nativeSuperBarbarianWindup);
-  const sneakyGoblin = !!(u.kind === 'sneakygoblin' && battle.nativeSneakyGoblinWindup);
-  const superArcher = !!(u.kind === 'superarcher' && battle.nativeSuperArcherWindup);
-  const superWizard = !!(u.kind === 'superwizard' && battle.nativeSuperWizardWindup);
-  const superBowler = !!(u.kind === 'superbowler' && battle.nativeSuperBowlerWindup);
-  const superWallBreaker = !!(u.kind === 'superwallbreaker' && battle.nativeSuperWallBreakerWindup);
-  const wallBreaker = !!(u.kind === 'wallbreaker' && battle.nativeWallBreakerWindup);
-  const valkyrie = !!(
-    battle.nativeValkyrieWindup &&
-    (u.kind === 'valkyrie' || u.kind === 'supervalkyrie')
-  );
-  const witch = !!((u.kind === 'witch' || u.kind === 'superwitch') && battle.nativeWitchWindup);
-  const witchSummon = !!(
-    battle.nativeWitchSummonWindup &&
-    (u.kind === 'skeleton' || u.kind === 'bigboy')
-  );
-  const hound = !!((u.kind === 'lavahound' || u.kind === 'icehound') && battle.nativeHoundWindup);
-  const houndPup = !!(
-    (u.kind === 'lavapup' || u.kind === 'icehoundpup') &&
-    battle.nativeHoundPupWindup
-  );
-  const splitAttack =
-    bowler ||
-    golem ||
-    bear ||
-    ruinKnight ||
-    booger ||
-    spellBat ||
-    spellSkeleton ||
-    giant ||
-    iceGolem ||
-    rootRider ||
-    electroTitan ||
-    yeti ||
-    hog ||
-    miner ||
-    superMiner ||
-    apprentice ||
-    headhunter ||
-    thrower ||
-    dragonRider ||
-    rocketBalloon ||
-    balloon ||
-    stoneSlammer ||
-    wallWrecker ||
-    battleDrill ||
-    babyDragon ||
-    superDragon ||
-    flameFlinger ||
-    superMinion ||
-    minion ||
-    archer ||
-    superBarbarian ||
-    sneakyGoblin ||
-    superArcher ||
-    superWizard ||
-    superBowler ||
-    superWallBreaker ||
-    wallBreaker ||
-    valkyrie ||
-    witch ||
-    witchSummon ||
-    hound ||
-    houndPup;
+  const splitAttack = isSplitAttackKind(battle, u.kind);
   const phaseDt =
-    babyDragon && state.alone
+    u.kind === 'babydragon' && battle.nativeBabyDragonWindup && state.alone
       ? actionDt *
         (1 +
           num(nativeRow('abilities', s.ability, s.abilityLevel), 'BoostAttackSpeedPercentage') /
@@ -1139,140 +1397,16 @@ export function stepNativeUnit(
       : actionDt;
   const burstRate =
     (superDragon || flameFlinger) && dt > 0 ? phaseDt / dt / unitAttackIntervalScale(u, at) : 0;
-  const windupHandled =
-    splitAttack &&
-    stepNativeAttackWindup(ctx, u, s, dt, phaseDt, (target) => {
-      const power =
-        superMiner && damageRamp
-          ? rampedDamage(
-              u,
-              damageRamp,
-              damage,
-              'building' in target ? target.building.id : target.defender.id,
-              'defender' in target,
-              at,
-            )
-          : damage;
-      if (superDragon) {
-        const launched = beginSuperDragonBurst(u, target, at, burstRate),
-          flame = superDragonBurstStats(s.level).damage * (damage / s.damage);
-        releaseSuperDragonFlame(ctx, u, s, flame, target, launched);
-      } else if (flameFlinger) {
-        const launched = beginFlameFlingerBurst(u, s.level, target, at, burstRate),
-          shot = flameFlingerBurstStats(s.level).damage * (damage / s.damage);
-        releaseFlameFlingerShot(ctx, u, s, shot, target, launched);
-      } else if (stoneSlammer) attackStoneSlammer(ctx, u, s, damage, target);
-      else if (superArcher) launchArcherPiercing(ctx, u, damage, target);
-      else if (superWizard) attackSuperWizard(ctx, u, damage, target);
-      else if (valkyrie) sweepValkyrie(ctx, u, s, damage);
-      else if ('building' in target) strike(ctx, u, s, target.building, power);
-      else if (rocketBalloon || balloon) {
-        selfAreaHit(ctx, u, s, damage);
-        state.lastAttackAt = at;
-        state.attacks = (state.attacks ?? 0) + 1;
-      } else if (
-        witch ||
-        apprentice ||
-        headhunter ||
-        thrower ||
-        dragonRider ||
-        babyDragon ||
-        superMinion ||
-        minion ||
-        archer ||
-        superBowler ||
-        houndPup
-      )
-        releaseRangedAtDefender(
-          ctx,
-          u,
-          s,
-          target.defender,
-          damage * (headhunter && target.defender.kind === 'hero' ? s.heroMultiplier : 1),
-        );
-      else if (hound) releaseHoundAtDefender(ctx, u, s, target.defender, damage);
-      else if (
-        golem ||
-        bear ||
-        ruinKnight ||
-        booger ||
-        spellBat ||
-        spellSkeleton ||
-        witchSummon ||
-        giant ||
-        iceGolem ||
-        rootRider ||
-        electroTitan ||
-        yeti ||
-        hog ||
-        miner ||
-        superMiner ||
-        superBarbarian ||
-        sneakyGoblin ||
-        battleDrill
-      ) {
-        hurtDefender(battle, target.defender, power, at);
-        if (iceGolem)
-          applyDefenderFrost(
-            target.defender,
-            { seconds: s.frostTime, percent: s.frostPercent },
-            at,
-          );
-        ctx.effect({
-          type: 'hit',
-          sourceId: u.id,
-          targetId: target.defender.id,
-          targetDefender: true,
-          ...(booger || spellBat
-            ? { fromAir: true, toAir: target.defender.mode === 'air' }
-            : electroTitan
-              ? { toAir: target.defender.mode === 'air' }
-              : {}),
-          x: u.x,
-          y: u.y,
-          toX: target.defender.x,
-          toY: target.defender.y,
-        });
-        state.lastAttackAt = at;
-        state.attacks = (state.attacks ?? 0) + 1;
-      } else {
-        // Retain the existing defender-targeted release path at this timing boundary.
-        launchProjectile(
-          battle,
-          {
-            weapon: battle.nativeBowlerBoulders ? 'native' : 'arrow',
-            ...(battle.nativeBowlerBoulders
-              ? {
-                  native: {
-                    name: s.projectile,
-                    kind: u.kind,
-                    level: s.level,
-                    bowlerAim: { x: target.defender.x, y: target.defender.y },
-                  },
-                }
-              : {}),
-            sourceId: u.id,
-            targetId: target.defender.id,
-            targetBuilding: false,
-            targetDefender: true,
-            fromX: u.x,
-            fromY: u.y,
-            x: target.defender.x,
-            y: target.defender.y,
-            fromAir: false,
-            toAir: false,
-            damage,
-            splash: s.splash,
-          },
-          ctx.effect,
-        );
-        state.lastAttackAt = at;
-        state.attacks = (state.attacks ?? 0) + 1;
-      }
-      if (superMiner && damageRamp)
-        finishRampingHit(u, 'building' in target ? target.building : target.defender, damageRamp);
-      if (superMinion) finishSuperMinionOpening(u, s);
-    });
+  let windupHandled = false;
+  if (splitAttack) {
+    const stepResult = advanceNativeAttackWindup(ctx, u, s, dt, phaseDt);
+    if (typeof stepResult === 'boolean') windupHandled = stepResult;
+    else {
+      releaseSplitAttack(ctx, u, s, damage, burstRate, damageRamp, stepResult);
+      completeNativeAttackWindup(ctx, u, s);
+      windupHandled = true;
+    }
+  }
   if (
     superDragon &&
     stepSuperDragonBurst(ctx, u, burstRate, (target, launched) => {
@@ -1290,49 +1424,50 @@ export function stepNativeUnit(
   )
     return;
   if (windupHandled) return;
-  const miteJump = nativeMiteJump(battle, u.kind);
-  const electromite = u.kind === 'electromite' && battle.nativeElectromites;
-  const meteorThrow = u.kind === 'meteorgolem' && battle.nativeMeteorThrows;
-  const heroHunter = u.kind === 'headhunter' && battle.nativeHeadhunterHeroRules;
-  const poisonLizard = u.kind === 'poisonlizard' && battle.nativeAttackerHitPoison;
-  const jumpingChase =
-    s.jumper &&
-    (battle.nativeSourceJumperChase ||
-      heroHunter ||
-      poisonLizard ||
-      nativeChampion ||
-      nativeStickHorse);
-  const rangedFrost = battle.nativeDefenderFrost && s.frostTime > 0 && s.range > 2;
-  const nativeHeroAttack = battle.nativeHeroDefenderAttacks && isHeroUnitKind(u.kind);
-  const frostArrow = rangedFrost || nativeHeroAttack ? monolithArrow(ctx, u) : undefined;
-  const defenderProjectile =
-    rangedFrost || miteJump
-      ? {
-          name: (frostArrow && text(frostArrow, 'Projectile')) || s.frostProjectile || s.projectile,
-          kind: u.kind,
-          level: s.level,
-          ...(s.frostTime > 0 ? { frost: { seconds: s.frostTime, percent: s.frostPercent } } : {}),
-        }
-      : ((u.kind === 'headhunter' && battle.nativeHeadhunterCards) ||
-            poisonLizard ||
-            chargedHero ||
-            (u.kind === 'phoenix' && battle.nativePhoenixResurrection) ||
-            (u.kind === 'sneezy' && battle.nativeSneezyController) ||
-            nativeHeroAttack) &&
-          s.projectile
-        ? {
-            name: (frostArrow && text(frostArrow, 'Projectile')) || s.projectile,
-            kind: u.kind,
-            level: s.level,
-          }
-        : undefined;
-  const readyToAttack = u.cooldown <= 0;
-  const undergroundChase = battle.nativeUndergroundDefenderChase && s.underground;
   const masterBuilding = followPetMaster(ctx, u, s);
-  let fightingDefender = false;
   // A stale defender target still takes the shared cleanup path, even when all defenders
   // have died. Otherwise an empty defender phase needs no options or route preparation.
   if (!masterBuilding && (u.defenderTarget !== undefined || hasDefenderCandidates(battle))) {
+    const rollingLog = !!(u.kind === 'loglauncher' && battle.nativeLogLauncherPiercing);
+    const bowler = !!(u.kind === 'bowler' && battle.nativeBowlerWindup);
+    const miteJump = nativeMiteJump(battle, u.kind);
+    const electromite = u.kind === 'electromite' && battle.nativeElectromites;
+    const meteorThrow = u.kind === 'meteorgolem' && battle.nativeMeteorThrows;
+    const heroHunter = u.kind === 'headhunter' && battle.nativeHeadhunterHeroRules;
+    const poisonLizard = u.kind === 'poisonlizard' && battle.nativeAttackerHitPoison;
+    const jumpingChase =
+      s.jumper &&
+      (battle.nativeSourceJumperChase ||
+        heroHunter ||
+        poisonLizard ||
+        nativeChampion ||
+        nativeStickHorse);
+    const rangedFrost = battle.nativeDefenderFrost && s.frostTime > 0 && s.range > 2;
+    const nativeHeroAttack = battle.nativeHeroDefenderAttacks && isHeroUnitKind(u.kind);
+    const frostArrow = rangedFrost || nativeHeroAttack ? monolithArrow(ctx, u) : undefined;
+    const defenderProjectile =
+      rangedFrost || miteJump
+        ? {
+            name: (frostArrow && text(frostArrow, 'Projectile')) || s.frostProjectile || s.projectile,
+            kind: u.kind,
+            level: s.level,
+            ...(s.frostTime > 0 ? { frost: { seconds: s.frostTime, percent: s.frostPercent } } : {}),
+          }
+        : ((u.kind === 'headhunter' && battle.nativeHeadhunterCards) ||
+              poisonLizard ||
+              chargedHero ||
+              (u.kind === 'phoenix' && battle.nativePhoenixResurrection) ||
+              (u.kind === 'sneezy' && battle.nativeSneezyController) ||
+              nativeHeroAttack) &&
+            s.projectile
+          ? {
+              name: (frostArrow && text(frostArrow, 'Projectile')) || s.projectile,
+              kind: u.kind,
+              level: s.level,
+            }
+          : undefined;
+    const readyToAttack = u.cooldown <= 0;
+    const undergroundChase = battle.nativeUndergroundDefenderChase && s.underground;
     // Build only the applicable callbacks, without temporary spread objects for every unit
     // on every tick. Assignment order retains the original callback override precedence.
     const traits: DefenderFightTraits = {
@@ -1430,36 +1565,37 @@ export function stepNativeUnit(
       route.attackReady = () => false;
     }
     if (attackDisabled) route.attackReady = () => false;
-    fightingDefender = stepAttackerVsDefenders(
-      battle,
-      u,
-      { damage, speed, range: s.range, rate: s.rate * unitAttackIntervalScale(u, at) },
-      dt,
-      ctx.buildings,
-      (target, power) => ctx.damageBuilding(target, power, battle.elapsed),
-      ctx.effect,
-      traits,
-      ctx.isTargetable,
-      route,
-    );
-  }
-  if (fightingDefender) {
-    if (attackDisabled) u.attacking = false;
-    if (damageRamp && !u.attacking) delete state.damageRamp;
-    if (undergroundChase && !u.attacking) {
-      state.surfaced = false;
-      state.burrowed = true;
-    }
-    if (readyToAttack && u.cooldown > 0) {
-      completeHeroAttack(battle, u);
-      if (miteJump) {
-        state.attacks = (state.attacks ?? 0) + 1;
-        u.hp = 0;
-        u.spent = true;
-        u.defeatedAt = at;
+    if (
+      stepAttackerVsDefenders(
+        battle,
+        u,
+        { damage, speed, range: s.range, rate: s.rate * unitAttackIntervalScale(u, at) },
+        dt,
+        ctx.buildings,
+        (target, power) => ctx.damageBuilding(target, power, battle.elapsed),
+        ctx.effect,
+        traits,
+        ctx.isTargetable,
+        route,
+      )
+    ) {
+      if (attackDisabled) u.attacking = false;
+      if (damageRamp && !u.attacking) delete state.damageRamp;
+      if (undergroundChase && !u.attacking) {
+        state.surfaced = false;
+        state.burrowed = true;
       }
+      if (readyToAttack && u.cooldown > 0) {
+        completeHeroAttack(battle, u);
+        if (miteJump) {
+          state.attacks = (state.attacks ?? 0) + 1;
+          u.hp = 0;
+          u.spent = true;
+          u.defeatedAt = at;
+        }
+      }
+      return;
     }
-    return;
   }
   let target = ctx.buildingsById.get(u.target ?? -1);
   const targetable = ctx.isTargetable ?? ((b: Building) => targetableBuilding(battle, b));
@@ -1704,16 +1840,34 @@ function aloneScale(battle: Battle, u: Unit, s: NativeUnitStats, state: NativeUn
   if (!s.ability) return 1;
   const radius = aloneRadius(s.ability, s.abilityLevel);
   if (radius <= 0) return 1;
-  const alone = !battle.units.some(
-    (other) =>
-      other.id !== u.id &&
-      other.hp > 0 &&
-      (!battle.nativeFriendlyEligibility || friendlyCombatant(other, battle.elapsed)) &&
-      !other.ejected &&
-      (other.spawnedAt ?? 0) <= battle.elapsed + 1e-9 &&
-      !!TROOPS[other.kind].flying === s.flying &&
-      distance2D(other.x - u.x, other.y - u.y) <= radius,
-  );
+  const elapsed = battle.elapsed,
+    friendlyCheck = !!battle.nativeFriendlyEligibility,
+    ux = u.x,
+    uy = u.y,
+    uid = u.id,
+    flying = s.flying,
+    units = battle.units;
+  let alone = true;
+  for (let i = 0; i < units.length; i++) {
+    const other = units[i];
+    if (
+      other.id === uid ||
+      other.hp <= 0 ||
+      other.ejected ||
+      (other.spawnedAt ?? 0) > elapsed + 1e-9 ||
+      !!TROOPS[other.kind].flying !== flying ||
+      (friendlyCheck && !friendlyCombatant(other, elapsed))
+    )
+      continue;
+    const dx = other.x - ux;
+    if (dx > radius || dx < -radius) continue;
+    const dy = other.y - uy;
+    if (dy > radius || dy < -radius) continue;
+    if (distance2D(dx, dy) <= radius) {
+      alone = false;
+      break;
+    }
+  }
   state.alone = alone;
   if (!alone) return 1;
   const row = nativeRow('abilities', s.ability, s.abilityLevel);
@@ -2718,18 +2872,26 @@ function stepRuinWitch(
   }
   ruin.phase = 'seek';
   const consumed = (battle.consumedRubble ??= []),
-    routes = battle.nativeRuinWitchRubbleRoutes ? routeBuildings(ctx, false) : undefined,
-    reaches = routes
+    routes = battle.nativeRuinWitchRubbleRoutes ? routeBuildings(ctx, false) : undefined;
+  let reaches: ((target: Pick<Building, 'kind' | 'x' | 'y'>) => boolean) | undefined;
+  const getReaches = () =>
+    (reaches ??= routes
       ? pathReachability(u, routes, !!battle.nativeSubtiles, battleMapSize(battle))
-      : undefined;
-  let pile = battle.buildings.find((b) => b.id === ruin.rubble && !consumed.includes(b.id));
-  if (reaches && pile && (buildingHidden(battle, pile) || !reaches(pile))) pile = undefined;
+      : undefined);
+  let pile: Building | undefined;
+  if (ruin.rubble !== undefined && !consumed.includes(ruin.rubble)) {
+    pile =
+      ctx.buildingsById.get(ruin.rubble) ?? battle.buildings.find((b) => b.id === ruin.rubble);
+  }
+  if (routes && pile && (buildingHidden(battle, pile) || !getReaches()!(pile))) pile = undefined;
   if (!pile) {
-    const eaten = new Set(consumed);
+    const eaten = consumed.length ? new Set(consumed) : undefined;
     let best = Infinity;
-    for (const b of battle.buildings) {
-      if (b.hp > 0 || b.kind === 'wall' || isTrap(b.kind) || eaten.has(b.id)) continue;
-      if (reaches && (buildingHidden(battle, b) || !reaches(b))) continue;
+    const allBuildings = ctx.targetBuildings ?? battle.buildings;
+    for (let i = 0; i < allBuildings.length; i++) {
+      const b = allBuildings[i];
+      if (b.hp > 0 || b.kind === 'wall' || isTrap(b.kind) || eaten?.has(b.id)) continue;
+      if (routes && (buildingHidden(battle, b) || !getReaches()!(b))) continue;
       const d = distanceTo(u, b);
       if (d < best - 1e-9 || (Math.abs(d - best) <= 1e-9 && pile && b.id < pile.id)) {
         best = d;

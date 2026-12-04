@@ -12,7 +12,7 @@ import {
 } from './defending-builder-poison';
 import { builderHutActivation } from './builder-hut';
 import { BUILDINGS, isTrap } from './data';
-import { nonWallBuildings } from './building-lists';
+import { armedBuilderHutsList, nonWallBuildings } from './building-lists';
 import { distance2D } from './distance';
 import { splitTiming } from './garrison-kinds';
 import {
@@ -423,7 +423,9 @@ export function stepDefendingBuilder(context: LateCombatContext) {
   const { battle, dt, phase } = context;
   if (phase !== 'defenses' || !battle.late) return;
   if (!battle.late.defendingBuilder) {
-    const huts = battle.buildings.filter((b) => builderHutActivation(battle, b));
+    const candidates = armedBuilderHutsList(battle);
+    if (!candidates.length) return;
+    const huts = candidates.filter((b) => builderHutActivation(battle, b));
     if (!huts.length) return;
     const at = Math.max(0, battle.elapsed - dt);
     for (const hut of huts) spawnDefendingBuilder(battle, hut, at);

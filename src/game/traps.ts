@@ -142,9 +142,13 @@ export function stepTraps(battle: Battle, dt: number, effect: (fx: FX) => void) 
   // Numeric cell keys; units stay within a few tiles of the 48-tile map.
   const cellKey = (cx: number, cy: number) => (cx + 1024) * 4096 + (cy + 1024);
   let grid: TrapIndex['grid'] | null = null;
+  let gridHasAir = false;
+  let gridHasGround = false;
   const ensureGrid = () => {
     if (grid) return grid;
     grid = index.grid;
+    gridHasAir = false;
+    gridHasGround = false;
     // Keep normal map cells and array capacity across ticks, but drop unit references.
     // An unusually wide snapshot must not leave an ever-growing set of cached cells.
     if (grid.size > 512) grid.clear();
@@ -153,27 +157,21 @@ export function stepTraps(battle: Battle, dt: number, effect: (fx: FX) => void) 
         for (let i = 0; i < bucket.count; i++) bucket.units[i] = undefined;
         bucket.count = 0;
       }
-    for (const u of battle.units) {
+    const list = battle.units;
+    for (let i = 0; i < list.length; i++) {
+      const u = list[i];
+      if (TROOPS[u.kind].flying) gridHasAir = true;
+      else gridHasGround = true;
       const key = cellKey(Math.floor(u.x / CELL), Math.floor(u.y / CELL));
-      let list = grid.get(key);
-      if (!list) grid.set(key, (list = { units: [], count: 0 }));
-      list.units[list.count++] = u;
+      let bucket = grid.get(key);
+      if (!bucket) grid.set(key, (bucket = { units: [], count: 0 }));
+      bucket.units[bucket.count++] = u;
     }
     return grid;
   };
-  let nearbyCount = 0;
-  const nearUnits = (x: number, y: number, r: number) => {
-    const g = ensureGrid();
-    const out = index.nearby;
-    nearbyCount = 0;
-    for (let cx = Math.floor((x - r) / CELL); cx <= Math.floor((x + r) / CELL); cx++)
-      for (let cy = Math.floor((y - r) / CELL); cy <= Math.floor((y + r) / CELL); cy++) {
-        const list = g.get(cellKey(cx, cy));
-        if (list) for (let i = 0; i < list.count; i++) out[nearbyCount++] = list.units[i];
-      }
-    return out;
-  };
-  for (const { trap, stats } of index.traps) {
+  const elapsed = battle.elapsed;
+  for (let ti = 0; ti < index.traps.length; ti++) {
+    const { trap, stats } = index.traps[ti];
     // From version 51 the native engine owns the Town Hall 11+ traps at home. A campaign
     // layout's own traps stay with the late family that has always stepped them.
     if (stats === null) {
@@ -191,68 +189,100 @@ export function stepTraps(battle: Battle, dt: number, effect: (fx: FX) => void) 
     if (trap.constructing || trap.upgradeEnd || state?.resolved) continue;
     const d = stats!;
     const mode = trap.kind === 'skeletontrap' ? (trap.skeletonMode ?? 'ground') : d.targets;
-    const center = {
-      x: trap.x + BUILDINGS[trap.kind].size / 2,
-      y: trap.y + BUILDINGS[trap.kind].size / 2,
-    };
+    const cx = trap.x + BUILDINGS[trap.kind].size / 2,
+      cy = trap.y + BUILDINGS[trap.kind].size / 2;
+    const isShrink = trap.npc === 'shrink-trap';
+    const minHousing = d.minHousing ?? 0;
+    const springCap = d.springCapacity;
+    const modeBoth = mode === 'both';
+    const modeAir = mode === 'air';
     const mineTargetsSieges =
       trap.kind === 'seekingairmine' && battle.nativeSeekingMineAirSieges;
-    const canHit = (u: Unit) =>
-      u.hp > 0 &&
-      (trap.npc !== 'shrink-trap' || (!u.ejected && (u.spawnedAt ?? 0) <= battle.elapsed)) &&
-      ((u.hero ? 25 : TROOPS[u.kind].space) >= (d.minHousing ?? 0) ||
-        (mineTargetsSieges && (u.kind === 'battleblimp' || u.kind === 'stoneslammer'))) &&
-      (!d.springCapacity || (u.springUntil ?? 0) <= battle.elapsed) &&
-      (mode === 'both' || !!TROOPS[u.kind].flying === (mode === 'air'));
-    const eligible = (u: Unit) => canHit(u) && unitTriggersTraps(u);
     if (!state) {
-      // Min-scan with the old sort's winner (spring housing, distance, id).
+      const g = ensureGrid();
+      if (!modeBoth && (modeAir ? !gridHasAir : !gridHasGround)) continue;
+      // Min-scan directly over grid cells without allocating per-trap filter closures.
       let pick: Unit | undefined;
       let pickSpace = -Infinity;
       let pickDist = Infinity;
-      const near = nearUnits(center.x, center.y, d.trigger);
-      for (let i = 0; i < nearbyCount; i++) {
-        const u = near[i]!;
-        if (!eligible(u)) continue;
-        const dist = distance2D(u.x - center.x, u.y - center.y);
-        if (dist > d.trigger) continue;
-        const space = u.hero ? 25 : TROOPS[u.kind].space;
-        const lead = d.springCapacity ? space - pickSpace : 0;
-        if (
-          pick === undefined ||
-          lead > 0 ||
-          (lead === 0 && (dist < pickDist || (dist === pickDist && u.id < (pick as Unit).id)))
-        ) {
-          pick = u;
-          pickSpace = space;
-          pickDist = dist;
+      const trigger = d.trigger;
+      const minGx = Math.floor((cx - trigger) / CELL),
+        maxGx = Math.floor((cx + trigger) / CELL);
+      const minGy = Math.floor((cy - trigger) / CELL),
+        maxGy = Math.floor((cy + trigger) / CELL);
+      for (let gx = minGx; gx <= maxGx; gx++) {
+        for (let gy = minGy; gy <= maxGy; gy++) {
+          const bucket = g.get(cellKey(gx, gy));
+          if (!bucket) continue;
+          const bUnits = bucket.units;
+          const bCount = bucket.count;
+          for (let i = 0; i < bCount; i++) {
+            const u = bUnits[i]!;
+            if (u.hp <= 0) continue;
+            const dx = u.x - cx;
+            if (dx > trigger || dx < -trigger) continue;
+            const dy = u.y - cy;
+            if (dy > trigger || dy < -trigger) continue;
+            if (isShrink && (u.ejected || (u.spawnedAt ?? 0) > elapsed)) continue;
+            if (!modeBoth && !!TROOPS[u.kind].flying !== modeAir) continue;
+            if (springCap && (u.springUntil ?? 0) > elapsed) continue;
+            const space = u.hero ? 25 : TROOPS[u.kind].space;
+            if (
+              space < minHousing &&
+              !(mineTargetsSieges && (u.kind === 'battleblimp' || u.kind === 'stoneslammer'))
+            )
+              continue;
+            if (!unitTriggersTraps(u)) continue;
+            const dist = distance2D(dx, dy);
+            if (dist > trigger) continue;
+            const lead = springCap ? space - pickSpace : 0;
+            if (
+              pick === undefined ||
+              lead > 0 ||
+              (lead === 0 && (dist < pickDist || (dist === pickDist && u.id < pick.id)))
+            ) {
+              pick = u;
+              pickSpace = space;
+              pickDist = dist;
+            }
+          }
         }
       }
       const target = pick;
       if (!target) continue;
       state = battle.traps[trap.id] = {
-        activatedAt: battle.elapsed,
+        activatedAt: elapsed,
         resolved: false,
         targetId: target.id,
-        ...center,
+        x: cx,
+        y: cy,
       };
       if (trap.npc === 'santa-trap') state.santa = makeSantaState(state, trap.id, battle.seed);
-      if (trap.npc === 'shrink-trap') state.shrink = makeShrinkState(state);
+      if (isShrink) state.shrink = makeShrinkState(state);
       // The pinned AirTrapBalloon projectile has DontTrackTarget enabled.
       if (battle.nativeAirBombFixedAim && trap.kind === 'airbomb' && !trap.npc)
         state.impact = { x: target.x, y: target.y };
       if (d.homingSpeed) state.mine = { trail: [], nextTrail: 0 };
       // Springs resolve immediately and provide their own label and sound below.
-      if (!d.springCapacity && trap.npc !== 'santa-trap' && trap.npc !== 'shrink-trap')
+      if (!springCap && trap.npc !== 'santa-trap' && !isShrink)
         effect({
           type: 'trap',
           sourceId: trap.id,
-          ...center,
+          x: cx,
+          y: cy,
           text: trap.npc ? NPC_BUILDINGS[trap.npc].name : BUILDINGS[trap.kind].name,
-          color: mode === 'air' ? 0xff746c : 0xffd175,
+          color: modeAir ? 0xff746c : 0xffd175,
         });
       changed = true;
     }
+    const canHit = (u: Unit) =>
+      u.hp > 0 &&
+      (!isShrink || (!u.ejected && (u.spawnedAt ?? 0) <= elapsed)) &&
+      ((u.hero ? 25 : TROOPS[u.kind].space) >= minHousing ||
+        (mineTargetsSieges && (u.kind === 'battleblimp' || u.kind === 'stoneslammer'))) &&
+      (!springCap || (u.springUntil ?? 0) <= elapsed) &&
+      (modeBoth || !!TROOPS[u.kind].flying === modeAir);
+    const eligible = (u: Unit) => canHit(u) && unitTriggersTraps(u);
     if (state.santa) {
       changed = stepSanta(battle, state) || changed;
       continue;
@@ -435,7 +465,5 @@ export function stepTraps(battle: Battle, dt: number, effect: (fx: FX) => void) 
       });
     }
   }
-  // Retain storage, not references to a previous phase's units.
-  for (let i = 0; i < index.nearby.length; i++) index.nearby[i] = undefined;
   return changed;
 }

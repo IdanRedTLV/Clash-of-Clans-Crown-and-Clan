@@ -77,16 +77,21 @@ export function applyGarrisonPoison(
 
 /** Apply poison damage through the current battle time, once per interval. */
 export function stepGarrisonStatus(battle: Battle) {
-  for (const unit of battle.units) {
-    const frost = unit.late?.garrison?.frost;
-    if (frost && battle.elapsed >= frost.until) delete unit.late!.garrison!.frost;
-    const poison = unit.late?.garrison?.poison;
+  const units = battle.units;
+  const elapsed = battle.elapsed;
+  for (let i = 0; i < units.length; i++) {
+    const unit = units[i];
+    const g = unit.late?.garrison;
+    if (!g) continue;
+    const frost = g.frost;
+    if (frost && elapsed >= frost.until) delete g.frost;
+    const poison = g.poison;
     if (!poison) continue;
-    const end = Math.min(battle.elapsed, poison.until);
+    const end = Math.min(elapsed, poison.until);
     if (unit.hp > 0 && end > poison.ticked)
       hurtGarrisonUnit(battle, unit, poison.dps * (end - poison.ticked), end);
     poison.ticked = Math.max(poison.ticked, end);
-    if (battle.elapsed >= poison.until) delete unit.late!.garrison!.poison;
+    if (elapsed >= poison.until) delete g.poison;
   }
 }
 

@@ -344,6 +344,39 @@ function spellTowers(battle: Battle) {
 }
 
 /** Whether one unit is a valid target for the weapon right now (`c` is the tower center). */
+interface UnitLookupCache {
+  units: Unit[];
+  length: number;
+  elapsed: number;
+  map: Map<number, Unit> | null;
+}
+const unitLookupCaches = new WeakMap<Battle, UnitLookupCache>();
+/** O(1) unit lookup by id, rebuilt at most once per simulation step; null when duplicate ids exist. */
+function unitLookup(battle: Battle): Map<number, Unit> | null {
+  const units = battle.units;
+  const cached = unitLookupCaches.get(battle);
+  if (cached && cached.units === units && cached.length === units.length && cached.elapsed === battle.elapsed)
+    return cached.map;
+  let map: Map<number, Unit> | null = cached?.map ?? new Map<number, Unit>();
+  map.clear();
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    if (map.has(u.id)) {
+      map = null;
+      break;
+    }
+    map.set(u.id, u);
+  }
+  unitLookupCaches.set(battle, { units, length: units.length, elapsed: battle.elapsed, map });
+  return map;
+}
+function findUnitById(battle: Battle, id: number): Unit | undefined {
+  const map = unitLookup(battle);
+  if (map) return map.get(id);
+  for (let i = 0; i < battle.units.length; i++) if (battle.units[i].id === id) return battle.units[i];
+  return undefined;
+}
+
 function eligibleUnit(
   tower: Building,
   weapon: NativeWeapon,
@@ -355,8 +388,13 @@ function eligibleUnit(
   if (u.kind === 'totem' && tower.kind === 'spelltower') return false;
   const flying = air(u);
   if (u.kind !== 'totem' && (flying ? !weapon.air : !weapon.ground)) return false;
-  const d = distance2D(u.x - c.x, u.y - c.y);
-  return d <= weapon.range + EPS && d >= weapon.minRange - EPS;
+  const maxR = weapon.range + EPS;
+  const dx = u.x - c.x;
+  if (dx > maxR || dx < -maxR) return false;
+  const dy = u.y - c.y;
+  if (dy > maxR || dy < -maxR) return false;
+  const d = distance2D(dx, dy);
+  return d <= maxR && d >= weapon.minRange - EPS;
 }
 function eligible(battle: Battle, tower: Building, weapon: NativeWeapon, at: number) {
   const c = center(tower);
@@ -494,29 +532,69 @@ function stepSingle(
   stepQueue(ctx, tower, state, weapon, battleTime);
   if (state.queue?.length) return;
   if (state.ammo !== undefined && state.ammo <= 0) return;
-  // Sticky weapons keep the first eligible matching id. Validate it directly before
-  // allocating and sorting a candidate list; health, concealment and range remain live.
-  let target =
-    state.target === undefined
-      ? undefined
-      : battle.units.find(
-          (u) =>
-            u.id === state.target &&
-            eligibleUnit(tower, weapon, at, c, u) &&
-            inCone(tower, weapon, u),
-        );
+  // Sticky weapons keep the first eligible matching id. Validate it in O(1) via the per-tick
+  // id map when ids are unique (falling back to linear find otherwise).
+  let target: Unit | undefined;
+  if (state.target !== undefined) {
+    const map = unitLookup(battle);
+    if (map) {
+      const held = map.get(state.target);
+      if (held && eligibleUnit(tower, weapon, at, c, held) && inCone(tower, weapon, held))
+        target = held;
+    } else {
+      target = battle.units.find(
+        (u) =>
+          u.id === state.target &&
+          eligibleUnit(tower, weapon, at, c, u) &&
+          inCone(tower, weapon, u),
+      );
+    }
+  }
   if (!target) {
-    const candidates = eligible(battle, tower, weapon, at).filter((u) => inCone(tower, weapon, u));
-    target = weapon.randomTarget
-      ? candidates.sort((a, b) => a.id - b.id)[
-          Math.floor(
-            spellRandom(battle.seed ^ tower.id, Math.floor(state.clock * 1000)) * candidates.length,
-          )
-        ]
-      : (weapon.preferHeroes && candidates.some((u) => u.hero)
-          ? candidates.filter((u) => u.hero)
-          : candidates
-        ).sort(byDistance(c))[0];
+    if (weapon.randomTarget) {
+      const candidates = eligible(battle, tower, weapon, at).filter((u) => inCone(tower, weapon, u));
+      target = candidates.sort((a, b) => a.id - b.id)[
+        Math.floor(
+          spellRandom(battle.seed ^ tower.id, Math.floor(state.clock * 1000)) * candidates.length,
+        )
+      ];
+    } else {
+      const units = battle.units;
+      const maxR = weapon.range + EPS;
+      const minR = weapon.minRange - EPS;
+      const preferHeroes = !!weapon.preferHeroes;
+      const isSpellTower = tower.kind === 'spelltower';
+      const hasCone = !!weapon.cone && weapon.cone < 360;
+      let best: Unit | undefined,
+        bestDist = Infinity,
+        bestHero: Unit | undefined,
+        bestHeroDist = Infinity;
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!liveTarget(u, at)) continue;
+        if (u.kind === 'totem' && isSpellTower) continue;
+        if (u.kind !== 'totem' && (air(u) ? !weapon.air : !weapon.ground)) continue;
+        const dx = u.x - c.x;
+        if (dx > maxR || dx < -maxR) continue;
+        const dy = u.y - c.y;
+        if (dy > maxR || dy < -maxR) continue;
+        const d = distance2D(dx, dy);
+        if (d > maxR || d < minR) continue;
+        if (hasCone && !inCone(tower, weapon, u)) continue;
+        if (preferHeroes && u.hero) {
+          if (bestHero === undefined || d < bestHeroDist || (d === bestHeroDist && u.id < bestHero.id)) {
+            bestHero = u;
+            bestHeroDist = d;
+          }
+        } else if (!bestHero) {
+          if (best === undefined || d < bestDist || (d === bestDist && u.id < best.id)) {
+            best = u;
+            bestDist = d;
+          }
+        }
+      }
+      target = bestHero ?? best;
+    }
     if (!target) {
       delete state.target;
       delete state.releaseAt;
@@ -577,7 +655,7 @@ function stepQueue(
   const battle = ctx.battle;
   while (state.queue.length && state.queue[0].at <= state.clock + EPS) {
     const shot = state.queue.shift()!;
-    const target = battle.units.find((u) => u.id === shot.target);
+    const target = findUnitById(battle, shot.target);
     const at = battleTime(shot.at);
     if (tower.kind === 'eagleartillery') {
       // Shells lock onto the chosen unit; a lost target keeps its last position.
@@ -779,7 +857,7 @@ function stepMultiTarget(
     const time = battleTime(release);
     state.firedAt = time;
     for (const id of assigned) {
-      const target = battle.units.find((u) => u.id === id);
+      const target = findUnitById(battle, id);
       if (!target || target.hp <= 0) continue;
       if (state.beams) {
         hurtUnit(battle, target, weapon.damage * damageScale(ctx, tower, time), time, tower.id);

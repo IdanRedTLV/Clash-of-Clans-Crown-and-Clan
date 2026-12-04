@@ -1,3 +1,4 @@
+import { buildingsOfNpc } from './building-lists';
 import { BUILDINGS, TROOPS } from './data';
 import { distance2D } from './distance';
 import { unitTriggersTraps } from './native-status';
@@ -46,8 +47,8 @@ export function stepFreezeTrap(context: LateCombatContext) {
 }
 
 function triggerFreezeTraps(battle: Battle) {
-  for (const trap of battle.buildings) {
-    if (trap.npc !== 'freeze-trap' || trap.constructing || trap.upgradeEnd) continue;
+  for (const trap of buildingsOfNpc(battle, 'freeze-trap')) {
+    if (trap.constructing || trap.upgradeEnd) continue;
     if (battle.traps[trap.id]) continue;
     const c = {
       x: trap.x + BUILDINGS[trap.kind].size / 2,

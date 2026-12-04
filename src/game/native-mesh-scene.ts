@@ -685,15 +685,27 @@ export class NativeMeshView {
           md = mat[4],
           my = mat[5];
         const region = sRegion[i];
-        for (let j = 0; j < src.length; j += 4) {
-          const sx = src[j],
-            sy = src[j + 1];
-          vertices[at + j] = ma * sx + mc * sy + mx;
-          vertices[at + j + 1] = mb * sx + md * sy + my;
-          if (region) {
-            vertices[at + j + 2] = (src[j + 2] * region.pageWidth - region.x) / region.width;
-            vertices[at + j + 3] = (src[j + 3] * region.pageHeight - region.y) / region.height;
-          } else {
+        if (region) {
+          const pw = region.pageWidth,
+            ph = region.pageHeight,
+            rx = region.x,
+            ry = region.y,
+            rw = region.width,
+            rh = region.height;
+          for (let j = 0; j < src.length; j += 4) {
+            const sx = src[j],
+              sy = src[j + 1];
+            vertices[at + j] = ma * sx + mc * sy + mx;
+            vertices[at + j + 1] = mb * sx + md * sy + my;
+            vertices[at + j + 2] = (src[j + 2] * pw - rx) / rw;
+            vertices[at + j + 3] = (src[j + 3] * ph - ry) / rh;
+          }
+        } else {
+          for (let j = 0; j < src.length; j += 4) {
+            const sx = src[j],
+              sy = src[j + 1];
+            vertices[at + j] = ma * sx + mc * sy + mx;
+            vertices[at + j + 1] = mb * sx + md * sy + my;
             vertices[at + j + 2] = src[j + 2];
             vertices[at + j + 3] = src[j + 3];
           }

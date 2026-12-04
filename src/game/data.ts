@@ -1108,17 +1108,17 @@ export const SPELL_HOTKEYS = [
   'c',
   'v',
 ];
-export const isResourceBuilding = (kind: BuildingKind) =>
-  [
-    'clancastle',
-    'townhall',
-    'goldmine',
-    'collector',
-    'goldstorage',
-    'elixirstorage',
-    'darkdrill',
-    'darkstorage',
-  ].includes(kind);
+const RESOURCE_BUILDINGS: ReadonlySet<BuildingKind> = new Set([
+  'clancastle',
+  'townhall',
+  'goldmine',
+  'collector',
+  'goldstorage',
+  'elixirstorage',
+  'darkdrill',
+  'darkstorage',
+]);
+export const isResourceBuilding = (kind: BuildingKind) => RESOURCE_BUILDINGS.has(kind);
 /** Which resource a building accumulates over time, if any. */
 export const producedResource = (kind: BuildingKind): Resource | null =>
   kind === 'goldmine'

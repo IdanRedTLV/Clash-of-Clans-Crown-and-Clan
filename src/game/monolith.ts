@@ -1,3 +1,4 @@
+import { buildingsOfKind } from './building-lists';
 import { TROOPS } from './data';
 import { distance2D } from './distance';
 import type { LateCombatContext } from './late-campaign';
@@ -151,9 +152,11 @@ function release(
  * lockout. Losing every target clears the hit timer. Exact release times retain fractions.
  */
 function stepTowers({ battle, dt }: LateCombatContext) {
+  const towers = buildingsOfKind(battle, 'monolith');
+  if (!towers.length) return;
   const start = battle.elapsed - dt;
-  for (const tower of battle.buildings) {
-    if (tower.kind !== 'monolith' || nativeOwned(battle, tower)) continue;
+  for (const tower of towers) {
+    if (nativeOwned(battle, tower)) continue;
     const state = monolithTowerState(battle, tower);
     if (tower.hp <= 0 || tower.constructing || tower.upgradeEnd) {
       state.targetId = null;

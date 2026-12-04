@@ -5497,6 +5497,14 @@ export class VillageScene extends Phaser.Scene {
   }
   private visibleScratch: Building[] = [];
   private villageBodyScratch: Building[] = [];
+  private visibleByKind = new Map<BuildingKind, Building[]>();
+  private allDarkStoragesScratch: Building[] = [];
+  private allNpcBuildingsScratch: Building[] = [];
+  private visibleShrinkTrapsScratch: Building[] = [];
+  private readonly emptyBuildings: Building[] = [];
+  private kindBucket(kind: BuildingKind) {
+    return this.visibleByKind.get(kind) ?? this.emptyBuildings;
+  }
   /** Buildings, defenses, traps, projectiles, selection and effects: everything but units. */
   private spellFallbacks = new Map<
     Phaser.GameObjects.Ellipse | Phaser.GameObjects.Graphics,
@@ -5558,13 +5566,34 @@ export class VillageScene extends Phaser.Scene {
         this.spellFallbacks.delete(ring);
       }
     }
-    // One visible-building pass per frame; every presentation below filters by kind.
+    // One visible-building pass per frame, bucketed by kind so each presentation
+    // iterates only its own family instead of scanning every wall and structure.
     const visible = this.visibleScratch;
     visible.length = 0;
-    for (const v of this.model.buildings) if (this.model.visibleBuilding(v)) visible.push(v);
-    const bombTowerCues = this.drawBombTowers(visible);
+    for (const bucket of this.visibleByKind.values()) bucket.length = 0;
+    const allDarkStorages = this.allDarkStoragesScratch;
+    allDarkStorages.length = 0;
+    const allNpcBuildings = this.allNpcBuildingsScratch;
+    allNpcBuildings.length = 0;
+    const visibleShrinkTraps = this.visibleShrinkTrapsScratch;
+    visibleShrinkTraps.length = 0;
+    const allBuildings = this.model.buildings;
+    for (let i = 0; i < allBuildings.length; i++) {
+      const v = allBuildings[i];
+      if (v.kind === 'darkstorage') allDarkStorages.push(v);
+      if (v.npc !== undefined) allNpcBuildings.push(v);
+      if (!this.model.visibleBuilding(v)) continue;
+      visible.push(v);
+      if (v.kind !== 'wall') {
+        let bucket = this.visibleByKind.get(v.kind);
+        if (!bucket) this.visibleByKind.set(v.kind, (bucket = []));
+        bucket.push(v);
+      }
+      if (v.npc === 'shrink-trap') visibleShrinkTraps.push(v);
+    }
+    const bombTowerCues = this.drawBombTowers(this.kindBucket('bombtower'));
     const wizardTowerCues = this.wizardTowerPresentation.render(
-      visible,
+      this.kindBucket('wizardtower'),
       battle,
       clock,
       reduced,
@@ -5574,19 +5603,33 @@ export class VillageScene extends Phaser.Scene {
     this.drawSelection();
     this.drawGroundMarks(battle);
     this.drawBuildingDetail(battle, reduced);
-    const teslaCues = this.teslaPresentation.render(visible, battle, clock, reduced, iso, AIR_LIFT);
-    this.goblinBuildingPresentation.render(this.model.buildings, clock, reduced, iso);
+    const teslaCues = this.teslaPresentation.render(
+      this.kindBucket('tesla'),
+      battle,
+      clock,
+      reduced,
+      iso,
+      AIR_LIFT,
+    );
+    this.goblinBuildingPresentation.render(allNpcBuildings, clock, reduced, iso);
     this.darkStoragePresentation.render(
-      this.model.buildings,
+      allDarkStorages,
       battle,
       this.model.state.dark,
       this.darkCap(),
       reduced,
       iso,
     );
-    const xbowCues = this.xbowPresentation.render(visible, battle, clock, reduced, iso, AIR_LIFT);
+    const xbowCues = this.xbowPresentation.render(
+      this.kindBucket('xbow'),
+      battle,
+      clock,
+      reduced,
+      iso,
+      AIR_LIFT,
+    );
     const mineCues = this.seekingMinePresentation.render(
-      visible,
+      this.kindBucket('seekingairmine'),
       battle,
       clock,
       reduced,
@@ -5594,7 +5637,7 @@ export class VillageScene extends Phaser.Scene {
       AIR_LIFT,
     );
     const archerTowerCues = this.villageArcherTowers.render(
-      battle && !battle.nativeArcherTowers ? [] : visible,
+      battle && !battle.nativeArcherTowers ? this.emptyBuildings : this.kindBucket('archertower'),
       reduced ? 0 : clock,
       iso,
       clock,
@@ -5606,12 +5649,14 @@ export class VillageScene extends Phaser.Scene {
     // Retaining the idle village body underneath also retained its sleeping roof and markers.
     const villageBodies = this.villageBodyScratch;
     villageBodies.length = 0;
-    for (const b of visible) {
+    const wallMoveSource = this.model.wallMove?.source;
+    for (let i = 0; i < visible.length; i++) {
+      const b = visible[i];
       // Placed Eagles have their own presentation, including the active turret in battle.
       // The shared village pack supplies only the placement preview.
       if (b.kind === 'eagleartillery') continue;
       if (b.kind === 'builder' && this.lateCampaign.handles(b)) continue;
-      if (this.model.wallMove?.source.some((wall) => wall.id === b.id)) continue;
+      if (wallMoveSource?.some((wall) => wall.id === b.id)) continue;
       villageBodies.push(b);
     }
     this.villageNativePresentation.render(
@@ -5625,18 +5670,42 @@ export class VillageScene extends Phaser.Scene {
     );
     this.nativeDefenses.render(visible, battle, clock, reduced, iso, AIR_LIFT);
     const drillCues = this.darkDrillPresentation.render(
-      visible,
+      this.kindBucket('darkdrill'),
       reduced ? 0 : clock,
       iso,
       clock,
       reduced,
       battle?.drillDestructions,
     );
-    this.infernoPresentation.render(visible, reduced ? 0 : clock, battle ?? null, reduced, iso);
-    this.castlePresentation.render(visible, iso);
-    const cannonCues = this.cannonPresentation.render(visible, battle, clock, reduced, iso);
-    const mortarCues = this.mortarPresentation.render(visible, battle, clock, reduced, iso);
-    const sweeperCues = this.sweeperPresentation.render(visible, battle, clock, reduced, iso);
+    this.infernoPresentation.render(
+      this.kindBucket('inferno'),
+      reduced ? 0 : clock,
+      battle ?? null,
+      reduced,
+      iso,
+    );
+    this.castlePresentation.render(this.kindBucket('clancastle'), iso);
+    const cannonCues = this.cannonPresentation.render(
+      this.kindBucket('cannon'),
+      battle,
+      clock,
+      reduced,
+      iso,
+    );
+    const mortarCues = this.mortarPresentation.render(
+      this.kindBucket('mortar'),
+      battle,
+      clock,
+      reduced,
+      iso,
+    );
+    const sweeperCues = this.sweeperPresentation.render(
+      this.kindBucket('airsweeper'),
+      battle,
+      clock,
+      reduced,
+      iso,
+    );
     const lateCues = this.lateCampaign.render({
       buildings: visible,
       battle,
@@ -5645,7 +5714,12 @@ export class VillageScene extends Phaser.Scene {
       iso,
       airLift: AIR_LIFT,
     });
-    const shrinkCues = this.shrinkTrapPresentation.render(visible, battle, reduced, iso);
+    const shrinkCues = this.shrinkTrapPresentation.render(
+      visibleShrinkTraps,
+      battle,
+      reduced,
+      iso,
+    );
     // Presentations still produce their cues; only the merge is skipped while silent.
     const cues = this.audible()
       ? [

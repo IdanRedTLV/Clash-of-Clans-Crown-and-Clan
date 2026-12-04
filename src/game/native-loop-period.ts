@@ -50,26 +50,46 @@ function loopFor(graph: NativeMeshGraph, id: number, ancestors?: Set<number>): L
   let warmup = period;
   let valid = true;
   ancestors.add(id);
-  // Only slots present in every frame have an independent clock. Repeated timeline
-  // entries use the same placement list, so inspect each distinct frame once instead of
-  // rescanning the timeline and searching its placements separately for every slot.
-  const frames = new Set(clip.timeline);
-  const counts = new Map<number, number>();
-  const seen = new Set<number>();
-  for (const frame of frames) {
-    seen.clear();
-    for (const [slot] of clip.frames[frame]) {
-      if (seen.has(slot)) continue;
-      seen.add(slot);
-      counts.set(slot, (counts.get(slot) ?? 0) + 1);
+  // Only slots present in every frame have an independent clock. A continuously present slot
+  // must appear in frame 0 (preserving first-appearance order), and shape leaves are ignored.
+  const timeline = clip.timeline;
+  const firstFrame = timeline[0];
+  const firstPlacements = clip.frames[firstFrame];
+  const candidates: number[] = [];
+  for (let i = 0; i < firstPlacements.length; i++) {
+    const slot = firstPlacements[i][0];
+    if (graph.shapes[clip.children[slot]]) continue;
+    if (candidates.indexOf(slot) < 0) candidates.push(slot);
+  }
+  if (candidates.length > 0 && timeline.length > 1) {
+    let seenFrames: Set<number> | undefined;
+    for (let t = 1; t < timeline.length && candidates.length > 0; t++) {
+      const frame = timeline[t];
+      if (frame === firstFrame) continue;
+      if (timeline.length > 2) {
+        if (!seenFrames) seenFrames = new Set();
+        else if (seenFrames.has(frame)) continue;
+        seenFrames.add(frame);
+      }
+      const placements = clip.frames[frame];
+      let write = 0;
+      for (let c = 0; c < candidates.length; c++) {
+        const slot = candidates[c];
+        let found = false;
+        for (let p = 0; p < placements.length; p++) {
+          if (placements[p][0] === slot) {
+            found = true;
+            break;
+          }
+        }
+        if (found) candidates[write++] = slot;
+      }
+      candidates.length = write;
     }
   }
-  for (const [slot, count] of counts) {
-    // A removed child's clock resets on placement. Its bounded ages already repeat with
-    // the parent, once the first source loop's initial-age clamp has passed.
-    if (count !== frames.size) continue;
+  for (let c = 0; c < candidates.length; c++) {
+    const slot = candidates[c];
     const childId = clip.children[slot];
-    if (graph.shapes[childId]) continue;
     const child = graph.clips[childId];
     const nested = loopFor(graph, childId, ancestors);
     if (!child || !nested) {

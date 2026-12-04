@@ -1,3 +1,4 @@
+import { armedBuilderHutsList } from './building-lists';
 import { BUILDINGS, SPELL_KEYS, SPELLS, TROOP_KEYS, TROOPS } from './data';
 import type { LateCombatContext } from './late-campaign';
 import type { Battle, Building } from './model';
@@ -98,14 +99,14 @@ export function deployedHousingSpace(battle: Battle) {
 
 function stateFor(battle: Battle) {
   if (!battle.late) return undefined;
-  if (!battle.late.builderHut && !battle.buildings.some((b) => armedBuilderHut(battle, b)))
+  if (!battle.late.builderHut && !armedBuilderHutsList(battle).some((b) => armedBuilderHut(battle, b)))
     return undefined;
   return (battle.late.builderHut ??= { huts: {}, projectiles: [], destroyed: {} });
 }
 
 function stepHuts(battle: Battle, dt: number, state: BuilderHutBattleState) {
   let deployed: number | undefined;
-  for (const hut of battle.buildings) {
+  for (const hut of armedBuilderHutsList(battle)) {
     if (!armedBuilderHut(battle, hut)) continue;
     const weapon = builderHutWeapon(hut.level);
     if (!weapon) continue;

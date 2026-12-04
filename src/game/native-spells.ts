@@ -230,26 +230,158 @@ function stepFlamePools(ctx: NativeSpellContext) {
   }
 }
 
+/** Parsed spell pulse constants cached per frozen source row. */
+interface ParsedSpellPulse {
+  randomRadius: number;
+  radius: number;
+  damage: number;
+  freeze: number;
+  freezePercent: number;
+  stun: number;
+  quakeBuilding: number;
+  quakeTroop: number;
+  poison: number;
+  poisonAffectAir: boolean;
+  destroyWalls: boolean;
+  preferredTarget: string;
+  preferredTargetDamageMod: number;
+  overgrowth: boolean;
+  invisible: number;
+  boostTime: number;
+  speedBoost: number;
+  attackSpeedBoost: number;
+  damageBoostPercent: number;
+  poisonIncreaseSlowly: boolean;
+  heroDamageScale: number;
+  jump: number;
+  shieldTime: number;
+  shieldProtectionPercent: number;
+  extraPermil: number;
+  extraHealthCap: number;
+  immortal: number;
+  given: string;
+  givenLevel: number;
+  groundOnly: boolean;
+  immuneSieges: boolean;
+  excludesOwner: boolean;
+  immuneTotems: boolean;
+  duplicateHousing: number;
+  recallHousing: number;
+  resurrectPermil: number;
+  chainSpell: string;
+  chainSpellLevel: number;
+  tornadoForce1: number;
+}
+const parsedSpellCache = new WeakMap<NativeRow, ParsedSpellPulse>();
+function parsedSpell(row: NativeRow): ParsedSpellPulse {
+  let parsed = parsedSpellCache.get(row);
+  if (parsed) return parsed;
+  const targetInfo = text(row, 'TargetInfoString');
+  parsed = {
+    randomRadius: flag(row, 'RandomRadiusAffectsOnlyGfx') ? 0 : tiles(row, 'RandomRadius'),
+    radius: tiles(row, 'Radius'),
+    damage: num(row, 'Damage'),
+    freeze: seconds(row, 'FreezeTimeMS'),
+    freezePercent: num(row, 'FreezePercent') / 100,
+    stun: seconds(row, 'StunTimeMS'),
+    quakeBuilding: num(row, 'BuildingDamagePermil') / 1000,
+    quakeTroop: num(row, 'TroopDamagePermil') / 1000,
+    poison: num(row, 'PoisonDPS'),
+    poisonAffectAir: flag(row, 'PoisonAffectAir'),
+    destroyWalls: flag(row, 'DestroyWalls'),
+    preferredTarget: text(row, 'PreferredTarget'),
+    preferredTargetDamageMod: num(row, 'PreferredTargetDamageMod', 1),
+    overgrowth: flag(row, 'Overgrowth'),
+    invisible: seconds(row, 'InvisibilityTime'),
+    boostTime: seconds(row, 'BoostTimeMS'),
+    speedBoost: num(row, 'SpeedBoost') / 100,
+    attackSpeedBoost: num(row, 'AttackSpeedBoost') / 100,
+    damageBoostPercent: num(row, 'DamageBoostPercent') / 100,
+    poisonIncreaseSlowly: flag(row, 'PoisonIncreaseSlowly'),
+    heroDamageScale: num(row, 'HeroDamageMultiplier', 100) / 100,
+    jump: seconds(row, 'JumpBoostMS'),
+    shieldTime: seconds(row, 'ShieldTime'),
+    shieldProtectionPercent: num(row, 'ShieldProtectionPercent') / 100,
+    extraPermil: num(row, 'ExtraHealthPermil'),
+    extraHealthCap: num(row, 'ExtraHealthMax'),
+    immortal: seconds(row, 'ImmortalTime'),
+    given: text(row, 'GiveSpecialAbility'),
+    givenLevel: num(row, 'GivenSpecialAbilityLevel', 1) || 1,
+    groundOnly: targetInfo.includes('TYPE_GROUND') && !targetInfo.includes('AIR'),
+    immuneSieges: flag(row, 'ImmunitySiegeMachines'),
+    excludesOwner: flag(row, 'DoesNotAffectOwner'),
+    immuneTotems: flag(row, 'ImmunityTotems'),
+    duplicateHousing: num(row, 'DuplicateHousing'),
+    recallHousing: num(row, 'RecallHousing'),
+    resurrectPermil: num(row, 'ResurrectHitpointPercentage'),
+    chainSpell: text(row, 'ChainSpell'),
+    chainSpellLevel: num(row, 'ChainSpellLevel', 1) || 1,
+    tornadoForce1: num(row, 'TornadoForce1'),
+  };
+  parsedSpellCache.set(row, parsed);
+  return parsed;
+}
+
 /** Cast order, with new Flame Flinger groups resolving their shared pulses chronologically. */
 export function stepNativeSpells(ctx: NativeSpellContext) {
   const battle = ctx.battle;
   retireOvergrowthRoots(battle);
   retireOvergrowthCasts(battle);
   retireRecallEvents(battle);
-  if (battle.nativeFreezeCastPresentation && battle.nativeFreezeCasts)
-    battle.nativeFreezeCasts = battle.nativeFreezeCasts.filter(
-      (cast) =>
-        cast.firstHit + seconds(spellRow('Freeze', cast.level), 'FreezeTimeMS') + 10 >=
-        battle.elapsed - 1e-9,
-    );
-  if (battle.nativeSpellCastHistory)
-    battle.nativeSpellCastHistory = battle.nativeSpellCastHistory.filter(
-      (cast) =>
-        Math.max(spellEndTime(cast) + 10, fieldSpellHistoryUntil(cast)) >= battle.elapsed - 1e-9,
-    );
+  if (battle.nativeFreezeCastPresentation && battle.nativeFreezeCasts?.length) {
+    let anyExpired = false;
+    for (let i = 0; i < battle.nativeFreezeCasts.length; i++) {
+      const cast = battle.nativeFreezeCasts[i];
+      if (cast.firstHit + parsedSpell(spellRow('Freeze', cast.level)).freeze + 10 < battle.elapsed - 1e-9) {
+        anyExpired = true;
+        break;
+      }
+    }
+    if (anyExpired)
+      battle.nativeFreezeCasts = battle.nativeFreezeCasts.filter(
+        (cast) =>
+          cast.firstHit + parsedSpell(spellRow('Freeze', cast.level)).freeze + 10 >=
+          battle.elapsed - 1e-9,
+      );
+  }
+  if (battle.nativeSpellCastHistory?.length) {
+    let anyExpired = false;
+    for (let i = 0; i < battle.nativeSpellCastHistory.length; i++) {
+      const cast = battle.nativeSpellCastHistory[i];
+      if (Math.max(spellEndTime(cast) + 10, fieldSpellHistoryUntil(cast)) < battle.elapsed - 1e-9) {
+        anyExpired = true;
+        break;
+      }
+    }
+    if (anyExpired)
+      battle.nativeSpellCastHistory = battle.nativeSpellCastHistory.filter(
+        (cast) =>
+          Math.max(spellEndTime(cast) + 10, fieldSpellHistoryUntil(cast)) >= battle.elapsed - 1e-9,
+      );
+  }
+  const spells = battle.nativeSpells;
+  if (!spells?.length) return;
+  let unitById: Map<number, Unit> | undefined;
+  let unitByIdLen = -1;
+  const findUnit = (id: number) => {
+    if (!unitById || unitByIdLen !== battle.units.length) {
+      unitById = new Map();
+      for (let i = 0; i < battle.units.length; i++) {
+        const u = battle.units[i];
+        if (!unitById.has(u.id)) unitById.set(u.id, u);
+      }
+      unitByIdLen = battle.units.length;
+    }
+    return unitById.get(id);
+  };
   let flamePulsesResolved = false;
-  for (const cast of battle.nativeSpells ?? []) {
-    if (cast.ended) continue;
+  let anyEnded = false;
+  for (let i = 0; i < spells.length; i++) {
+    const cast = spells[i];
+    if (cast.ended) {
+      anyEnded = true;
+      continue;
+    }
     if (battle.nativeFlameFlingerBurnOverlap && !flamePulsesResolved && fixedFlamePool(cast)) {
       stepFlamePools(ctx);
       flamePulsesResolved = true;
@@ -258,13 +390,14 @@ export function stepNativeSpells(ctx: NativeSpellContext) {
       const at = cast.firstHit + cast.hits * cast.interval;
       if (at > battle.elapsed + 1e-9) break;
       if (cast.follow !== undefined) {
-        const owner = battle.units.find((u) => u.id === cast.follow);
+        const owner = findUnit(cast.follow);
         if (
           !owner ||
           owner.hp <= 0 ||
           (battle.nativeHeroPassives && (owner.ejected || owner.native?.recalled))
         ) {
           cast.ended = true;
+          anyEnded = true;
           break;
         }
         cast.x = owner.x;
@@ -275,46 +408,48 @@ export function stepNativeSpells(ctx: NativeSpellContext) {
     }
     const row = spellRow(cast.name, cast.level);
     stepSpellSummons(ctx, cast, row);
-    if (cast.hits >= cast.total && !pendingSummons(cast, row)) cast.ended = true;
+    if (cast.hits >= cast.total && !pendingSummons(cast, row)) {
+      cast.ended = true;
+      anyEnded = true;
+    }
   }
-  if (battle.nativeSpells?.some((cast) => cast.ended))
-    battle.nativeSpells = battle.nativeSpells.filter((cast) => !cast.ended);
+  if (anyEnded) battle.nativeSpells = spells.filter((cast) => !cast.ended);
 }
 
 function resolvePulse(ctx: NativeSpellContext, cast: NativeSpellCast, at: number) {
   const battle = ctx.battle;
   const row = spellRow(cast.name, cast.level);
-  const randomRadius = flag(row, 'RandomRadiusAffectsOnlyGfx') ? 0 : tiles(row, 'RandomRadius');
+  const info = parsedSpell(row);
+  const randomRadius = info.randomRadius;
   let x = cast.x,
     y = cast.y;
   // Area buffs, healing and statuses use the aimed/following center. Positive-damage strikes
   // (Electro Dragon death lightning) retain their actual scatter; repeat feedback keeps its cadence.
-  if (randomRadius > 0 && !(battle.nativeSpellAreaCenters && num(row, 'Damage') <= 0)) {
+  if (randomRadius > 0 && !(battle.nativeSpellAreaCenters && info.damage <= 0)) {
     const p = randomPoint(cast, cast.hits, randomRadius);
     x = p.x;
     y = p.y;
   }
-  const radius = tiles(row, 'Radius');
+  const radius = info.radius;
   const inRange = (distance: number) => distance <= radius + 1e-9;
   if (cast.side === 'attack') {
-    harmDefense(ctx, cast, row, at, x, y, radius);
-    supportAttackers(ctx, cast, row, at, x, y, radius);
-    if (flag(row, 'Overgrowth')) overgrow(ctx, row, at, x, y, radius, cast.id);
-    if (num(row, 'DuplicateHousing')) cloneUnits(ctx, cast, row, at, radius);
-    if (num(row, 'RecallHousing')) recallUnits(ctx, cast, at, radius);
-    if (num(row, 'ResurrectHitpointPercentage')) reviveHero(ctx, row, x, y, cast, at);
-    const chain = text(row, 'ChainSpell');
-    if (chain && cast.hits === 0)
-      castNativeSpell(battle, chain, num(row, 'ChainSpellLevel', 1) || 1, cast.side, x, y, { at });
+    harmDefense(ctx, cast, row, info, at, x, y, radius);
+    supportAttackers(ctx, cast, row, info, at, x, y, radius);
+    if (info.overgrowth) overgrow(ctx, row, at, x, y, radius, cast.id);
+    if (info.duplicateHousing) cloneUnits(ctx, cast, row, at, radius);
+    if (info.recallHousing) recallUnits(ctx, cast, at, radius);
+    if (info.resurrectPermil) reviveHero(ctx, row, x, y, cast, at);
+    if (info.chainSpell && cast.hits === 0)
+      castNativeSpell(battle, info.chainSpell, info.chainSpellLevel, cast.side, x, y, { at });
   } else {
-    if (num(row, 'TornadoForce1') > 0) tornadoPulse(battle, cast, row, at, radius);
+    if (info.tornadoForce1 > 0) tornadoPulse(battle, cast, row, at, radius);
     else harmAttackers(ctx, cast, row, at, x, y, inRange);
     supportDefense(battle, cast, row, at, x, y, radius);
   }
   if (cast.hits === 0 || randomRadius > 0)
     ctx.effect({ type: 'spell-native', x, y, radius, text: cast.name, sourceId: cast.id });
   // Quake spells (Earthquake, Earthquake Boots) drive the battle-clock fracture graphic.
-  if (cast.hits === 0 && num(row, 'BuildingDamagePermil') > 0)
+  if (cast.hits === 0 && info.quakeBuilding > 0)
     ctx.effect({ type: 'quake', x, y, radius });
 }
 
@@ -323,34 +458,34 @@ function harmDefense(
   ctx: NativeSpellContext,
   cast: NativeSpellCast,
   row: NativeRow,
+  info: ParsedSpellPulse,
   at: number,
   x: number,
   y: number,
   radius: number,
 ) {
   const battle = ctx.battle;
-  const damage = num(row, 'Damage');
-  const freeze = seconds(row, 'FreezeTimeMS');
-  const freezePercent = num(row, 'FreezePercent') / 100;
-  const stun = seconds(row, 'StunTimeMS');
-  const quakeBuilding = num(row, 'BuildingDamagePermil') / 1000;
-  const quakeTroop = num(row, 'TroopDamagePermil') / 1000;
-  const poison = num(row, 'PoisonDPS');
+  const damage = info.damage;
+  const freeze = info.freeze;
+  const freezePercent = info.freezePercent;
+  const stun = info.stun;
+  const quakeBuilding = info.quakeBuilding;
+  const quakeTroop = info.quakeTroop;
+  const poison = info.poison;
   const groundPoison =
-    battle.nativeFlameFlingerGroundPoison && fixedFlamePool(cast) && !flag(row, 'PoisonAffectAir');
+    battle.nativeFlameFlingerGroundPoison && fixedFlamePool(cast) && !info.poisonAffectAir;
   const drillWalls =
-    battle.nativeDrillSurfaceWalls && cast.name === 'DrillerSurfacing' && flag(row, 'DestroyWalls');
+    battle.nativeDrillSurfaceWalls && cast.name === 'DrillerSurfacing' && info.destroyWalls;
   const flameWallPulse =
     battle.nativeFlameFlingerWallPulse &&
     cast.name === 'FireSpiritExplosion' &&
-    text(row, 'PreferredTarget') === 'Wall';
-  const overgrowth = flag(row, 'Overgrowth');
+    info.preferredTarget === 'Wall';
+  const overgrowth = info.overgrowth;
   const freezeBuildings =
     freeze > 0 &&
     !overgrowth &&
     !(battle.nativeIceBlockBuildingImmunity && cast.name === 'Ice Block');
-  const invisible =
-    battle.nativeInvisibilityTargets && !overgrowth ? seconds(row, 'InvisibilityTime') : 0;
+  const invisible = battle.nativeInvisibilityTargets && !overgrowth ? info.invisible : 0;
   if (poison > 0)
     poisonDefendingBuilders(
       battle,
@@ -358,14 +493,15 @@ function harmDefense(
       y,
       radius,
       at,
-      Math.max(seconds(row, 'BoostTimeMS'), cast.interval || 0.4),
-      num(row, 'SpeedBoost') / 100,
-      num(row, 'AttackSpeedBoost') / 100,
+      Math.max(info.boostTime, cast.interval || 0.4),
+      info.speedBoost,
+      info.attackSpeedBoost,
     );
   if (battle.nativeBuilderLightning && cast.name === 'Lightning')
     defendingBuilderLightning(battle, x, y, radius, at);
   if (freeze > 0 && freezePercent === 0 && !overgrowth)
     freezeDefendingBuilders(battle, x, y, radius, at, freeze);
+  const limit = radius + 1e-9;
   if (
     damage > 0 ||
     freezeBuildings ||
@@ -375,9 +511,17 @@ function harmDefense(
     invisible > 0 ||
     drillWalls
   ) {
-    for (const b of battle.buildings) {
-      if (b.hp <= 0 || concealedTesla(battle, b)) continue;
-      if (footprintDistance(x, y, b) > radius + 1e-9) continue;
+    const buildings = battle.buildings;
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      if (b.hp <= 0) continue;
+      const size = BUILDINGS[b.kind].size;
+      const dx = Math.max(b.x - x, 0, x - b.x - size);
+      if (dx > limit) continue;
+      const dy = Math.max(b.y - y, 0, y - b.y - size);
+      if (dy > limit) continue;
+      if (concealedTesla(battle, b)) continue;
+      if (distance2D(dx, dy) > limit) continue;
       // ImmunityWalls excludes the stun; the intrinsic surfacing destruction is separate.
       if (drillWalls && b.kind === 'wall') {
         ctx.damageBuilding(b, b.maxHp, at, true);
@@ -387,8 +531,7 @@ function harmDefense(
       if (damage > 0)
         ctx.damageBuilding(
           b,
-          damage *
-            (flameWallPulse && b.kind === 'wall' ? num(row, 'PreferredTargetDamageMod', 1) : 1),
+          damage * (flameWallPulse && b.kind === 'wall' ? info.preferredTargetDamageMod : 1),
           at,
           true,
         );
@@ -402,7 +545,7 @@ function harmDefense(
             key = `${cast.id}`,
             exposure = (e.burn ??= {});
           exposure[key] ??= at;
-          const ramp = flag(row, 'PoisonIncreaseSlowly')
+          const ramp = info.poisonIncreaseSlowly
             ? Math.min(1, (at - exposure[key] + tick) / 5)
             : 1;
           ctx.damageBuilding(b, poison * tick * ramp, at, true);
@@ -433,73 +576,84 @@ function harmDefense(
   }
   if (damage > 0 && !battle.nativeDefenderSpellRules)
     damageDefenders(battle, { x, y }, damage, radius, 'both');
-  for (const d of battle.defenders ?? []) {
-    if (
-      battle.nativeGuardianActivationFreeze &&
-      cast.name === 'Freeze' &&
-      d.kind === 'guardian' &&
-      d.phase === 'waiting' &&
-      d.hp > 0 &&
-      !defenderSpellImmune(row, d) &&
-      distance2D(d.x - x, d.y - y) <= radius + 1e-9
-    ) {
-      d.frozenUntil = Math.max(d.frozenUntil ?? 0, at + freeze);
-      continue;
-    }
-    // Defenders still inside their coffin or hut take nothing.
-    if (d.hp <= 0 || d.spawnedAt > at + 1e-9) continue;
-    if (distance2D(d.x - x, d.y - y) > radius + 1e-9) continue;
-    if (battle.nativeDefenderSpellRules) {
-      if (defenderSpellImmune(row, d)) continue;
-      if (damage > 0) {
-        const scale = d.kind === 'hero' ? num(row, 'HeroDamageMultiplier', 100) / 100 : 1;
-        hurtDefender(battle, d, damage * scale);
-        if (d.hp <= 0) continue;
-      }
-    }
-    if ((freeze > 0 && !overgrowth) || stun > 0)
-      d.stunnedUntil = Math.max(d.stunnedUntil ?? 0, at + Math.max(freeze, stun));
-    if (invisible > 0) d.invisibleUntil = Math.max(d.invisibleUntil ?? 0, at + invisible);
-    if (
-      battle.nativeDefenderFreezeCue &&
-      freeze > 0 &&
-      freezePercent === 0 &&
-      stun === 0 &&
-      !overgrowth
-    )
-      d.frozenUntil = Math.max(d.frozenUntil ?? 0, at + freeze);
-    if (quakeTroop > 0 && d.mode === 'ground' && d.kind !== 'repairer') {
-      let damage = d.maxHp * quakeTroop;
-      if (battle.nativeDefenderQuakeFalloff) {
-        const seen = (d.quakeCasts ??= []);
-        let index = seen.indexOf(cast.id);
-        if (index === -1) index = seen.push(cast.id) - 1;
-        damage /= 2 * index + 1;
-      }
-      hurtDefender(battle, d, damage);
-    }
-    if (poison > 0 && (!groundPoison || d.mode === 'ground')) {
-      poisonDefender(battle, d, row, at, cast.interval);
+  const defenders = battle.defenders;
+  if (
+    defenders?.length &&
+    (damage > 0 || freeze > 0 || stun > 0 || invisible > 0 || quakeTroop > 0 || poison > 0)
+  ) {
+    for (let i = 0; i < defenders.length; i++) {
+      const d = defenders[i];
       if (
-        (battle.nativePoisonAvoidance && isGarrisonDefender(d)) ||
-        (battle.nativeIdlePoisonAvoidance && (d.kind === 'hero' || d.kind === 'skeleton'))
+        battle.nativeGuardianActivationFreeze &&
+        cast.name === 'Freeze' &&
+        d.kind === 'guardian' &&
+        d.phase === 'waiting' &&
+        d.hp > 0 &&
+        !defenderSpellImmune(row, d) &&
+        distance2D(d.x - x, d.y - y) <= limit
+      ) {
+        d.frozenUntil = Math.max(d.frozenUntil ?? 0, at + freeze);
+        continue;
+      }
+      // Defenders still inside their coffin or hut take nothing.
+      if (d.hp <= 0 || d.spawnedAt > at + 1e-9) continue;
+      const dx = d.x - x;
+      if (dx > limit || dx < -limit) continue;
+      const dy = d.y - y;
+      if (dy > limit || dy < -limit) continue;
+      if (distance2D(dx, dy) > limit) continue;
+      if (battle.nativeDefenderSpellRules) {
+        if (defenderSpellImmune(row, d)) continue;
+        if (damage > 0) {
+          const scale = d.kind === 'hero' ? info.heroDamageScale : 1;
+          hurtDefender(battle, d, damage * scale);
+          if (d.hp <= 0) continue;
+        }
+      }
+      if ((freeze > 0 && !overgrowth) || stun > 0)
+        d.stunnedUntil = Math.max(d.stunnedUntil ?? 0, at + Math.max(freeze, stun));
+      if (invisible > 0) d.invisibleUntil = Math.max(d.invisibleUntil ?? 0, at + invisible);
+      if (
+        battle.nativeDefenderFreezeCue &&
+        freeze > 0 &&
+        freezePercent === 0 &&
+        stun === 0 &&
+        !overgrowth
       )
-        recordPoisonArea(
-          d,
-          {
-            id: cast.id,
-            x,
-            y,
-            radius,
-            until:
-              (battle.nativeIdlePoisonAvoidance &&
-              (d.kind === 'hero' || d.kind === 'skeleton') &&
-              cast.follow === undefined
-                ? cast.firstHit + Math.max(0, cast.total - 1) * cast.interval
-                : at) + Math.max(seconds(row, 'BoostTimeMS'), cast.interval || 0.4),
-          },
-          at,
-        );
+        d.frozenUntil = Math.max(d.frozenUntil ?? 0, at + freeze);
+      if (quakeTroop > 0 && d.mode === 'ground' && d.kind !== 'repairer') {
+        let qDamage = d.maxHp * quakeTroop;
+        if (battle.nativeDefenderQuakeFalloff) {
+          const seen = (d.quakeCasts ??= []);
+          let index = seen.indexOf(cast.id);
+          if (index === -1) index = seen.push(cast.id) - 1;
+          qDamage /= 2 * index + 1;
+        }
+        hurtDefender(battle, d, qDamage);
+      }
+      if (poison > 0 && (!groundPoison || d.mode === 'ground')) {
+        poisonDefender(battle, d, row, at, cast.interval);
+        if (
+          (battle.nativePoisonAvoidance && isGarrisonDefender(d)) ||
+          (battle.nativeIdlePoisonAvoidance && (d.kind === 'hero' || d.kind === 'skeleton'))
+        )
+          recordPoisonArea(
+            d,
+            {
+              id: cast.id,
+              x,
+              y,
+              radius,
+              until:
+                (battle.nativeIdlePoisonAvoidance &&
+                (d.kind === 'hero' || d.kind === 'skeleton') &&
+                cast.follow === undefined
+                  ? cast.firstHit + Math.max(0, cast.total - 1) * cast.interval
+                  : at) + Math.max(info.boostTime, cast.interval || 0.4),
+            },
+            at,
+          );
+      }
     }
   }
 }
@@ -583,27 +737,27 @@ function supportAttackers(
   ctx: NativeSpellContext,
   cast: NativeSpellCast,
   row: NativeRow,
+  info: ParsedSpellPulse,
   at: number,
   x: number,
   y: number,
   radius: number,
 ) {
   const battle = ctx.battle;
-  const damage = num(row, 'Damage');
-  const heroScale = num(row, 'HeroDamageMultiplier', 100) / 100;
-  const boostTime = seconds(row, 'BoostTimeMS');
-  const jump = seconds(row, 'JumpBoostMS');
-  const invisible = seconds(row, 'InvisibilityTime');
-  const shieldTime = seconds(row, 'ShieldTime');
-  const extraPermil = num(row, 'ExtraHealthPermil');
-  const immortal = seconds(row, 'ImmortalTime');
-  const given = text(row, 'GiveSpecialAbility');
-  const overgrowth = flag(row, 'Overgrowth');
-  const targetInfo = text(row, 'TargetInfoString');
-  const groundOnly = targetInfo.includes('TYPE_GROUND') && !targetInfo.includes('AIR');
-  const poison = num(row, 'PoisonDPS') > 0;
+  const damage = info.damage;
+  const heroScale = info.heroDamageScale;
+  const boostTime = info.boostTime;
+  const jump = info.jump;
+  const invisible = info.invisible;
+  const shieldTime = info.shieldTime;
+  const extraPermil = info.extraPermil;
+  const immortal = info.immortal;
+  const given = info.given;
+  const overgrowth = info.overgrowth;
+  const groundOnly = info.groundOnly;
+  const poison = info.poison > 0;
   const boostsAttackers = boostTime > 0 && !poison && given !== 'AngrySpellAnger';
-  const freezeFriendly = given === 'IceBlockSpell' ? seconds(row, 'FreezeTimeMS') : 0;
+  const freezeFriendly = given === 'IceBlockSpell' ? info.freeze : 0;
   if (!(
     damage < 0 ||
     boostsAttackers ||
@@ -615,19 +769,28 @@ function supportAttackers(
     given
   ))
     return;
-  const immuneSieges = flag(row, 'ImmunitySiegeMachines');
-  const excludesOwner = flag(row, 'DoesNotAffectOwner');
-  const extraHealthCap = num(row, 'ExtraHealthMax');
+  const immuneSieges = info.immuneSieges;
+  const excludesOwner = info.excludesOwner;
+  const extraHealthCap = info.extraHealthCap;
   const affectsTotems =
     (battle.nativeHealingTotem && cast.name === 'Healing') ||
-    (battle.nativeInvisibilityTotem &&
-      cast.name === 'Invisibility' &&
-      !flag(row, 'ImmunityTotems'));
-  for (const u of battle.units) {
+    (battle.nativeInvisibilityTotem && cast.name === 'Invisibility' && !info.immuneTotems);
+  const limit = radius + 1e-9;
+  const units = battle.units;
+  const ownerId = cast.owner;
+  const fullHaste = battle.nativeHasteTroopSpeed && cast.name === 'Haste';
+  const boostKey = boostsAttackers ? `spell:${cast.id}` : '';
+  const shieldPercent = info.shieldProtectionPercent;
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
     if (!liveAttacker(u, at) || (isTotem(u) && !affectsTotems)) continue;
     if (u.native?.siege && immuneSieges) continue;
-    if (excludesOwner && u.id === cast.owner) continue;
-    if (distance2D(u.x - x, u.y - y) > radius + 1e-9) continue;
+    if (excludesOwner && u.id === ownerId) continue;
+    const dx = u.x - x;
+    if (dx > limit || dx < -limit) continue;
+    const dy = u.y - y;
+    if (dy > limit || dy < -limit) continue;
+    if (distance2D(dx, dy) > limit) continue;
     const flying = !!TROOPS[u.kind].flying;
     if (damage < 0 && !(groundOnly && flying) && !u.native?.noHealing)
       healUnit(battle, u, -damage * (u.hero ? heroScale : 1));
@@ -637,13 +800,12 @@ function supportAttackers(
       const stats =
         battle.nativeRageRules && !hero ? nativeUnitStats(u.kind, u.level ?? 1) : undefined;
       const preferred = !!(stats?.preferredClass || stats?.preferredBuilding);
-      const fullHaste = battle.nativeHasteTroopSpeed && cast.name === 'Haste';
       const modifiers = battle.nativeRageRules
         ? rageModifiers(row, hero, preferred && !fullHaste)
         : {
-            speed: (num(row, 'SpeedBoost') / SPELL_SPEED_SCALE) * scale,
-            damage: (num(row, 'DamageBoostPercent') / 100) * scale,
-            attackSpeed: num(row, 'AttackSpeedBoost') / 100,
+            speed: ((info.speedBoost * 100) / SPELL_SPEED_SCALE) * scale,
+            damage: info.damageBoostPercent * scale,
+            attackSpeed: info.attackSpeedBoost,
           };
       const speed = modifiers.speed;
       const boostDamage = modifiers.damage;
@@ -651,19 +813,19 @@ function supportAttackers(
       const old = e.boost;
       // Rage-like boosts never stack; each component keeps the strongest active source.
       e.boost = battle.nativeRageRules
-        ? mergeBoost(old, `spell:${cast.id}`, { until: at + boostTime, ...modifiers }, at)
+        ? mergeBoost(old, boostKey, { until: at + boostTime, ...modifiers }, at)
         : old && old.until > at + 1e-9
           ? {
               until: Math.max(old.until, at + boostTime),
               speed: Math.max(old.speed ?? 0, speed),
               damage: Math.max(old.damage, boostDamage),
-              attackSpeed: Math.max(old.attackSpeed ?? 0, num(row, 'AttackSpeedBoost') / 100),
+              attackSpeed: Math.max(old.attackSpeed ?? 0, info.attackSpeedBoost),
             }
           : {
               until: at + boostTime,
               speed,
               damage: boostDamage,
-              attackSpeed: num(row, 'AttackSpeedBoost') / 100,
+              attackSpeed: info.attackSpeedBoost,
             };
     }
     if (jump && !flying) {
@@ -676,11 +838,10 @@ function supportAttackers(
     }
     if (shieldTime && !overgrowth) {
       const e = unitEffects(u);
-      const percent = num(row, 'ShieldProtectionPercent') / 100;
       e.shield =
-        e.shield && e.shield.until > at + 1e-9 && e.shield.percent > percent
+        e.shield && e.shield.until > at + 1e-9 && e.shield.percent > shieldPercent
           ? e.shield
-          : { until: at + shieldTime, percent };
+          : { until: at + shieldTime, percent: shieldPercent };
     }
     if (extraPermil > 0) {
       const e = unitEffects(u);
@@ -693,16 +854,22 @@ function supportAttackers(
       if (battle.nativeHeroPassives) {
         // Overlapping life auras use the strongest live source. Refreshing the
         // radius must neither replenish consumed health nor stack two auras.
-        const sources = Object.fromEntries(
-          Object.entries(previous?.sources ?? {}).filter(([, source]) => source.until >= at - 1e-9),
-        );
-        sources[cast.id] = { until, capacity: amount };
+        const sources: Record<number, { until: number; capacity: number }> = {};
         let capacity = amount;
         let expires = until;
-        for (const source of Object.values(sources)) {
-          capacity = Math.max(capacity, source.capacity);
-          expires = Math.max(expires, source.until);
+        const prevSources = previous?.sources;
+        if (prevSources) {
+          for (const key in prevSources) {
+            const source = prevSources[key];
+            if (source.until < at - 1e-9) continue;
+            const id = Number(key);
+            if (id === cast.id) continue;
+            sources[id] = source;
+            if (source.capacity > capacity) capacity = source.capacity;
+            if (source.until > expires) expires = source.until;
+          }
         }
+        sources[cast.id] = { until, capacity: amount };
         e.extraHp = {
           sources,
           capacity,
@@ -718,7 +885,7 @@ function supportAttackers(
       e.immortalUntil = Math.max(e.immortalUntil ?? 0, at + immortal);
     }
     if (given === 'IceBlockSpell' && !u.native?.burrowed) {
-      const ability = nativeRow('abilities', given, num(row, 'GivenSpecialAbilityLevel', 1) || 1);
+      const ability = nativeRow('abilities', given, info.givenLevel);
       const e = unitEffects(u);
       e.frozenUntil = Math.max(e.frozenUntil ?? 0, at + freezeFriendly);
       const percent = num(ability, 'ShieldProtectionPercent') / 100;
@@ -733,7 +900,7 @@ function supportAttackers(
       if (battle.angrySpellEligibility && angryImmuneKinds.has(u.kind)) continue;
       if (cast.touched?.includes(u.id)) continue;
       (cast.touched ??= []).push(u.id);
-      const ability = nativeRow('abilities', given, num(row, 'GivenSpecialAbilityLevel', 1) || 1);
+      const ability = nativeRow('abilities', given, info.givenLevel);
       const state = (u.native ??= {});
       state.angryUntil = at + seconds(ability, 'DeactivateAfterTime');
       if (

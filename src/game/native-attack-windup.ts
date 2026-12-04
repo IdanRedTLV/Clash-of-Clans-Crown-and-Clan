@@ -2,7 +2,13 @@ import { flameFlingerBurstStats } from './native-flame-flinger';
 import { superDragonBurstStats } from './native-super-dragon';
 import { BUILDINGS, TROOPS } from './data';
 import { chainRef, resolveChainTarget, type ChainRef, type ChainTarget } from './chain-targets';
-import { nearestAlertedDefender, preferredHeroTarget, preferredOrCommitted } from './defenders';
+import {
+  hasDefenderCandidates,
+  nearestAlertedDefender,
+  preferredHeroTarget,
+  preferredOrCommitted,
+  type DefenderFightTraits,
+} from './defenders';
 import { distance2D } from './distance';
 import { splitTiming } from './garrison-kinds';
 import { targetableBuilding } from './hidden-tesla';
@@ -141,20 +147,70 @@ function releaseAudio(st: NativeAttackWindupState, at: number) {
   delete audio.charge;
 }
 
-/** Advances active attack time once; the normal ground router handles unfinished chases. */
-export function stepNativeAttackWindup(
+function windupAirTargets(battle: Battle, kind: string): boolean {
+  switch (kind) {
+    case 'witch':
+    case 'superwitch':
+      return !!battle.nativeWitchWindup;
+    case 'electrotitan':
+      return !!battle.nativeElectroTitanWindup;
+    case 'apprenticewarden':
+      return !!battle.nativeApprenticeWindup;
+    case 'headhunter':
+      return !!battle.nativeHeadhunterWindup;
+    case 'thrower':
+      return !!battle.nativeThrowerWindup;
+    case 'dragonrider':
+      return !!battle.nativeDragonRiderWindup;
+    case 'babydragon':
+      return !!battle.nativeBabyDragonWindup;
+    case 'superminion':
+      return !!battle.nativeSuperMinionLongShots;
+    case 'minion':
+      return !!battle.nativeMinionWindup;
+    case 'dragon':
+      return !!battle.nativeDragonWindup;
+    case 'superdragon':
+      return !!battle.nativeSuperDragonBurst;
+    case 'booger':
+      return !!battle.nativeBoogerWindup;
+    case 'spellbat':
+      return !!battle.nativeSpellBatWindup;
+    case 'lavapup':
+    case 'icehoundpup':
+      return !!battle.nativeHoundPupWindup;
+    case 'archer':
+      return !!battle.nativeArcherWindup;
+    case 'superarcher':
+      return !!battle.nativeSuperArcherWindup;
+    case 'superwizard':
+      return !!battle.nativeSuperWizardWindup;
+    case 'wizard':
+      return !!battle.nativeWizardWindup;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Advances active attack time once without allocating a release callback.
+ * Returns `false` when the normal router should run, `true` when still winding up,
+ * or the `ChainTarget` to release now (caller then invokes `completeNativeAttackWindup`).
+ */
+export function advanceNativeAttackWindup(
   ctx: NativeTroopContext,
   unit: Unit,
   stats: NativeUnitStats,
   dt: number,
   actionDt: number,
-  release: (target: ChainTarget) => void,
-) {
+): boolean | ChainTarget {
   const st = state(unit),
-    at = ctx.battle.elapsed,
-    hold = Math.max(unit.native?.effects?.frozenUntil ?? 0, unit.native?.effects?.stunUntil ?? 0),
-    active = dt > 0 ? Math.min(1, Math.max(0, at - hold) / dt) : 1;
-  if (nativePreAttackAudioEnabled(ctx.battle, unit))
+    battle = ctx.battle,
+    at = battle.elapsed,
+    effects = unit.native?.effects,
+    hold = effects ? Math.max(effects.frozenUntil ?? 0, effects.stunUntil ?? 0) : 0,
+    active = hold > 0 && dt > 0 ? Math.min(1, Math.max(0, at - hold) / dt) : 1;
+  if (nativePreAttackAudioEnabled(battle, unit))
     (st.audio ??= { dt: 0, sequence: 0 }).dt = dt * active;
   st.actionDt = (actionDt * active) / unitAttackIntervalScale(unit, at);
   st.recoveryAtStart = st.recovery;
@@ -162,30 +218,7 @@ export function stepNativeAttackWindup(
   if (st.engaged) st.remaining -= st.actionDt;
   st.lastAt = at;
   unit.cooldown = Math.max(0, st.engaged ? st.remaining : st.recovery);
-  const airTargets =
-    !!st.target &&
-    stats.airTargets &&
-    !!(
-      ((unit.kind === 'witch' || unit.kind === 'superwitch') && ctx.battle.nativeWitchWindup) ||
-      (unit.kind === 'electrotitan' && ctx.battle.nativeElectroTitanWindup) ||
-      (unit.kind === 'apprenticewarden' && ctx.battle.nativeApprenticeWindup) ||
-      (unit.kind === 'headhunter' && ctx.battle.nativeHeadhunterWindup) ||
-      (unit.kind === 'thrower' && ctx.battle.nativeThrowerWindup) ||
-      (unit.kind === 'dragonrider' && ctx.battle.nativeDragonRiderWindup) ||
-      (unit.kind === 'babydragon' && ctx.battle.nativeBabyDragonWindup) ||
-      (unit.kind === 'superminion' && ctx.battle.nativeSuperMinionLongShots) ||
-      (unit.kind === 'minion' && ctx.battle.nativeMinionWindup) ||
-      (unit.kind === 'dragon' && ctx.battle.nativeDragonWindup) ||
-      (unit.kind === 'superdragon' && ctx.battle.nativeSuperDragonBurst) ||
-      (unit.kind === 'booger' && ctx.battle.nativeBoogerWindup) ||
-      (unit.kind === 'spellbat' && ctx.battle.nativeSpellBatWindup) ||
-      ((unit.kind === 'lavapup' || unit.kind === 'icehoundpup') &&
-        ctx.battle.nativeHoundPupWindup) ||
-      (unit.kind === 'archer' && ctx.battle.nativeArcherWindup) ||
-      (unit.kind === 'superarcher' && ctx.battle.nativeSuperArcherWindup) ||
-      (unit.kind === 'superwizard' && ctx.battle.nativeSuperWizardWindup) ||
-      (unit.kind === 'wizard' && ctx.battle.nativeWizardWindup)
-    );
+  const airTargets = !!st.target && stats.airTargets && windupAirTargets(battle, unit.kind);
   const target = st.target && resolve(ctx, st.target, airTargets);
   // Walking units have no committed cast. Their clocks above still advance, but they need
   // neither defender traits nor interruption searches until a target has been acquired.
@@ -197,67 +230,88 @@ export function stepNativeAttackWindup(
     advanceAudio(unit, st, at);
     return false;
   }
-  const traits = {
-    ...TROOPS[unit.kind],
-    airTargets,
-    ...((ctx.battle.nativeSuperWallBreakerWindup && unit.kind === 'superwallbreaker') ||
-    (ctx.battle.nativeWallWreckerWindup && unit.kind === 'wallwrecker')
-      ? { wallBreaker: true as const }
-      : {}),
-    ...(ctx.battle.nativeHeadhunterWindup && unit.kind === 'headhunter'
-      ? { preferHeroes: stats.preferHeroes }
-      : {}),
-    ...(unit.kind !== 'bowler'
-      ? {
-          prefersDefenses:
-            stats.preferredClass === 'Defense' || !!stats.preferredBuilding || undefined,
-          prefersResources: stats.preferredClass === 'Resource' || undefined,
+  if (hasDefenderCandidates(battle)) {
+    const troop = TROOPS[unit.kind];
+    const notBowler = unit.kind !== 'bowler';
+    const traits: DefenderFightTraits = {
+      prefersDefenses: notBowler
+        ? stats.preferredClass === 'Defense' || !!stats.preferredBuilding || undefined
+        : troop.prefersDefenses,
+      prefersResources: notBowler
+        ? stats.preferredClass === 'Resource' || undefined
+        : troop.prefersResources,
+      healer: troop.healer,
+      wallBreaker:
+        troop.wallBreaker ||
+        (battle.nativeSuperWallBreakerWindup && unit.kind === 'superwallbreaker') ||
+        (battle.nativeWallWreckerWindup && unit.kind === 'wallwrecker') ||
+        undefined,
+      flying: troop.flying,
+      splash: troop.splash,
+      airTargets,
+    };
+    const preferHeroes =
+      battle.nativeHeadhunterWindup && unit.kind === 'headhunter' ? stats.preferHeroes : undefined;
+    if (preferHeroes) traits.preferHeroes = preferHeroes;
+    const preferredHero = preferHeroes ? preferredHeroTarget(battle, unit, traits) : undefined;
+    let interrupted =
+      !!preferredHero && ('building' in target || target.defender.id !== preferredHero.id);
+    if (!interrupted) {
+      const checksBuilding =
+        notBowler && (!!traits.prefersDefenses || !!traits.prefersResources);
+      if ('defender' in target) {
+        if (
+          checksBuilding &&
+          preferredOrCommitted(
+            battle,
+            unit,
+            traits,
+            ctx.buildings,
+            ctx.isTargetable ?? ((building) => targetableBuilding(battle, building)),
+          )
+        )
+          interrupted = true;
+      } else {
+        // Check cheap alerted defenders before scanning buildings for preference retention.
+        const candidate = nearestAlertedDefender(battle, unit, traits);
+        if (candidate) {
+          const committedWall =
+            target.building.kind === 'wall' && (notBowler || !!battle.nativeBowlerWallWindup);
+          if (
+            !committedWall ||
+            distance2D(candidate.x - unit.x, candidate.y - unit.y) <= stats.range + 1e-6
+          ) {
+            if (
+              !(
+                checksBuilding &&
+                preferredOrCommitted(
+                  battle,
+                  unit,
+                  traits,
+                  ctx.buildings,
+                  ctx.isTargetable ?? ((building) => targetableBuilding(battle, building)),
+                )
+              )
+            )
+              interrupted = true;
+          }
         }
-      : {}),
-  };
-  const wantsBuilding =
-    target &&
-    unit.kind !== 'bowler' &&
-    (traits.prefersDefenses || traits.prefersResources) &&
-    preferredOrCommitted(
-      ctx.battle,
-      unit,
-      traits,
-      ctx.buildings,
-      ctx.isTargetable ?? ((building) => targetableBuilding(ctx.battle, building)),
-    );
-  const candidate =
-    target && 'building' in target && !wantsBuilding
-      ? nearestAlertedDefender(ctx.battle, unit, traits)
-      : undefined;
-  const committedWall =
-    target &&
-    'building' in target &&
-    target.building.kind === 'wall' &&
-    (unit.kind !== 'bowler' || !!ctx.battle.nativeBowlerWallWindup);
-  const retaliate =
-    candidate &&
-    (!committedWall ||
-      distance2D(candidate.x - unit.x, candidate.y - unit.y) <= stats.range + 1e-6);
-  const preferredHero =
-    'preferHeroes' in traits && traits.preferHeroes
-      ? preferredHeroTarget(ctx.battle, unit, traits)
-      : undefined;
-  const heroInterrupt =
-    preferredHero && target && ('building' in target || target.defender.id !== preferredHero.id);
-  if (heroInterrupt || retaliate || ('defender' in target && wantsBuilding)) {
-    delete st.engaged;
-    delete st.target;
-    delete st.animationOffset;
-    unit.cooldown = st.recovery;
-    advanceAudio(unit, st, at);
-    return false;
+      }
+    }
+    if (interrupted) {
+      delete st.engaged;
+      delete st.target;
+      delete st.animationOffset;
+      unit.cooldown = st.recovery;
+      advanceAudio(unit, st, at);
+      return false;
+    }
   }
   const distance = gap(unit, target);
   if (
-    ((ctx.battle.nativeMinerWindup && unit.kind === 'miner') ||
-      (ctx.battle.nativeSuperMinerWindup && unit.kind === 'superminer') ||
-      (ctx.battle.nativeBattleDrillWindup && unit.kind === 'battledrill')) &&
+    ((battle.nativeMinerWindup && unit.kind === 'miner') ||
+      (battle.nativeSuperMinerWindup && unit.kind === 'superminer') ||
+      (battle.nativeBattleDrillWindup && unit.kind === 'battledrill')) &&
     distance > stats.range + 1e-6
   ) {
     // Reburrowing ends the exposed swing; emergence must begin a fresh charge.
@@ -288,11 +342,19 @@ export function stepNativeAttackWindup(
     unit.attacking = true;
     return true;
   }
-  const overshoot = Math.min(0, st.remaining),
-    timing = timingFor(unit, stats);
   unit.attacking = true;
   releaseAudio(st, at);
-  release(target);
+  return target;
+}
+
+export function completeNativeAttackWindup(
+  ctx: NativeTroopContext,
+  unit: Unit,
+  stats: NativeUnitStats,
+) {
+  const st = state(unit),
+    overshoot = Math.min(0, st.remaining),
+    timing = timingFor(unit, stats);
   st.remaining = timing.period + overshoot;
   st.recovery = Math.max(0, timing.recovery + overshoot);
   unit.cooldown = st.remaining;
@@ -300,6 +362,21 @@ export function stepNativeAttackWindup(
   // A zero-recovery Booger still draws its source contact frame on physical release.
   if (ctx.battle.nativeBoogerWindup && unit.kind === 'booger' && timing.recovery === 0)
     st.animationOffset = 0;
+}
+
+/** Advances active attack time once; the normal ground router handles unfinished chases. */
+export function stepNativeAttackWindup(
+  ctx: NativeTroopContext,
+  unit: Unit,
+  stats: NativeUnitStats,
+  dt: number,
+  actionDt: number,
+  release: (target: ChainTarget) => void,
+) {
+  const result = advanceNativeAttackWindup(ctx, unit, stats, dt, actionDt);
+  if (typeof result === 'boolean') return result;
+  release(result);
+  completeNativeAttackWindup(ctx, unit, stats);
   return true;
 }
 

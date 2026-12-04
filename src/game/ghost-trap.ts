@@ -1,4 +1,5 @@
 import { trapSpawnerLevel } from './character-catalog';
+import { buildingsOfNpc } from './building-lists';
 import { BUILDINGS, TROOPS } from './data';
 import { distance2D } from './distance';
 import { nearestPassable, sourceCos, sourceSin } from './garrison-abilities';
@@ -69,8 +70,8 @@ const eligible = (u: Unit, at: number) =>
 export function stepGhostTrap(context: LateCombatContext) {
   const { battle, phase } = context;
   if (battle.finished || phase !== 'traps') return;
-  for (const trap of battle.buildings) {
-    if (trap.npc !== 'ghost-trap' || trap.constructing || trap.upgradeEnd) continue;
+  for (const trap of buildingsOfNpc(battle, 'ghost-trap')) {
+    if (trap.constructing || trap.upgradeEnd) continue;
     const center = {
       x: trap.x + BUILDINGS[trap.kind].size / 2,
       y: trap.y + BUILDINGS[trap.kind].size / 2,

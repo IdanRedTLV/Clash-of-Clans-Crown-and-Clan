@@ -80,11 +80,21 @@ export const durationSeconds = (row: NativeRow | undefined, prefix: string) =>
   num(row, `${prefix}H`) * 3600 +
   num(row, `${prefix}M`) * 60 +
   num(row, `${prefix}S`);
+const globalCache = new Map<string, number>();
 export function nativeGlobal(name: string, fallback = 0) {
   const row = combat.globals[name]?.[0];
   if (!row) return fallback;
-  if (row.BooleanValue !== undefined) return row.BooleanValue === 'TRUE' ? 1 : 0;
-  return num(row, 'NumberValue', num(row, 'NumberArray', fallback));
+  let cached = globalCache.get(name);
+  if (cached === undefined) {
+    if (row.BooleanValue !== undefined) cached = row.BooleanValue === 'TRUE' ? 1 : 0;
+    else {
+      const parsed = num(row, 'NumberValue', num(row, 'NumberArray', NaN));
+      if (Number.isNaN(parsed)) return fallback;
+      cached = parsed;
+    }
+    globalCache.set(name, cached);
+  }
+  return cached;
 }
 export const nativeGlobalArray = (name: string, column = 'NumberArray') =>
   (combat.globals[name] ?? []).map((row) => num(row, column));
@@ -95,10 +105,19 @@ export const nativeSuperLicence = (name: string): NativeRow | undefined =>
   combat.superLicences[name]?.[0];
 export const nativeSuperLicences = () => Object.keys(combat.superLicences);
 export const nativeNames = (table: NativeTable) => Object.keys(combat[table]);
+const superchargeCache = new Map<string, readonly NativeRow[]>();
+const EMPTY_ROWS: readonly NativeRow[] = Object.freeze([]);
 /** Supercharge rows linked from a building (mini_levels.csv), inherited like level rows. */
 export function nativeSupercharges(building: string): readonly NativeRow[] {
-  const declared = combat.superchargeRows[building];
-  if (!declared) return [];
-  let inherited: Record<string, string> = {};
-  return declared.map((row) => Object.freeze((inherited = { ...inherited, ...row })));
+  let rows = superchargeCache.get(building);
+  if (!rows) {
+    const declared = combat.superchargeRows[building];
+    if (!declared) return EMPTY_ROWS;
+    let inherited: Record<string, string> = {};
+    rows = Object.freeze(
+      declared.map((row) => Object.freeze((inherited = { ...inherited, ...row }))),
+    );
+    superchargeCache.set(building, rows);
+  }
+  return rows;
 }

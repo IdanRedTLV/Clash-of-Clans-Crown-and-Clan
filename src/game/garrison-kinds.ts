@@ -82,7 +82,17 @@ function specialAbilityFor(row: SourceRow) {
  * A newly engaged target is struck after `recovery left + windup - charge`; the period stays
  * `AttackSpeed`. Times are seconds. Earlier families keep their frozen interpretation.
  */
-export function splitTiming(row: SourceRow) {
+type SplitTiming = {
+  readonly period: number;
+  readonly recovery: number;
+  readonly windup: number;
+  readonly charge: number;
+  readonly firstHit: number;
+};
+const splitTimingCache = new WeakMap<SourceRow, SplitTiming>();
+export function splitTiming(row: SourceRow): SplitTiming {
+  const cached = splitTimingCache.get(row);
+  if (cached) return cached;
   const dps = sourceNumber(row, 'DPS');
   const interval = sourceNumber(row, 'AttackSpeed');
   let recovery = sourceNumber(row, 'CoolDownOverride');
@@ -93,14 +103,16 @@ export function splitTiming(row: SourceRow) {
   const delay = sourceNumber(row, 'NewTargetAttackDelay');
   const charge = delay > 0 ? Math.min(interval, Math.max(0, interval - delay)) : 0;
   const windup = interval - recovery;
-  return {
+  const result: SplitTiming = Object.freeze({
     period: interval / 1000,
     recovery: recovery / 1000,
     windup: windup / 1000,
     charge: charge / 1000,
     /** Wait from a fresh engagement with no recovery left. */
     firstHit: Math.max(0, windup - charge) / 1000,
-  };
+  });
+  splitTimingCache.set(row, result);
+  return result;
 }
 const textField = (row: SourceRow, key: string) =>
   typeof row[key] === 'string' && row[key] ? (row[key] as string) : undefined;

@@ -80,43 +80,74 @@ export function inSweeperRange(tower: Building, u: Pick<Unit, 'x' | 'y'>) {
 /** One traveling front can affect a flyer only once, including after replay seeking. */
 export function stepSweepers(b: Battle, dt: number, effect: (fx: FX) => void) {
   const gusts = (b.gusts ??= []);
-  for (const gust of gusts) {
-    const previous = gust.radius;
-    gust.radius = Math.min(SWEEPER.range, previous + SWEEPER.speed * dt);
-    for (const u of b.units) {
-      if (u.hp <= 0 || !TROOPS[u.kind].flying || gust.hit.includes(u.id)) continue;
-      const x = u.x - gust.x,
-        y = u.y - gust.y,
-        distance = distance2D(x, y);
-      if (
-        distance < Math.max(SWEEPER.minRange, previous - 0.3) ||
-        distance > gust.radius + 0.3 ||
-        x * gust.directionX + y * gust.directionY < distance * WAVE_COS ||
-        Math.abs(x * gust.directionY - y * gust.directionX) > SWEEPER.halfWidth
-      )
-        continue;
-      gust.hit.push(u.id);
-      const old = u.airPush;
-      const remainingX = old ? old.x * old.remaining : 0;
-      const remainingY = old ? old.y * old.remaining : 0;
-      u.airPush = {
-        x: (remainingX + (x / distance) * gust.push) / SWEEPER.pushSeconds,
-        y: (remainingY + (y / distance) * gust.push) / SWEEPER.pushSeconds,
-        remaining: SWEEPER.pushSeconds,
-      };
-      u.attacking = false;
-      u.path = [];
-      u.pathAt = 0;
+  if (gusts.length) {
+    let anyExpired = false;
+    for (let gi = 0; gi < gusts.length; gi++) {
+      const gust = gusts[gi];
+      const previous = gust.radius;
+      gust.radius = Math.min(SWEEPER.range, previous + SWEEPER.speed * dt);
+      if (gust.radius >= SWEEPER.range) anyExpired = true;
+      const minR = Math.max(SWEEPER.minRange, previous - 0.3);
+      const maxR = gust.radius + 0.3;
+      const gx = gust.x,
+        gy = gust.y,
+        dirX = gust.directionX,
+        dirY = gust.directionY;
+      for (let i = 0; i < b.units.length; i++) {
+        const u = b.units[i];
+        if (u.hp <= 0 || !TROOPS[u.kind].flying) continue;
+        const x = u.x - gx;
+        if (x > maxR || x < -maxR) continue;
+        const y = u.y - gy;
+        if (y > maxR || y < -maxR) continue;
+        if (gust.hit.includes(u.id)) continue;
+        const distance = distance2D(x, y);
+        if (
+          distance < minR ||
+          distance > maxR ||
+          x * dirX + y * dirY < distance * WAVE_COS ||
+          Math.abs(x * dirY - y * dirX) > SWEEPER.halfWidth
+        )
+          continue;
+        gust.hit.push(u.id);
+        const old = u.airPush;
+        const remainingX = old ? old.x * old.remaining : 0;
+        const remainingY = old ? old.y * old.remaining : 0;
+        u.airPush = {
+          x: (remainingX + (x / distance) * gust.push) / SWEEPER.pushSeconds,
+          y: (remainingY + (y / distance) * gust.push) / SWEEPER.pushSeconds,
+          remaining: SWEEPER.pushSeconds,
+        };
+        u.attacking = false;
+        u.path = [];
+        u.pathAt = 0;
+      }
     }
+    if (anyExpired) b.gusts = gusts.filter((g) => g.radius < SWEEPER.range);
   }
-  b.gusts = gusts.filter((g) => g.radius < SWEEPER.range);
-  for (const tower of buildingsOfKind(b, 'airsweeper')) {
+  const sweepers = buildingsOfKind(b, 'airsweeper');
+  if (!sweepers.length) return;
+  // Collect living, visible air units once per tick for all sweepers on the map.
+  let flyers: Unit[] | undefined;
+  const elapsed = b.elapsed;
+  const getFlyers = () => {
+    if (!flyers) {
+      flyers = [];
+      for (let i = 0; i < b.units.length; i++) {
+        const u = b.units[i];
+        if (u.hp > 0 && TROOPS[u.kind].flying && !unitHidden(u, elapsed)) flyers.push(u);
+      }
+    }
+    return flyers;
+  };
+  for (let si = 0; si < sweepers.length; si++) {
+    const tower = sweepers[si];
     const states = (b.sweepers ??= {});
     if (tower.hp <= 0 || tower.constructing || tower.upgradeEnd) {
       delete states[tower.id];
       continue;
     }
-    const activeDt = Math.min(dt, Math.max(0, b.elapsed - (b.defenseStuns[tower.id] ?? 0)));
+    const activeDt = Math.min(dt, Math.max(0, elapsed - (b.defenseStuns[tower.id] ?? 0)));
     if (activeDt < dt) {
       delete states[tower.id];
       delete b.defenseTargets[tower.id];
@@ -125,30 +156,65 @@ export function stepSweepers(b: Battle, dt: number, effect: (fx: FX) => void) {
     const preparationDt = Math.max(0, activeDt - tower.cooldown);
     tower.cooldown = Math.max(0, tower.cooldown - activeDt);
     let state: SweeperState | undefined = states[tower.id];
-    const eligible = (u: Unit) =>
-      u.hp > 0 && !!TROOPS[u.kind].flying && !unitHidden(u, b.elapsed) && inSweeperRange(tower, u);
-    let target = b.units.find((u) => u.id === state?.targetId && eligible(u));
-    if (!target) {
-      delete states[tower.id];
-      delete b.defenseTargets[tower.id];
-      state = undefined;
+    const airUnits = getFlyers();
+    const tx = tower.x + 1,
+      ty = tower.y + 1;
+    const [dirX, dirY] = DIRECTIONS[tower.direction ?? 0];
+    let target: Unit | undefined;
+    if (state) {
+      const targetId = state.targetId;
+      for (let i = 0; i < airUnits.length; i++) {
+        const u = airUnits[i];
+        if (u.id === targetId) {
+          const dx = u.x - tx,
+            dy = u.y - ty;
+          const dist = distance2D(dx, dy);
+          if (
+            dist >= SWEEPER.minRange &&
+            dist <= SWEEPER.range &&
+            dx * dirX + dy * dirY >= dist * CONE_COS
+          )
+            target = u;
+          break;
+        }
+      }
+      if (!target) {
+        delete states[tower.id];
+        delete b.defenseTargets[tower.id];
+        state = undefined;
+      }
     }
     if (tower.cooldown > 0) continue;
     if (!state) {
-      target = b.units
-        .filter(eligible)
-        .sort(
-          (a, c) =>
-            distance2D(a.x - tower.x - 1, a.y - tower.y - 1) -
-              distance2D(c.x - tower.x - 1, c.y - tower.y - 1) || a.id - c.id,
-        )[0];
+      let bestDist = Infinity;
+      for (let i = 0; i < airUnits.length; i++) {
+        const u = airUnits[i];
+        const dx = u.x - tx;
+        if (dx > SWEEPER.range || dx < -SWEEPER.range) continue;
+        const dy = u.y - ty;
+        if (dy > SWEEPER.range || dy < -SWEEPER.range) continue;
+        const dist = distance2D(dx, dy);
+        if (
+          dist < SWEEPER.minRange ||
+          dist > SWEEPER.range ||
+          dx * dirX + dy * dirY < dist * CONE_COS
+        )
+          continue;
+        if (
+          target === undefined ||
+          dist < bestDist ||
+          (dist === bestDist && u.id < target.id)
+        ) {
+          target = u;
+          bestDist = dist;
+        }
+      }
       if (!target) continue;
-      const [directionX, directionY] = DIRECTIONS[tower.direction ?? 0];
       state = states[tower.id] = {
         targetId: target.id,
         prepare: SWEEPER.prepare,
-        directionX,
-        directionY,
+        directionX: dirX,
+        directionY: dirY,
       };
       b.defenseTargets[tower.id] = target.id;
       continue;

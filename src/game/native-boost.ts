@@ -10,22 +10,37 @@ export interface NativeBoost extends BoostSource {
   sources?: Record<string, BoostSource>;
 }
 const EPS = 1e-9;
-function strongest(sources: Iterable<BoostSource>, at: number) {
+function strongestRecord(sources: Record<string, BoostSource>, at: number): BoostSource | undefined {
+  let single: BoostSource | undefined;
   let result: Required<BoostSource> | undefined;
-  for (const source of sources) {
+  for (const name in sources) {
+    const source = sources[name];
     if (source.until <= at + EPS) continue;
-    result ??= { until: at, damage: 0, speed: 0, attackSpeed: 0 };
-    result.until = Math.max(result.until, source.until);
-    result.damage = Math.max(result.damage, source.damage);
-    result.speed = Math.max(result.speed, source.speed ?? 0);
-    result.attackSpeed = Math.max(result.attackSpeed, source.attackSpeed ?? 0);
+    if (!single) {
+      single = source;
+      continue;
+    }
+    if (!result) {
+      result = {
+        until: single.until,
+        damage: single.damage,
+        speed: single.speed ?? 0,
+        attackSpeed: single.attackSpeed ?? 0,
+      };
+    }
+    if (source.until > result.until) result.until = source.until;
+    if (source.damage > result.damage) result.damage = source.damage;
+    const speed = source.speed ?? 0;
+    if (speed > result.speed) result.speed = speed;
+    const attackSpeed = source.attackSpeed ?? 0;
+    if (attackSpeed > result.attackSpeed) result.attackSpeed = attackSpeed;
   }
-  return result;
+  return result ?? single;
 }
 /** Read-only: paused rendering and delayed hits never mutate the simulation's boost records. */
 export function activeBoost(boost: NativeBoost | undefined, at: number): BoostSource | undefined {
   if (!boost || boost.until <= at + EPS) return undefined;
-  return boost.sources ? strongest(Object.values(boost.sources), at) : boost;
+  return boost.sources ? strongestRecord(boost.sources, at) : boost;
 }
 /** Refresh one source, pruning expired sources without prolonging their stronger components. */
 export function mergeBoost(
@@ -36,8 +51,11 @@ export function mergeBoost(
 ): NativeBoost {
   const sources: Record<string, BoostSource> = {};
   if (current?.sources) {
-    for (const [name, value] of Object.entries(current.sources))
+    const prev = current.sources;
+    for (const name in prev) {
+      const value = prev[name];
       if (value.until > at + EPS) sources[name] = value;
+    }
   } else if (current && current.until > at + EPS) {
     sources.legacy = {
       until: current.until,
@@ -47,13 +65,12 @@ export function mergeBoost(
     };
   }
   if (source.until > at + EPS) sources[key] = source;
+  const best = strongestRecord(sources, at);
   return {
-    ...(strongest(Object.values(sources), at) ?? {
-      until: at,
-      damage: 0,
-      speed: 0,
-      attackSpeed: 0,
-    }),
+    until: best?.until ?? at,
+    damage: best?.damage ?? 0,
+    speed: best?.speed ?? 0,
+    attackSpeed: best?.attackSpeed ?? 0,
     sources,
   };
 }

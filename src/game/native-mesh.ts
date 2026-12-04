@@ -120,17 +120,32 @@ function placementAges(graph: NativeMeshGraph, id: number, slot: number) {
   let result = bySlot.get(slot);
   if (result) return result;
   const clip = graph.clips[id];
-  const present = clip.timeline.map((i) => clip.frames[i].some((p) => p[0] === slot));
-  const absent = present.indexOf(false);
-  result = new Array<number>(present.length);
+  const timeline = clip.timeline;
+  const len = timeline.length;
+  const frames = clip.frames;
+  let absent = -1;
+  const present = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    const placements = frames[timeline[i]];
+    let found = 0;
+    for (let p = 0; p < placements.length; p++) {
+      if (placements[p][0] === slot) {
+        found = 1;
+        break;
+      }
+    }
+    present[i] = found;
+    if (!found && absent < 0) absent = i;
+  }
+  result = new Array<number>(len);
   if (absent < 0) result.fill(-1);
   else {
     // Start after an absence so a run spanning the loop boundary has its full age.
     // One circular pass avoids scanning backwards from every visible source frame.
     let frame = absent,
       age = 0;
-    for (let count = 0; count < present.length; count++) {
-      if (++frame === present.length) frame = 0;
+    for (let count = 0; count < len; count++) {
+      if (++frame === len) frame = 0;
       result[frame] = present[frame] ? age++ : (age = 0);
     }
   }
@@ -248,6 +263,15 @@ function sharedPoses(
   if (id === undefined) throw Error(`Unknown native export: ${name}`);
   let cache = shared.get(graph);
   if (!cache) shared.set(graph, (cache = new Map()));
+  const rootKey =
+    root[0] === 1 &&
+    root[1] === 0 &&
+    root[2] === 0 &&
+    root[3] === 0 &&
+    root[4] === 1 &&
+    root[5] === 0
+      ? 'I'
+      : `${root[0]},${root[1]},${root[2]},${root[3]},${root[4]},${root[5]}`;
   const key =
     (isolate ? 's|' : 'm|') +
     name +
@@ -256,7 +280,7 @@ function sharedPoses(
     '|' +
     controlsKey(controls) +
     '|' +
-    root.join(',');
+    rootKey;
   let poses = cache.get(key);
   if (poses) {
     // Refresh recency.
@@ -323,25 +347,41 @@ function sampleNativeScene(
     if (ancestors.includes(id) || ancestors.length >= 32) throw Error('Recursive native scene');
     const commands = graph.shapes[id];
     if (commands) {
-      for (const [index, [texture, vertices]] of commands.entries())
-        output.push({ key: `${path}:${index}`, texture, vertices, matrix, multiply, add, blend });
+      for (let index = 0; index < commands.length; index++) {
+        const command = commands[index];
+        output.push({
+          key: `${path}:${index}`,
+          texture: command[0],
+          vertices: command[1],
+          matrix,
+          multiply,
+          add,
+          blend,
+        });
+      }
       return;
     }
     const clip = graph.clips[id];
     if (!clip) throw Error(`Missing native object: ${id}`);
     const f = frame % clip.timeline.length;
-    for (const [slot, transform, tint] of clip.frames[clip.timeline[f]]) {
-      const child = clip.children[slot];
-      const nested = graph.clips[child];
-      const age = placementAges(graph, id, slot)[f];
-      const elapsed = age < 0 ? frame : Math.min(frame, age);
+    const placements = clip.frames[clip.timeline[f]];
+    for (let pi = 0; pi < placements.length; pi++) {
+      const placement = placements[pi];
+      const slot = placement[0];
+      const transform = placement[1];
+      const tint = placement[2];
       const control = controls[clip.names[slot]];
       if (control === false) continue;
-      const phase = Number.isFinite(control)
-        ? Math.max(0, Math.floor(control))
-        : nested
-          ? Math.floor((elapsed * nested.fps) / clip.fps)
-          : 0;
+      const child = clip.children[slot];
+      const nested = graph.clips[child];
+      let phase = 0;
+      if (Number.isFinite(control)) {
+        phase = Math.max(0, Math.floor(control as number));
+      } else if (nested) {
+        const age = placementAges(graph, id, slot)[f];
+        const elapsed = age < 0 ? frame : Math.min(frame, age);
+        phase = Math.floor((elapsed * nested.fps) / clip.fps);
+      }
       const mode = clip.blending[slot];
       if (mode !== 0 && mode !== 3 && mode !== 4 && mode !== 8)
         throw Error('Unsupported native blend');

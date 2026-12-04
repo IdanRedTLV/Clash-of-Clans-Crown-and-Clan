@@ -1,3 +1,4 @@
+import { buildingsOfKind } from './building-lists';
 import { groundCollision, type GroundCollision } from './subtile-path';
 import type { LateCombatContext } from './late-campaign';
 import type { Battle, Building, Unit } from './model';
@@ -611,7 +612,9 @@ function stepShells(battle: Battle, state: EagleArtilleryBattleState, at: number
 export function stepEagleArtillery(context: LateCombatContext) {
   const { battle, phase } = context;
   if (phase !== 'defenses' || !battle.late) return;
-  const towers = battle.buildings.filter((b) => isArtillery(b) && !nativeOwned(battle, b));
+  const all = buildingsOfKind(battle, 'eagleartillery');
+  if (!all.length && !battle.late.eagleArtillery) return;
+  const towers = all.filter((b) => isArtillery(b) && !nativeOwned(battle, b));
   if (!towers.length && !battle.late.eagleArtillery) return;
   const state = eagleArtilleryState(battle);
   for (const tower of towers) towerState(state, tower);

@@ -157,55 +157,77 @@ export function stepHealer(
   );
 }
 
-/** Unit lookup cached per battle tick: contributions run once per healed unit per pulse. */
+/** Unit & healer lookup cached per battle tick: contributions run once per healed unit per pulse. */
 const contributionCache = new WeakMap<
   Battle,
-  { tick: number; count: number; byId: Map<number, Unit> }
+  { tick: number; count: number; byId: Map<number, Unit>; healers: Unit[] }
 >();
+const smallerSources = new Set<number>();
+const HEALER_RANGE_SQ = (TROOPS.healer.range + 1e-9) ** 2;
+const UNICORN_RANGE_SQ = (TROOPS.unicorn.range + 1e-9) ** 2;
 /** Stable source order applies the native marginal stacking curve to each recipient. */
 export function healerContribution(battle: Battle, recipient: Unit, sourceId: number) {
   let cached = contributionCache.get(battle);
   if (!cached || cached.tick !== battle.elapsed || cached.count !== battle.units.length) {
     const byId = new Map<number, Unit>();
-    for (const u of battle.units) byId.set(u.id, u);
-    cached = { tick: battle.elapsed, count: battle.units.length, byId };
+    const healers: Unit[] = [];
+    const units = battle.units;
+    const excludeLauncher = !!battle.nativeTroopLauncherFriendly;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      byId.set(u.id, u);
+      if (TROOPS[u.kind].healer && !(excludeLauncher && u.kind === 'trooplauncher'))
+        healers.push(u);
+    }
+    cached = { tick: battle.elapsed, count: units.length, byId, healers };
     contributionCache.set(battle, cached);
   }
   const byId = cached.byId;
-  const sources = new Set([sourceId]);
-  for (const healer of battle.units) {
-    if (!TROOPS[healer.kind].healer || healer.hp <= 0) continue;
-    if (battle.nativeTroopLauncherFriendly && healer.kind === 'trooplauncher') continue;
-    if (battle.nativeUnicornController && !friendlyCombatant(healer, battle.elapsed)) continue;
+  const healers = cached.healers;
+  // Rank equals the number of distinct active contributor IDs strictly smaller than sourceId.
+  smallerSources.clear();
+  const unicornController = !!battle.nativeUnicornController;
+  for (let i = 0; i < healers.length; i++) {
+    const healer = healers[i];
+    if (healer.id >= sourceId || healer.hp <= 0) continue;
+    if (unicornController && !friendlyCombatant(healer, battle.elapsed)) continue;
     const target = byId.get(healer.healTarget ?? -1);
-    if (battle.nativeUnicornController && healer.kind === 'unicorn') {
-      const range = TROOPS.unicorn.range + 1e-9;
+    if (unicornController && healer.kind === 'unicorn') {
       if (
         target &&
         healingEligible(battle, target) &&
         target.id === recipient.id &&
-        distanceSq(healer, target) <= range * range
+        distanceSq(healer, target) <= UNICORN_RANGE_SQ
       )
-        sources.add(healer.id);
+        smallerSources.add(healer.id);
       continue;
     }
     if (!target || !groundAlly(battle, target)) continue;
-    const healerRange = TROOPS.healer.range + 1e-9;
     if (
-      target &&
-      distanceSq(healer, target) <= healerRange * healerRange &&
+      distanceSq(healer, target) <= HEALER_RANGE_SQ &&
       distanceSq(target, recipient) <= HEALER_RADIUS_SQ
     )
-      sources.add(healer.id);
+      smallerSources.add(healer.id);
   }
   // A launched pulse remains a contributor if its source dies before landing.
-  for (const shot of battle.projectiles ?? [])
-    if (
-      (shot.weapon === 'healing' &&
-        distance2D(shot.x - recipient.x, shot.y - recipient.y) <= HEALER_RADIUS) ||
-      (shot.native?.healing && shot.targetId === recipient.id)
-    )
-      sources.add(shot.sourceId);
-  const rank = [...sources].sort((a, b) => a - b).indexOf(sourceId);
+  const projectiles = battle.projectiles;
+  if (projectiles) {
+    const rx = recipient.x,
+      ry = recipient.y;
+    for (let i = 0; i < projectiles.length; i++) {
+      const shot = projectiles[i];
+      if (shot.sourceId >= sourceId) continue;
+      if (shot.weapon === 'healing') {
+        const dx = shot.x - rx;
+        if (dx > HEALER_RADIUS || dx < -HEALER_RADIUS) continue;
+        const dy = shot.y - ry;
+        if (dy > HEALER_RADIUS || dy < -HEALER_RADIUS) continue;
+        if (distance2D(dx, dy) <= HEALER_RADIUS) smallerSources.add(shot.sourceId);
+      } else if (shot.native?.healing && shot.targetId === recipient.id) {
+        smallerSources.add(shot.sourceId);
+      }
+    }
+  }
+  const rank = smallerSources.size;
   return HEALER_STACK[Math.min(rank, HEALER_STACK.length - 1)];
 }

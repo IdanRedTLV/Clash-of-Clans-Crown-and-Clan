@@ -60,19 +60,30 @@ const NONE: SuperchargeBonus = Object.freeze({
   capacity: 0,
   abilityLevels: [],
 }) as SuperchargeBonus;
+const bonusCache = new Map<BuildingKind, Map<number, SuperchargeBonus>>();
 export function superchargeBonus(kind: BuildingKind, charges = 0): SuperchargeBonus {
   if (!charges) return NONE;
-  const row = rows(kind)[Math.min(charges, superchargeCount(kind)) - 1];
-  if (!row) return NONE;
-  return {
-    dps: num(row, 'DPS'),
-    dpsLv2: num(row, 'DPSLv2'),
-    dpsLv3: num(row, 'DPSLv3'),
-    hp: num(row, 'Hitpoints'),
-    production: num(row, 'ResourcePer100Hours') / 100,
-    capacity: num(row, 'ResourceMax'),
-    abilityLevels: list(row, 'SpecialAbilityLevelBuff').map(Number),
-  };
+  const listRows = rows(kind);
+  if (!listRows.length) return NONE;
+  const clamped = Math.min(charges, listRows.length);
+  let byCharge = bonusCache.get(kind);
+  if (!byCharge) bonusCache.set(kind, (byCharge = new Map()));
+  let cached = byCharge.get(clamped);
+  if (!cached) {
+    const row = listRows[clamped - 1];
+    if (!row) return NONE;
+    cached = Object.freeze({
+      dps: num(row, 'DPS'),
+      dpsLv2: num(row, 'DPSLv2'),
+      dpsLv3: num(row, 'DPSLv3'),
+      hp: num(row, 'Hitpoints'),
+      production: num(row, 'ResourcePer100Hours') / 100,
+      capacity: num(row, 'ResourceMax'),
+      abilityLevels: list(row, 'SpecialAbilityLevelBuff').map(Number),
+    }) as SuperchargeBonus;
+    byCharge.set(clamped, cached);
+  }
+  return cached;
 }
 /** Price, time and Town Hall requirement of the next charge, or null when fully charged. */
 export function superchargeQuote(kind: BuildingKind, charges = 0) {

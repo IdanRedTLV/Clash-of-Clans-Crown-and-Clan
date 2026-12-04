@@ -1,4 +1,5 @@
 import { groundCollision, type GroundCollision } from './subtile-path';
+import { buildingsOfKind } from './building-lists';
 import { BUILDINGS, TROOPS } from './data';
 import { distance2D } from './distance';
 import { MAP_SIZE, type BattleMapSize } from './grid';
@@ -57,8 +58,8 @@ export function stepTornadoTrap(context: LateCombatContext) {
 
 /** Trigger after attacker movement, exactly like ordinary traps sample their radius. */
 function triggerTornadoTraps(battle: Battle) {
-  for (const trap of battle.buildings) {
-    if (trap.kind !== 'tornadotrap' || trap.constructing || trap.upgradeEnd) continue;
+  for (const trap of buildingsOfKind(battle, 'tornadotrap')) {
+    if (trap.constructing || trap.upgradeEnd) continue;
     if (nativeOwned(battle, trap)) continue;
     if (battle.traps[trap.id]) continue;
     const stats = tornadoTrapStats(trap.level),

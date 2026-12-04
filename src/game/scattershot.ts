@@ -1,3 +1,4 @@
+import { buildingsOfKind } from './building-lists';
 import type { LateCombatContext } from './late-campaign';
 import type { Battle, Building, Unit } from './model';
 import { TROOPS } from './data';
@@ -341,7 +342,9 @@ function stepProjectiles(battle: Battle, state: ScattershotBattleState, at: numb
 export function stepScattershot(context: LateCombatContext) {
   const { battle, phase } = context;
   if (phase !== 'defenses' || !battle.late) return;
-  const towers = battle.buildings.filter((b) => isScattershot(b) && !nativeOwned(battle, b));
+  const all = buildingsOfKind(battle, 'scattershot');
+  if (!all.length && !battle.late.scattershot) return;
+  const towers = all.filter((b) => isScattershot(b) && !nativeOwned(battle, b));
   if (!towers.length && !battle.late.scattershot) return;
   const state = scattershotState(battle);
   for (const tower of towers) towerState(state, tower);

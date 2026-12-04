@@ -520,37 +520,46 @@ export function nearestAlertedDefender(battle: Battle, unit: Unit, troop: Defend
  */
 interface PreferenceIndex {
   battle: Battle;
-  targetable: (b: Building) => boolean;
   length: number;
+  refs: Building[];
+  kinds: string[];
   defenses: Building[];
   resources: Building[];
   byId: Map<number, Building> | null;
 }
 const preferenceIndexes = new WeakMap<readonly Building[], PreferenceIndex>();
-function preferenceIndex(
-  battle: Battle,
-  buildings: Building[],
-  targetable: (b: Building) => boolean,
-): PreferenceIndex {
+function preferenceIndex(battle: Battle, buildings: Building[]): PreferenceIndex {
   const known = preferenceIndexes.get(buildings);
-  if (
-    known &&
-    known.targetable === targetable &&
-    known.battle === battle &&
-    known.length === buildings.length
-  )
-    return known;
-  const weapons = battle.late?.goblinBuildings?.weapons,
-    huts = battle.late?.builderHut?.huts;
+  if (known && known.battle === battle && known.length === buildings.length) {
+    let same = true;
+    const refs = known.refs,
+      kinds = known.kinds;
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      if (refs[i] !== b || kinds[i] !== b.kind) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return known;
+  }
   const defenses: Building[] = [],
-    resources: Building[] = [];
+    resources: Building[] = [],
+    refs = new Array<Building>(buildings.length),
+    kinds = new Array<string>(buildings.length);
   let byId: Map<number, Building> | null = new Map();
-  for (const b of buildings) {
-    // Weapon and hut entries are created by the late phases, never inside the unit loop.
+  const hasLate = !!battle.late;
+  const activatedPref = !!battle.nativeActivatedPreference;
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    refs[i] = b;
+    kinds[i] = b.kind;
+    // Include every building that can ever match preferredDefense or lateActivatedDefense;
+    // preferredOrCommitted verifies live hp, targetability and activation at every use.
     if (
       isDefense(b.kind) ||
-      (battle.nativeActivatedPreference && (b.kind === 'townhall' || b.kind === 'builder')) ||
-      (battle.late && (weapons?.[b.id] || huts?.[b.id]))
+      (activatedPref && (b.kind === 'townhall' || b.kind === 'builder')) ||
+      (hasLate && (b.kind === 'builder' || b.npc !== undefined))
     )
       defenses.push(b);
     if (isResourceBuilding(b.kind) && b.npc !== 'goblin-castle') resources.push(b);
@@ -559,7 +568,15 @@ function preferenceIndex(
       else byId.set(b.id, b);
     }
   }
-  const index = { battle, targetable, length: buildings.length, defenses, resources, byId };
+  const index: PreferenceIndex = {
+    battle,
+    length: buildings.length,
+    refs,
+    kinds,
+    defenses,
+    resources,
+    byId,
+  };
   preferenceIndexes.set(buildings, index);
   return index;
 }
@@ -578,25 +595,35 @@ export function preferredOrCommitted(
   buildings: Building[],
   targetable: (b: Building) => boolean,
 ) {
-  const index = preferenceIndex(battle, buildings, targetable);
+  const index = preferenceIndex(battle, buildings);
   if (troop.prefersBuildings)
-    for (const b of buildings)
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
       if (b.kind !== 'wall' && !isTrap(b.kind) && b.hp > 0 && targetable(b)) return true;
+    }
   if (troop.prefersDefenses)
-    for (const b of index.defenses)
+    for (let i = 0; i < index.defenses.length; i++) {
+      const b = index.defenses[i];
       if (
         b.hp > 0 &&
         targetable(b) &&
         (preferredDefense(battle, b) || lateActivatedDefense(battle, b))
       )
         return true;
+    }
   if (troop.prefersResources)
-    for (const b of index.resources) if (b.hp > 0 && targetable(b)) return true;
+    for (let i = 0; i < index.resources.length; i++) {
+      const b = index.resources[i];
+      if (b.hp > 0 && targetable(b)) return true;
+    }
   if (index.byId) {
     const committed = typeof unit.target === 'number' ? index.byId.get(unit.target) : undefined;
     return !!committed && committed.hp > 0 && targetable(committed);
   }
-  for (const b of buildings) if (b.id === unit.target && b.hp > 0 && targetable(b)) return true;
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    if (b.id === unit.target && b.hp > 0 && targetable(b)) return true;
+  }
   return false;
 }
 /** Skeleton traps retain their historical pre-spawn eligibility; other defenders wait. */
