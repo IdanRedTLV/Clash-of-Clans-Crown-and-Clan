@@ -722,8 +722,16 @@ export class TroopNativePresentation {
       );
       applyStatusTint(owned.view, u.hp > 0 ? unitStatusTint(u, battle!) : undefined);
       // Tag every drawn object: recycled meshes may arrive from another unit's view.
-      for (const object of owned.view.objects)
-        if (object.getData('nativeTroop') !== u.id) object.setData('nativeTroop', u.id);
+      const objects = owned.view.objects;
+      for (let oi = 0; oi < objects.length; oi++) {
+        const object = objects[oi];
+        const list = object.data?.list as Record<string, unknown> | undefined;
+        if (list) {
+          if (list['nativeTroop'] !== u.id) list['nativeTroop'] = u.id;
+        } else {
+          object.setData('nativeTroop', u.id);
+        }
+      }
       owned.tagged = owned.view.objects.length;
     }
     // Views of units that left the screen or died park their meshes for the next view: a

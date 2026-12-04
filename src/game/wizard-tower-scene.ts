@@ -7,6 +7,8 @@ import {
   WIZARD_TOWER_SOUNDS,
   wizardTowerSample,
   wizardTowerSoundCues,
+  wizardTowerEffectDuration,
+  wizardTowerTrailLife,
   wizardTowerEffectPoses,
   wizardTowerTrailPoses,
   wizardTowerHitEffect,
@@ -50,10 +52,15 @@ export class WizardTowerPresentation {
   readonly towers = new Map<number, NativeSceneView>();
   readonly defenders = new Map<number, NativeSceneView>();
   readonly projectiles = new Map<string, NativeSceneView>();
+  private projectileSpare: NativeSceneView[] = [];
   private fx: NativeEffectViews;
   /** Live effect views by key (pooled; see NativeEffectViews). */
   readonly effects: Map<string, NativeSceneView>;
   private signatures = new Map<string, string>();
+  private hiddenTowers = new Set<number>();
+  private wanted = new Set<number>();
+  private defending = new Set<number>();
+  private flying = new Set<string>();
   private homeSequence = 0;
   private homeEffects: {
     id: number;
@@ -95,7 +102,10 @@ export class WizardTowerPresentation {
       for (const view of map.values()) view.destroy();
       map.clear();
     }
+    for (const view of this.projectileSpare) view.destroy();
+    this.projectileSpare.length = 0;
     this.signatures.clear();
+    this.hiddenTowers.clear();
     this.homeEffects = [];
   }
   destroy() {
@@ -114,12 +124,15 @@ export class WizardTowerPresentation {
     const live = presentationLive(battle);
     // After the finish, bolts in flight and bursts keep sampling on the presentation clock.
     if (battle) elapsed = presentationTime(battle);
-    const wanted = new Set<number>(),
-      defending = new Set<number>(),
-      flying = new Set<string>();
+    const wanted = this.wanted,
+      defending = this.defending,
+      flying = this.flying;
+    wanted.clear();
+    defending.clear();
+    flying.clear();
     const cues: SampleCue[] = [];
     const drawEffects = (poses: WizardTowerEffectPose[]) => {
-      for (const fx of poses) this.fx.show(fx, undefined, fx.graph);
+      for (let i = 0; i < poses.length; i++) this.fx.show(poses[i], undefined, poses[i].graph);
     };
     const sound = (id: number, event: string, index: number, effect: string, at: number) => {
       if (cueAudible(at, elapsed)) cues.push(...wizardTowerSoundCues(id, event, index, effect, at));
@@ -138,91 +151,160 @@ export class WizardTowerPresentation {
             : tower.upgradeEnd
               ? 'upgrading'
               : 'setup';
-      let view = this.towers.get(tower.id);
-      if (!view) this.towers.set(tower.id, (view = new NativeSceneView(this.scene, 'wizardtower')));
-      const key = `tower:${tower.id}`,
-        signature = `${tower.level}:${state}:${p.x}:${p.y}:${zoom}`;
-      if (this.signatures.get(key) !== signature) {
-        const poses = guardRender(
-          `Wizard Tower level ${tower.level}`,
-          () => wizardTowerPoses(tower.level, state),
-          [],
-        );
-        view.render(
-          state === 'ruin' && !nativePoseReady(this.scene, 'wizardtower', poses) ? [] : poses,
-          p.x,
-          p.y,
-          p.y + (state === 'ruin' ? -2 : 0),
-        );
-        for (const object of view.objects)
-          object.setData('nativeWizardTower', { id: tower.id, state, level: tower.level });
-        this.signatures.set(key, signature);
-      }
-      if (state === 'setup' || state === 'upgrading') {
-        defending.add(tower.id);
-        const pose = towerWizardPose(tower, battle, elapsed, reduced);
-        let actor = this.defenders.get(tower.id);
-        if (!actor)
-          this.defenders.set(tower.id, (actor = new NativeSceneView(this.scene, 'tower-wizard')));
-        const key = `defender:${tower.id}`,
-          signature = `${tower.level}:${pose.action}:${pose.direction}:${pose.flip}:${Math.floor(pose.time * 24 + 1e-9)}:${p.x}:${p.y}:${reduced}:${zoom}`;
+      const towerVisible = this.fx.inView(p.x, p.y, 420);
+      if (!towerVisible) {
+        if (state === 'setup' || state === 'upgrading') defending.add(tower.id);
+        if (!this.hiddenTowers.has(tower.id)) {
+          this.hiddenTowers.add(tower.id);
+          const existing = this.towers.get(tower.id);
+          if (existing) {
+            for (const object of existing.objects) if (object.visible) object.setVisible(false);
+            this.signatures.delete(`tower:${tower.id}`);
+          }
+          const actor = this.defenders.get(tower.id);
+          if (actor) {
+            for (const object of actor.objects) if (object.visible) object.setVisible(false);
+            this.signatures.delete(`defender:${tower.id}`);
+          }
+        }
+      } else {
+        this.hiddenTowers.delete(tower.id);
+        let view = this.towers.get(tower.id);
+        if (!view) {
+          view = new NativeSceneView(this.scene, 'wizardtower');
+          view.mergeLeaves = true;
+          this.towers.set(tower.id, view);
+        }
+        const key = `tower:${tower.id}`,
+          signature = `${tower.level}:${state}:${p.x}:${p.y}:${zoom}`;
         if (this.signatures.get(key) !== signature) {
-          actor.render(towerWizardPoses(tower.level, pose, reduced), p.x, p.y, p.y + 0.1);
-          for (const object of actor.objects)
-            object.setData('nativeTowerWizard', { id: tower.id, ...pose });
+          const poses = guardRender(
+            `Wizard Tower level ${tower.level}`,
+            () => wizardTowerPoses(tower.level, state),
+            [],
+          );
+          view.render(
+            state === 'ruin' && !nativePoseReady(this.scene, 'wizardtower', poses) ? [] : poses,
+            p.x,
+            p.y,
+            p.y + (state === 'ruin' ? -2 : 0),
+          );
+          for (const object of view.objects) {
+            const list = object.data?.list as Record<string, unknown> | undefined;
+            const existing = list?.nativeWizardTower as
+              | { id?: number; state?: WizardTowerVisualState; level?: number }
+              | undefined;
+            if (
+              existing?.id !== tower.id ||
+              existing.state !== state ||
+              existing.level !== tower.level
+            ) {
+              const tag = { id: tower.id, state, level: tower.level };
+              if (list) list.nativeWizardTower = tag;
+              else object.setData('nativeWizardTower', tag);
+            }
+          }
           this.signatures.set(key, signature);
+        }
+        if (state === 'setup' || state === 'upgrading') {
+          defending.add(tower.id);
+          const pose = towerWizardPose(tower, battle, elapsed, reduced);
+          let actor = this.defenders.get(tower.id);
+          if (!actor) {
+            actor = new NativeSceneView(this.scene, 'tower-wizard');
+            actor.mergeLeaves = true;
+            this.defenders.set(tower.id, actor);
+          }
+          const frame = Math.floor(pose.time * 24 + 1e-9);
+          const key = `defender:${tower.id}`,
+            signature = `${tower.level}:${pose.action}:${pose.direction}:${pose.flip}:${frame}:${p.x}:${p.y}:${reduced}:${zoom}`;
+          if (this.signatures.get(key) !== signature) {
+            const poses = towerWizardPoses(tower.level, pose, reduced);
+            actor.render(poses, p.x, p.y, p.y + 0.1);
+            const tag = { id: tower.id, ...pose };
+            for (let oi = 0; oi < actor.objects.length; oi++) {
+              const object = actor.objects[oi];
+              const list = object.data?.list as Record<string, unknown> | undefined;
+              if (list) list.nativeTowerWizard = tag;
+              else object.setData('nativeTowerWizard', tag);
+            }
+            this.signatures.set(key, signature);
+          }
         }
       }
       if (battle && live) {
         const history = battle.wizardTowers?.[tower.id];
-        for (const shot of history?.shots ?? []) {
-          const effect = wizardTowerAttackEffect(tower.level);
-          sound(tower.id, 'attack', shot.index, effect, shot.at);
-          const poses = wizardTowerEffectPoses(
-            tower.id,
-            'attack',
-            shot.index,
-            effect,
-            shot.at,
-            elapsed,
-            iso(shot.fromX, shot.fromY),
-            reduced,
-          );
-          drawEffects(poses);
-          if (!reduced)
-            drawEffects(wizardTowerTrailPoses(tower.id, tower.level, shot, elapsed, iso, airLift));
-        }
-        for (const hit of history?.hits ?? []) {
-          const effect = wizardTowerHitEffect(tower.level),
-            ground = iso(hit.x, hit.y);
-          sound(tower.id, 'hit', hit.index, effect, hit.at);
-          const poses = wizardTowerEffectPoses(
-            tower.id,
-            'hit',
-            hit.index,
-            effect,
-            hit.at,
-            elapsed,
-            { x: ground.x, y: ground.y - (hit.toAir ? airLift : 0) - 16 },
-            reduced,
-          );
-          for (const pose of poses) pose.depth = hit.toAir ? 8000 : pose.depth + 16;
-          drawEffects(poses);
-        }
-        if (history?.destroyedAt !== undefined) {
-          sound(tower.id, 'destroy', 0, 'Building Destroyed', history.destroyedAt);
-          drawEffects(
-            wizardTowerEffectPoses(
+        if (history) {
+          const shots = history.shots;
+          const attackEffect = wizardTowerAttackEffect(tower.level);
+          const attackDur = wizardTowerEffectDuration(attackEffect);
+          const trailLife = reduced ? 0 : wizardTowerTrailLife(tower.level);
+          for (let si = 0; si < shots.length; si++) {
+            const shot = shots[si];
+            sound(tower.id, 'attack', shot.index, attackEffect, shot.at);
+            const attackAlive = elapsed >= shot.at && elapsed < shot.at + attackDur;
+            const trailAlive = !reduced && elapsed >= shot.at && elapsed < shot.impact + trailLife;
+            if (!attackAlive && !trailAlive) continue;
+            const from = iso(shot.fromX, shot.fromY);
+            if (attackAlive && this.fx.inView(from.x, from.y, 240)) {
+              const poses = wizardTowerEffectPoses(
+                tower.id,
+                'attack',
+                shot.index,
+                attackEffect,
+                shot.at,
+                elapsed,
+                from,
+                reduced,
+              );
+              drawEffects(poses);
+            }
+            if (trailAlive) {
+              const to = iso(shot.x, shot.y);
+              if (this.fx.segmentInView(from.x, from.y, to.x, to.y, 260))
+                drawEffects(wizardTowerTrailPoses(tower.id, tower.level, shot, elapsed, iso, airLift));
+            }
+          }
+          const hits = history.hits;
+          const hitEffect = wizardTowerHitEffect(tower.level);
+          const hitDur = wizardTowerEffectDuration(hitEffect);
+          for (let hi = 0; hi < hits.length; hi++) {
+            const hit = hits[hi];
+            sound(tower.id, 'hit', hit.index, hitEffect, hit.at);
+            if (elapsed < hit.at || elapsed >= hit.at + hitDur) continue;
+            const ground = iso(hit.x, hit.y);
+            const hy = ground.y - (hit.toAir ? airLift : 0) - 16;
+            if (!this.fx.inView(ground.x, hy, 240)) continue;
+            const poses = wizardTowerEffectPoses(
               tower.id,
-              'destroy',
-              0,
-              'Building Destroyed',
-              history.destroyedAt,
+              'hit',
+              hit.index,
+              hitEffect,
+              hit.at,
               elapsed,
-              p,
+              { x: ground.x, y: hy },
               reduced,
-            ),
-          );
+            );
+            for (let pi = 0; pi < poses.length; pi++)
+              poses[pi].depth = hit.toAir ? 8000 : poses[pi].depth + 16;
+            drawEffects(poses);
+          }
+          if (history.destroyedAt !== undefined) {
+            sound(tower.id, 'destroy', 0, 'Building Destroyed', history.destroyedAt);
+            if (this.fx.inView(p.x, p.y, 260))
+              drawEffects(
+                wizardTowerEffectPoses(
+                  tower.id,
+                  'destroy',
+                  0,
+                  'Building Destroyed',
+                  history.destroyedAt,
+                  elapsed,
+                  p,
+                  reduced,
+                ),
+              );
+          }
         }
       }
     }
@@ -249,21 +331,26 @@ export class WizardTowerPresentation {
         if (shot.weapon !== 'arcane') continue;
         const tower = battleBuilding(battle, shot.sourceId);
         if (!tower) continue;
-        flying.add(shot.id);
         const pose = wizardProjectilePose(tower.level, shot, elapsed, iso, airLift);
+        if (!this.fx.inView(pose.x, pose.y, 180)) continue;
+        flying.add(shot.id);
         let view = this.projectiles.get(shot.id);
-        if (!view)
-          this.projectiles.set(
-            shot.id,
-            (view = effectSceneView(this.scene, 'wizardtower-effects')),
-          );
+        if (!view) {
+          view = this.projectileSpare.pop() ?? effectSceneView(this.scene, 'wizardtower-effects');
+          this.projectiles.set(shot.id, view);
+        }
         view.render(pose.poses, pose.x, pose.y, 8000);
-        for (const object of view.objects)
-          object.setData('nativeWizardProjectile', {
-            id: shot.id,
-            progress: pose.t,
-            export: pose.export,
-          });
+        const tag = {
+          id: shot.id,
+          progress: pose.t,
+          export: pose.export,
+        };
+        for (let oi = 0; oi < view.objects.length; oi++) {
+          const object = view.objects[oi];
+          const list = object.data?.list as Record<string, unknown> | undefined;
+          if (list) list.nativeWizardProjectile = tag;
+          else object.setData('nativeWizardProjectile', tag);
+        }
       }
     for (const [map, ids, prefix] of [
       [this.towers, wanted, 'tower'],
@@ -278,8 +365,11 @@ export class WizardTowerPresentation {
     this.fx.sweep();
     for (const [id, view] of this.projectiles)
       if (!flying.has(id)) {
-        view.destroy();
         this.projectiles.delete(id);
+        if (this.projectileSpare.length < 16) {
+          view.retire();
+          this.projectileSpare.push(view);
+        } else view.destroy();
       }
     return cues;
   }

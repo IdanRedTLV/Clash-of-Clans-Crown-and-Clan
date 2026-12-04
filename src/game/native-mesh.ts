@@ -238,7 +238,23 @@ export function nativeSceneLocator(
 }
 
 const SHARED_LIMIT = 512;
+const sharedPoseSet = new WeakSet<readonly NativeScenePose[]>();
+const EMPTY_CONTROLS: Readonly<Record<string, number | false>> = {};
 const shared = new WeakMap<NativeMeshGraph, Map<string, NativeScenePose[]>>();
+/** Zero-string-allocation fast cache for uncontrolled identity-root isolated samples (particles/beams/projectiles). */
+const fastShared = new WeakMap<NativeMeshGraph, Map<number, Map<number, NativeScenePose[]>>>();
+const fastSharedCount = new WeakMap<NativeMeshGraph, number>();
+
+/** Marks a pose array as memoized/immutable so downstream caches only track reusable lists. */
+export function markSharedPoses<T extends readonly NativeScenePose[]>(poses: T): T {
+  sharedPoseSet.add(poses);
+  return poses;
+}
+/** True for pose arrays created by shared memoization (safe to cache in WeakMaps/CompiledPlan). */
+export function isSharedPoses(poses: readonly NativeScenePose[]): boolean {
+  return sharedPoseSet.has(poses);
+}
+
 function controlsKey(controls: Readonly<Record<string, number | false>>) {
   let key = '';
   for (const name in controls) {
@@ -261,37 +277,133 @@ function sharedPoses(
 ) {
   const id = graph.exports[name];
   if (id === undefined) throw Error(`Unknown native export: ${name}`);
+  const frame = nativeSharedFrame(graph, id, sourceFrame(graph, id, seconds));
+  // Fast integer-keyed path for uncontrolled identity-root isolated samples (100% of
+  // nativeScenePosesTransformed calls): avoids template strings, controlsKey, and Map churn.
+  if (isolate && controls === EMPTY_CONTROLS && root === NATIVE_IDENTITY) {
+    let byId = fastShared.get(graph);
+    if (!byId) {
+      byId = new Map();
+      fastShared.set(graph, byId);
+      fastSharedCount.set(graph, 0);
+    }
+    let byFrame = byId.get(id);
+    if (byFrame) {
+      const hit = byFrame.get(frame);
+      if (hit) return hit;
+    } else {
+      byFrame = new Map();
+      byId.set(id, byFrame);
+    }
+    const poses = markSharedPoses(
+      sampleNativeScene(graph, name, seconds, controls, root, true, 1),
+    );
+    const total = (fastSharedCount.get(graph) ?? 0) + 1;
+    if (total > SHARED_LIMIT) {
+      byId.clear();
+      byFrame = new Map();
+      byId.set(id, byFrame);
+      fastSharedCount.set(graph, 1);
+    } else {
+      fastSharedCount.set(graph, total);
+    }
+    byFrame.set(frame, poses);
+    return poses;
+  }
   let cache = shared.get(graph);
   if (!cache) shared.set(graph, (cache = new Map()));
   const rootKey =
-    root[0] === 1 &&
-    root[1] === 0 &&
-    root[2] === 0 &&
-    root[3] === 0 &&
-    root[4] === 1 &&
-    root[5] === 0
+    root === NATIVE_IDENTITY ||
+    (root[0] === 1 &&
+      root[1] === 0 &&
+      root[2] === 0 &&
+      root[3] === 0 &&
+      root[4] === 1 &&
+      root[5] === 0)
       ? 'I'
       : `${root[0]},${root[1]},${root[2]},${root[3]},${root[4]},${root[5]}`;
-  const key =
-    (isolate ? 's|' : 'm|') +
-    name +
-    '|' +
-    nativeSharedFrame(graph, id, sourceFrame(graph, id, seconds)) +
-    '|' +
-    controlsKey(controls) +
-    '|' +
-    rootKey;
+  const cKey = controls === EMPTY_CONTROLS ? '' : controlsKey(controls);
+  const key = (isolate ? 's|' : 'm|') + name + '|' + frame + '|' + cKey + '|' + rootKey;
   let poses = cache.get(key);
-  if (poses) {
-    // Refresh recency.
-    cache.delete(key);
-    cache.set(key, poses);
-    return poses;
-  }
-  poses = sampleNativeScene(graph, name, seconds, controls, root, isolate, 1);
+  if (poses) return poses;
+  poses = markSharedPoses(sampleNativeScene(graph, name, seconds, controls, root, isolate, 1));
   cache.set(key, poses);
   if (cache.size > SHARED_LIMIT) cache.delete(cache.keys().next().value!);
   return poses;
+}
+
+function transformGroup(poses: readonly NativeScenePose[], root: NativeMatrix): NativeScenePose[] {
+  const out = new Array<NativeScenePose>(poses.length);
+  for (let i = 0; i < poses.length; i++) {
+    const p = poses[i];
+    if ('group' in p) {
+      out[i] = {
+        key: p.key,
+        group: transformGroup(p.group, root),
+        multiply: p.multiply,
+        add: p.add,
+        blend: p.blend,
+      };
+    } else {
+      const leaf: NativeMeshPose = {
+        key: p.key,
+        texture: p.texture,
+        vertices: p.vertices,
+        matrix: nativeMatrix(root, p.matrix),
+        multiply: p.multiply,
+        add: p.add,
+        blend: p.blend,
+      };
+      if (p.folded !== undefined) leaf.folded = p.folded;
+      out[i] = leaf;
+    }
+  }
+  return out;
+}
+
+/**
+ * Samples an uncontrolled export from the shared identity-root cache and applies `root` (plus
+ * optional top-level `alpha`) in a flat pass, avoiding repeated clip-graph traversal for particles,
+ * beams and projectiles whose root matrix varies per instance.
+ */
+export function nativeScenePosesTransformed(
+  graph: NativeMeshGraph,
+  name: string,
+  seconds: number,
+  root: NativeMatrix = NATIVE_IDENTITY,
+  alpha = 1,
+): NativeScenePose[] {
+  const base = sharedPoses(graph, name, seconds, EMPTY_CONTROLS, NATIVE_IDENTITY, true);
+  const len = base.length;
+  const out = new Array<NativeScenePose>(len);
+  const scaleAlpha = alpha !== 1;
+  for (let i = 0; i < len; i++) {
+    const p = base[i];
+    const m = p.multiply;
+    const multiply = scaleAlpha ? [m[0], m[1], m[2], m[3] * alpha] : m;
+    if ('group' in p) {
+      out[i] = {
+        key: p.key,
+        group: transformGroup(p.group, root),
+        multiply,
+        add: p.add,
+        blend: p.blend,
+      };
+    } else {
+      const leaf: NativeMeshPose = {
+        key: p.key,
+        texture: p.texture,
+        vertices: p.vertices,
+        matrix: nativeMatrix(root, p.matrix),
+        multiply,
+        add: p.add,
+        blend: p.blend,
+      };
+      if (p.folded !== undefined) leaf.folded = p.folded;
+      out[i] = leaf;
+    }
+  }
+  return out;
 }
 
 /**

@@ -3,7 +3,7 @@ import { TROOPS } from './data';
 import type { Battle, Unit } from './model';
 import { launchProjectile } from './projectiles';
 import type { FX } from './model';
-import { friendlyCombatant, healingEligible, troopHealingEligible } from './friendly-unit';
+import { findUnitById, friendlyCombatant, healingEligible, troopHealingEligible } from './friendly-unit';
 import { nativeUnitStats } from './native-units';
 import {
   advanceHealerWindup,
@@ -22,21 +22,41 @@ const groundAlly = (battle: Battle, u: Unit) =>
 const distance = (a: Unit, b: Unit) => distance2D(a.x - b.x, a.y - b.y);
 const distanceSq = (a: Unit, b: Unit) => distanceSquared2D(a.x - b.x, a.y - b.y);
 
+const healersScratch: Unit[] = [];
+
 /** Choose before movement so healers in the same update see the same group. */
 export function prepareHealerTargets(battle: Battle) {
-  const sharedHealer = (unit: Unit) =>
-    !!TROOPS[unit.kind].healer &&
-    !(battle.nativeTroopLauncherFriendly && unit.kind === 'trooplauncher');
-  // Early-return when no healers are on the field: avoids O(units²) clustering.
-  if (!battle.units.some((u) => sharedHealer(u) && u.hp > 0)) return;
-  const allies = battle.units.filter((u) => groundAlly(battle, u));
-  if (!allies.length) {
-    if (battle.nativeFriendlyEligibility)
-      for (const healer of battle.units)
-        if (sharedHealer(healer) && healer.hp > 0) delete healer.healTarget;
+  const units = battle.units;
+  const len = units.length;
+  const excludeLauncher = !!battle.nativeTroopLauncherFriendly;
+  healersScratch.length = 0;
+  let needsTarget = false;
+  for (let i = 0; i < len; i++) {
+    const u = units[i];
+    if (u.hp <= 0 || !TROOPS[u.kind].healer || (excludeLauncher && u.kind === 'trooplauncher'))
+      continue;
+    healersScratch.push(u);
+    if (!needsTarget) {
+      const existing = u.healTarget !== undefined ? findUnitById(battle, u.healTarget) : undefined;
+      if (!existing || !groundAlly(battle, existing)) needsTarget = true;
+    }
+  }
+  // Fast exit: no living healers, or every living healer already tracks a live ground ally.
+  if (healersScratch.length === 0 || !needsTarget) {
+    healersScratch.length = 0;
     return;
   }
-  const allyIds = new Set(allies.map((u) => u.id));
+  const allies: Unit[] = [];
+  for (let i = 0; i < len; i++) {
+    const u = units[i];
+    if (groundAlly(battle, u)) allies.push(u);
+  }
+  if (!allies.length) {
+    if (battle.nativeFriendlyEligibility)
+      for (let i = 0; i < healersScratch.length; i++) delete healersScratch[i].healTarget;
+    healersScratch.length = 0;
+    return;
+  }
   // Cluster housing is only read when a healer picks a new target, and only for allies that
   // would win the pick: compute it lazily per ally from a spatial hash built on first use.
   // Housing space is always an integer, so differently-ordered sums match exactly.
@@ -48,7 +68,8 @@ export function prepareHealerTargets(battle: Battle) {
     if (known !== undefined) return known;
     if (!cells) {
       cells = new Map();
-      for (const u of allies) {
+      for (let i = 0; i < allies.length; i++) {
+        const u = allies[i];
         const key = Math.floor(u.x / CELL) * 4096 + Math.floor(u.y / CELL);
         const bucket = cells.get(key);
         if (bucket) bucket.push(u);
@@ -62,23 +83,35 @@ export function prepareHealerTargets(battle: Battle) {
       for (let gy = cy - 1; gy <= cy + 1; gy++) {
         const bucket = cells.get(gx * 4096 + gy);
         if (!bucket) continue;
-        for (const u of bucket)
+        for (let i = 0; i < bucket.length; i++) {
+          const u = bucket[i];
           if (distanceSquared2D(u.x - target.x, u.y - target.y) <= HEALER_RADIUS_SQ)
             space += TROOPS[u.kind].space;
+        }
       }
     clusterSpace.set(target.id, space);
     return space;
   };
-  for (const healer of battle.units) {
-    if (!sharedHealer(healer) || healer.hp <= 0) continue;
-    if (allyIds.has(healer.healTarget ?? -1)) continue;
+  for (let hi = 0; hi < healersScratch.length; hi++) {
+    const healer = healersScratch[hi];
+    const existing =
+      healer.healTarget !== undefined ? findUnitById(battle, healer.healTarget) : undefined;
+    if (existing && groundAlly(battle, existing)) continue;
     // The Healer chooses by distance, then ID. Older playback and other healers
     // keep the previous injury preference.
     const preferWounded = !battle.nativeHealerNearestTarget || healer.kind !== 'healer';
     let pick: Unit | undefined;
     let pickScore = Infinity;
-    for (const target of allies) {
-      const score = distance(healer, target) + (preferWounded && target.hp >= target.maxHp ? 0.75 : 0);
+    const hx = healer.x,
+      hy = healer.y;
+    for (let ai = 0; ai < allies.length; ai++) {
+      const target = allies[ai];
+      const penalty = preferWounded && target.hp >= target.maxHp ? 0.75 : 0;
+      const dx = target.x - hx;
+      const dy = target.y - hy;
+      const maxD = pickScore - penalty;
+      if (dx > maxD || dx < -maxD || dy > maxD || dy < -maxD) continue;
+      const score = distance2D(dx, dy) + penalty;
       if (!(
         pick === undefined ||
         score < pickScore ||
@@ -93,6 +126,7 @@ export function prepareHealerTargets(battle: Battle) {
     healer.target = null;
     healer.path = [];
   }
+  healersScratch.length = 0;
 }
 
 export function stepHealer(
@@ -105,7 +139,9 @@ export function stepHealer(
 ) {
   const phased = !!(battle.nativeHealerWindup && healer.kind === 'healer');
   const windup = phased ? advanceHealerWindup(battle, healer, dt, actionDt) : undefined;
-  const target = battle.units.find((u) => u.id === healer.healTarget && groundAlly(battle, u));
+  const candidate =
+    healer.healTarget !== undefined ? findUnitById(battle, healer.healTarget) : undefined;
+  const target = candidate && groundAlly(battle, candidate) ? candidate : undefined;
   if (!target) {
     if (phased) cancelHealerWindup(healer);
     return;
@@ -157,32 +193,28 @@ export function stepHealer(
   );
 }
 
-/** Unit & healer lookup cached per battle tick: contributions run once per healed unit per pulse. */
-const contributionCache = new WeakMap<
-  Battle,
-  { tick: number; count: number; byId: Map<number, Unit>; healers: Unit[] }
->();
+/** Healer list cached per battle tick: contributions run once per healed unit per pulse. */
+const contributionCache = new WeakMap<Battle, { count: number; healers: Unit[] }>();
 const smallerSources = new Set<number>();
 const HEALER_RANGE_SQ = (TROOPS.healer.range + 1e-9) ** 2;
 const UNICORN_RANGE_SQ = (TROOPS.unicorn.range + 1e-9) ** 2;
 /** Stable source order applies the native marginal stacking curve to each recipient. */
 export function healerContribution(battle: Battle, recipient: Unit, sourceId: number) {
   let cached = contributionCache.get(battle);
-  if (!cached || cached.tick !== battle.elapsed || cached.count !== battle.units.length) {
-    const byId = new Map<number, Unit>();
-    const healers: Unit[] = [];
-    const units = battle.units;
+  const units = battle.units;
+  if (!cached || cached.count !== units.length) {
+    const healers = cached ? cached.healers : [];
+    const start = cached ? cached.count : 0;
     const excludeLauncher = !!battle.nativeTroopLauncherFriendly;
-    for (let i = 0; i < units.length; i++) {
+    if (start > units.length) healers.length = 0;
+    for (let i = start > units.length ? 0 : start; i < units.length; i++) {
       const u = units[i];
-      byId.set(u.id, u);
       if (TROOPS[u.kind].healer && !(excludeLauncher && u.kind === 'trooplauncher'))
         healers.push(u);
     }
-    cached = { tick: battle.elapsed, count: units.length, byId, healers };
+    cached = { count: units.length, healers };
     contributionCache.set(battle, cached);
   }
-  const byId = cached.byId;
   const healers = cached.healers;
   // Rank equals the number of distinct active contributor IDs strictly smaller than sourceId.
   smallerSources.clear();
@@ -191,7 +223,8 @@ export function healerContribution(battle: Battle, recipient: Unit, sourceId: nu
     const healer = healers[i];
     if (healer.id >= sourceId || healer.hp <= 0) continue;
     if (unicornController && !friendlyCombatant(healer, battle.elapsed)) continue;
-    const target = byId.get(healer.healTarget ?? -1);
+    const target =
+      healer.healTarget !== undefined ? findUnitById(battle, healer.healTarget) : undefined;
     if (unicornController && healer.kind === 'unicorn') {
       if (
         target &&

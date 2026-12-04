@@ -3,6 +3,7 @@ import {
   stepJellyAttachments,
   updateJellyAttachment,
 } from './native-angry-jelly';
+import { findUnitById } from './friendly-unit';
 import { stepSpiritFox } from './native-spirit-fox';
 import { historyPracticeCargo, prepareSiegeCargo, type SiegeCargoEntry, type SiegeCargoSetup } from './siege-cargo';
 import { nativeGlobal, nativeRow, num } from './native-data';
@@ -125,7 +126,10 @@ import {
 import {
   BuildingListSnapshot,
   PATH_MEMO_LIMIT,
+  beginSubtileStep,
+  endSubtileStep,
   findSubtilePath,
+  notifySubtileBuildingsChanged,
   subtileReachability,
   gridReachability,
   resetSubtileGrids,
@@ -7568,11 +7572,25 @@ export class GameModel {
       teslaSolid: Building[];
       teslaSolidById: Map<number, Building>;
       defenseUnitMap: Map<number, Unit>;
+      defenseUnitMapUnits: Unit[] | null;
+      defenseUnitMapLen: number;
+      defenseUnitMapDuplicate: boolean;
     }
   >();
-  private readonly battleStatsCache = new WeakMap<
+  private readonly battleKindCache = new WeakMap<
     Battle,
-    Map<string, Map<number, ReturnType<GameModel['unitStats']>>>
+    Record<
+      string,
+      {
+        troop: (typeof TROOPS)[TroopKind];
+        isNative: boolean;
+        perUnitStats: boolean;
+        isSiege: boolean;
+        cooldownHold: 0 | 1 | 2;
+        legacyAttack: boolean;
+        statsByLevel: (ReturnType<GameModel['unitStats']> | undefined)[];
+      }
+    >
   >();
   /** Verified per-battle layout indices: rebuilt only when array identity, slots or ids change. */
   private buildingLayout(b: Battle) {
@@ -7654,6 +7672,9 @@ export class GameModel {
       teslaSolid: list,
       teslaSolidById: map,
       defenseUnitMap: new Map(),
+      defenseUnitMapUnits: null,
+      defenseUnitMapLen: 0,
+      defenseUnitMapDuplicate: false,
     };
     this.buildingIdCache.set(b, entry);
     return entry;
@@ -7710,13 +7731,15 @@ export class GameModel {
     layout: ReturnType<GameModel['buildingLayout']>,
   ): (v: Building) => boolean {
     let hidden: Set<number> | undefined;
-    for (let i = 0; i < layout.teslas.length; i++) {
-      const t = layout.teslas[i];
+    const teslas = layout.teslas;
+    for (let i = 0; i < teslas.length; i++) {
+      const t = teslas[i];
       if (concealedTesla(b, t)) (hidden ??= new Set()).add(t.id);
     }
     if (this.hasLateInvisibility(b)) {
-      for (let i = 0; i < layout.scoreBuildings.length; i++) {
-        const v = layout.scoreBuildings[i];
+      const score = layout.scoreBuildings;
+      for (let i = 0; i < score.length; i++) {
+        const v = score[i];
         if (lateBuildingHidden(b, v)) (hidden ??= new Set()).add(v.id);
       }
     }
@@ -7729,9 +7752,9 @@ export class GameModel {
           (hidden ??= new Set()).add(Number(idStr));
       }
     }
-    if (!hidden) return (v: Building) => v.hp > 0 && !BUILDINGS[v.kind].trap;
+    if (!hidden) return TARGETABLE_NO_HIDDEN;
     const hiddenSet = hidden;
-    return (v: Building) => v.hp > 0 && !BUILDINGS[v.kind].trap && !hiddenSet.has(v.id);
+    return (v: Building) => v.hp > 0 && !isTrap(v.kind) && !hiddenSet.has(v.id);
   }
   /** Version 45 roster rules share model damage, identifiers and effects with legacy combat. */
   private nativeContext(
@@ -7878,6 +7901,14 @@ export class GameModel {
     }
     // Practice and ladder matches have a deadline; campaign combat continues until resolved or ended.
     if (timedBattle(b)) dt = Math.min(dt, Math.max(0, BATTLE_SECONDS - b.elapsed));
+    beginSubtileStep();
+    try {
+      this.stepActiveBattle(b, dt);
+    } finally {
+      endSubtileStep();
+    }
+  }
+  private stepActiveBattle(b: Battle, dt: number) {
     b.elapsed += dt;
     retireInfernoDragonTransitions(b);
     this.spawnHeroSummons();
@@ -7897,13 +7928,19 @@ export class GameModel {
     // loop uses below). Built separately because statuses can change mid-tick
     // (Tesla reveals, fresh auras), and hp stays live at each use.
     if (native) native.isTargetable = this.makeIsTargetable(b, layout);
-    if (native && b.nativeHeroPassives)
-      for (const hero of b.nativeHeroes ?? []) {
-        const unit = b.units.find((u) => u.id === hero.unitId);
-        if (unit) refreshHeroPassives(native, hero, unit);
-      }
-    if (b.nativeSpiritFox)
-      for (const hero of b.nativeHeroes ?? []) stepSpiritFox(b, hero);
+    if (native && b.nativeHeroPassives) {
+      const heroes = b.nativeHeroes;
+      if (heroes)
+        for (let i = 0; i < heroes.length; i++) {
+          const hero = heroes[i];
+          const unit = findUnitById(b, hero.unitId);
+          if (unit) refreshHeroPassives(native, hero, unit);
+        }
+    }
+    if (b.nativeSpiritFox) {
+      const heroes = b.nativeHeroes;
+      if (heroes) for (let i = 0; i < heroes.length; i++) stepSpiritFox(b, heroes[i]);
+    }
     const defenses: NativeDefenseContext | null = native
       ? {
           ...native,
@@ -8007,9 +8044,9 @@ export class GameModel {
     const isTargetableLive = this.makeIsTargetable(b, layout);
     // Wall-by-tile index shared with the native context above; hp verified live at each hit.
     const wallTile = shared.wallTile;
-    // Reuse per-battle stats cache across ticks (battle feature flags never change mid-battle).
-    let statsCache = this.battleStatsCache.get(b);
-    if (!statsCache) this.battleStatsCache.set(b, (statsCache = new Map()));
+    // Reuse per-battle kind & level stats cache across ticks (battle feature flags never change mid-battle).
+    let kindCache = this.battleKindCache.get(b);
+    if (!kindCache) this.battleKindCache.set(b, (kindCache = Object.create(null)));
     const routeBuildings = passableWalls?.size
       ? solidBuildings.filter((v) => !passableWalls.has(v.id))
       : solidBuildings;
@@ -8021,10 +8058,22 @@ export class GameModel {
     const elapsed = b.elapsed;
     const mapSize = battleMapSize(b);
     const scoreBuildings = layout.scoreBuildings;
+    const bTroopLevels = b.troopLevels;
+    const stateTroopLevels = this.state.troopLevels;
+    const heroRageActive = !!(b.hero && b.hero.rageUntil > elapsed);
+    const jumpSiegeImmunity = !!(b.nativeJumpSiegeImmunity && native && native.passableWalls.size);
+    const nativeRageRules = !!b.nativeRageRules;
+    const boostedStats: { damage: number; speed: number; heal?: number } = {
+      damage: 0,
+      speed: 0,
+      heal: undefined,
+    };
     for (let ui = 0; ui < b.units.length; ui++) {
       const u = b.units[ui];
       if (u.hp <= 0 || u.native?.recalled) continue;
-      const unitDt = Math.min(dt, Math.max(0, elapsed - (u.spawnedAt ?? 0)));
+      const spawnedAt = u.spawnedAt;
+      const unitDt =
+        spawnedAt === undefined ? dt : Math.min(dt, Math.max(0, elapsed - spawnedAt));
       if (!unitDt) continue;
       const shrunkDt = u.shrink ? shrinkStepTime(u, elapsed, unitDt) : unitDt;
       if (u.shrink) u.shrink.timeLost += unitDt - shrunkDt;
@@ -8033,9 +8082,36 @@ export class GameModel {
         u.attacking = false;
         continue;
       }
+      const kind = u.kind;
+      let info = kindCache![kind];
+      if (!info) {
+        info = kindCache![kind] = {
+          troop: TROOPS[kind],
+          isNative: !!(native && nativeBehavior(b, kind)),
+          perUnitStats: isHeroUnitKind(kind) || isPetUnitKind(kind),
+          isSiege: isSiege(kind),
+          cooldownHold:
+            b.nativeInfernoDragonCadence && kind === 'infernodragon'
+              ? 1
+              : b.nativeMovingSiegeFreezeClock &&
+                  (kind === 'battleblimp' || kind === 'loglauncher')
+                ? 2
+                : 0,
+          legacyAttack: !!(
+            native &&
+            ((b.nativePekkaWindup && kind === 'pekka') ||
+              (b.nativeGiantWindup && kind === 'giant') ||
+              (b.nativeDragonWindup && kind === 'dragon') ||
+              (b.nativeBarbarianWindup && kind === 'swordsman') ||
+              (b.nativeGoblinWindup && kind === 'goblin') ||
+              (b.nativeWizardWindup && kind === 'wizard'))
+          ),
+          statsByLevel: [],
+        };
+      }
       const uEffects = u.native?.effects;
       // Frozen, stunned and ice-blocked legacy troops pause; native units resolve their own timers.
-      if (native && uEffects && unitFrozen(u, elapsed) && !nativeBehavior(b, u.kind)) {
+      if (native && uEffects && !info.isNative && unitFrozen(u, elapsed)) {
         u.attacking = false;
         continue;
       }
@@ -8053,45 +8129,39 @@ export class GameModel {
       const poison = uLate?.garrison ? garrisonUnitScales(b, u) : null;
       const poisonAttack = poison ? poison.attack : 1;
       const poisonMove = poison ? poison.move : 1;
-      const troop = TROOPS[u.kind];
+      const troop = info.troop;
       const abilityRage =
-        (u.rageUntil ?? 0) > elapsed || !!(u.hero && b.hero && b.hero.rageUntil > elapsed);
+        (u.rageUntil ?? 0) > elapsed || (heroRageActive && !!u.hero);
       const spellRage = (u.spellRageUntil ?? 0) > elapsed ? rageSpellStats : null;
-      const heroScale = u.hero ? RAGE_HERO_MULTIPLIER : 1;
       // Retained overshoot must never turn frozen native time into attack debt.
       let cooldownDt = actionDt;
-      if (b.nativeInfernoDragonCadence && u.kind === 'infernodragon') {
+      if (info.cooldownHold !== 0) {
         const heldUntil = uEffects ? Math.max(uEffects.frozenUntil ?? 0, uEffects.stunUntil ?? 0) : 0;
-        cooldownDt *= Math.min(1, Math.max(0, elapsed - heldUntil) / unitDt);
-      } else if (
-        b.nativeMovingSiegeFreezeClock &&
-        (u.kind === 'battleblimp' || u.kind === 'loglauncher')
-      ) {
-        const heldUntil = uEffects ? Math.max(uEffects.frozenUntil ?? 0, uEffects.stunUntil ?? 0) : 0;
-        cooldownDt *=
-          elapsed <= heldUntil + 1e-9
-            ? 0
-            : Math.min(1, Math.max(0, elapsed - heldUntil) / unitDt);
+        if (info.cooldownHold === 1) {
+          cooldownDt *= Math.min(1, Math.max(0, elapsed - heldUntil) / unitDt);
+        } else {
+          cooldownDt *=
+            elapsed <= heldUntil + 1e-9
+              ? 0
+              : Math.min(1, Math.max(0, elapsed - heldUntil) / unitDt);
+        }
       }
       u.cooldown -= poisonAttack === 1 ? cooldownDt : cooldownDt * poisonAttack;
       u.pathAt -= unitDt;
       u.attacking = false;
       // Memoize stats by kind+level for the battle instead of recomputing per unit.
-      const perUnitStats = !!u.hero || isHeroUnitKind(u.kind) || isPetUnitKind(u.kind);
       let unitBase: ReturnType<GameModel['unitStats']> | undefined;
-      if (perUnitStats) unitBase = this.unitStats(u);
+      if (info.perUnitStats || u.hero) unitBase = this.unitStats(u);
       else {
         const level =
           u.level ??
-          b.troopLevels?.[u.kind as TroopKind] ??
-          this.state.troopLevels?.[u.kind as TroopKind] ??
+          bTroopLevels?.[kind as TroopKind] ??
+          stateTroopLevels?.[kind as TroopKind] ??
           1;
-        let byLevel = statsCache.get(u.kind);
-        if (!byLevel) statsCache.set(u.kind, (byLevel = new Map()));
-        unitBase = byLevel.get(level);
+        unitBase = info.statsByLevel[level];
         if (!unitBase) {
           unitBase = this.unitStats(u);
-          byLevel.set(level, unitBase);
+          info.statsByLevel[level] = unitBase;
         }
       }
       const base =
@@ -8101,59 +8171,68 @@ export class GameModel {
               ...heroBaseStats,
             }
           : unitBase;
-      const nativeDamageScale = uEffects ? unitDamageScale(u, elapsed) : 1;
-      const heal =
-        base.heal === undefined
-          ? undefined
-          : base.heal *
-            (b.nativeRageRules
-              ? Math.max(1 + (spellRage?.damageBoost ?? 0) / 100, nativeDamageScale)
-              : 1 + (spellRage?.damageBoost ?? 0) / 100);
-      const damage =
-        base.damage *
-        Math.max(
-          abilityRage ? (u.hero ? gear.damage : gear.summonDamage) : 1,
-          1 + ((spellRage?.damageBoost ?? 0) / 100) * heroScale,
-          nativeDamageScale,
-        );
-      // A late campaign vortex carries this attacker: it may attack in range but never moves itself.
-      const speed =
-        uLate && lateUnitRooted(b, u)
-          ? 0
-          : (base.speed +
+      let heal: number | undefined = base.heal;
+      let damage = base.damage;
+      let speed = base.speed;
+      if (!abilityRage && !spellRage && !uEffects) {
+        if (uLate && lateUnitRooted(b, u)) speed = 0;
+        else if (moveDt !== unitDt || poisonMove !== 1)
+          speed = base.speed * ((poisonMove === 1 ? moveDt : moveDt * poisonMove) / unitDt);
+      } else {
+        const nativeDamageScale = uEffects ? unitDamageScale(u, elapsed) : 1;
+        if (heal !== undefined) {
+          const spellBoost = spellRage ? 1 + (spellRage.damageBoost ?? 0) / 100 : 1;
+          heal =
+            base.heal! * (nativeRageRules ? Math.max(spellBoost, nativeDamageScale) : spellBoost);
+        }
+        const heroScale = u.hero ? RAGE_HERO_MULTIPLIER : 1;
+        damage =
+          base.damage *
+          Math.max(
+            abilityRage ? (u.hero ? gear.damage : gear.summonDamage) : 1,
+            spellRage ? 1 + ((spellRage.damageBoost ?? 0) / 100) * heroScale : 1,
+            nativeDamageScale,
+          );
+        // A late campaign vortex carries this attacker: it may attack in range but never moves itself.
+        if (uLate && lateUnitRooted(b, u)) {
+          speed = 0;
+        } else {
+          const timeRatio =
+            moveDt === unitDt && poisonMove === 1
+              ? 1
+              : (poisonMove === 1 ? moveDt : moveDt * poisonMove) / unitDt;
+          speed =
+            (base.speed +
               Math.max(
                 abilityRage ? (u.hero ? gear.speedBoost : gear.summonSpeedBoost) : 0,
-                ((spellRage?.speedBoost ?? 0) / SPELL_SPEED_SCALE) * heroScale,
+                spellRage ? ((spellRage.speedBoost ?? 0) / SPELL_SPEED_SCALE) * heroScale : 0,
                 uEffects ? unitSpeedBonus(u, elapsed) : 0,
               )) *
-            ((poisonMove === 1 ? moveDt : moveDt * poisonMove) / unitDt) *
+            timeRatio *
             (uEffects ? unitSpeedScale(u, elapsed) : 1);
-      if (native && nativeBehavior(b, u.kind)) {
+        }
+      }
+      if (info.isNative) {
         // Native rules read only the boosted damage, speed and heal: no copy of the stats row.
         const routes =
-          b.nativeJumpSiegeImmunity && native.passableWalls.size && isSiege(u.kind)
+          jumpSiegeImmunity && info.isSiege
             ? (siegeRoutes ??= {
-                ...native,
+                ...native!,
                 passableWalls: new Set(),
                 routableBuildings: undefined,
                 routeCache: undefined,
               })
-            : native;
-        stepNativeUnit(routes, u, { damage, speed, heal }, unitDt, actionDt * poisonAttack);
+            : native!;
+        boostedStats.damage = damage;
+        boostedStats.speed = speed;
+        boostedStats.heal = heal;
+        stepNativeUnit(routes, u, boostedStats, unitDt, poisonAttack === 1 ? actionDt : actionDt * poisonAttack);
         continue;
       }
-      const legacyAttack = !!(
-        native &&
-        ((b.nativePekkaWindup && u.kind === 'pekka') ||
-          (b.nativeGiantWindup && u.kind === 'giant') ||
-          (b.nativeDragonWindup && u.kind === 'dragon') ||
-          (b.nativeBarbarianWindup && u.kind === 'swordsman' && !u.hero) ||
-          (b.nativeGoblinWindup && u.kind === 'goblin') ||
-          (b.nativeWizardWindup && u.kind === 'wizard'))
-      );
+      const legacyAttack = info.legacyAttack && !u.hero;
       if (
         legacyAttack &&
-        stepLegacyAttackWindup(native!, u, unitDt, actionDt * poisonAttack, damage)
+        stepLegacyAttackWindup(native!, u, unitDt, poisonAttack === 1 ? actionDt : actionDt * poisonAttack, damage)
       )
         continue;
       // The legacy phase reads only these combat values, not the full display/stat row.
@@ -8227,10 +8306,11 @@ export class GameModel {
           const v = scoreBuildings[i];
           if (!isTargetableLive(v)) continue;
           const size = BUILDINGS[v.kind].size;
-          const dx = Math.max(v.x - ux, 0, ux - v.x - size);
-          const dy = Math.max(v.y - uy, 0, uy - v.y - size);
-          const cap = Math.max(bestDist, bestPreferredDist);
-          if (dx >= cap || dy >= cap) continue;
+          const cap = bestDist > bestPreferredDist ? bestDist : bestPreferredDist;
+          const dx = ux < v.x ? v.x - ux : ux > v.x + size ? ux - v.x - size : 0;
+          if (dx >= cap) continue;
+          const dy = uy < v.y ? v.y - uy : uy > v.y + size ? uy - v.y - size : 0;
+          if (dy >= cap) continue;
           const dTo = Math.sqrt(dx * dx + dy * dy);
           if (dTo < bestDist) {
             bestDist = dTo;
@@ -8479,24 +8559,33 @@ export class GameModel {
     let hiddenUnits: Set<number> | undefined;
     for (let i = 0; i < b.units.length; i++) {
       const u = b.units[i];
-      if (untargetable(b, u)) (hiddenUnits ??= new Set()).add(u.id);
+      if (u.hp > 0 && untargetable(b, u)) (hiddenUnits ??= new Set()).add(u.id);
     }
-    let defenseUnitById: Map<number, Unit> | null | undefined;
+    let defenseUnitSynced = false;
     const defenseUnitLookup = (id: number) => {
-      if (defenseUnitById === undefined) {
-        let map: Map<number, Unit> | null = layout.defenseUnitMap;
-        map.clear();
-        for (let i = 0; i < b.units.length; i++) {
-          const u = b.units[i];
-          if (map.has(u.id)) {
-            map = null;
-            break;
-          }
-          map.set(u.id, u);
+      if (!defenseUnitSynced) {
+        defenseUnitSynced = true;
+        const units = b.units;
+        if (layout.defenseUnitMapUnits !== units || layout.defenseUnitMapLen > units.length) {
+          layout.defenseUnitMap.clear();
+          layout.defenseUnitMapUnits = units;
+          layout.defenseUnitMapLen = 0;
+          layout.defenseUnitMapDuplicate = false;
         }
-        defenseUnitById = map;
+        if (!layout.defenseUnitMapDuplicate && layout.defenseUnitMapLen < units.length) {
+          const map = layout.defenseUnitMap;
+          for (let i = layout.defenseUnitMapLen; i < units.length; i++) {
+            const u = units[i];
+            if (map.has(u.id)) {
+              layout.defenseUnitMapDuplicate = true;
+              break;
+            }
+            map.set(u.id, u);
+          }
+          layout.defenseUnitMapLen = units.length;
+        }
       }
-      return defenseUnitById ? defenseUnitById.get(id) : undefined;
+      return layout.defenseUnitMapDuplicate ? undefined : layout.defenseUnitMap.get(id);
     };
     const armedDefenses = layout.armedDefenses;
     for (let ti = 0; ti < armedDefenses.length; ti++) {
@@ -8553,12 +8642,11 @@ export class GameModel {
       }
       const cooling = tower.cooldown > 0;
       // Defensive Rage from late campaign Spell Towers; exactly one without an active cast.
-      const boost = b.late ? lateDefenseBoost(b, tower) : { damage: 1, rate: 1 };
+      const boost = b.late ? lateDefenseBoost(b, tower) : NO_LATE_BOOST;
       tower.cooldown -= boost.rate === 1 ? activeDt : activeDt * boost.rate;
       if (tower.cooldown > 0) continue;
       const cx = tower.x + d.size / 2,
         cy = tower.y + d.size / 2;
-      const center = { x: cx, y: cy };
       const range = d.range!;
       const minRange = d.minRange ?? 0;
       const stickyId = b.defenseTargets[tower.id];
@@ -8622,8 +8710,8 @@ export class GameModel {
             type: 'tesla-zap',
             sourceId: tower.id,
             targetId: target.id,
-            x: center.x,
-            y: center.y,
+            x: cx,
+            y: cy,
             toX: target.x,
             toY: target.y,
             toAir: TROOPS[target.kind].flying,
@@ -8637,8 +8725,8 @@ export class GameModel {
         const projectile = launchProjectile(
           b,
           {
-            fromX: center.x,
-            fromY: center.y,
+            fromX: cx,
+            fromY: cy,
             x: target.x,
             y: target.y,
             damage: power,
@@ -8678,9 +8766,24 @@ export class GameModel {
     }
     this.stepLate('defenses', dt);
     if (native) stepPiercingShots(native);
-    if (native && b.nativeHeroes)
-      for (const hero of b.nativeHeroes) {
-        const unit = b.units.find((u) => u.id === hero.unitId);
+    if (native && b.nativeHeroes) {
+      const heroes = b.nativeHeroes;
+      const heroTownhall = b.townhall ?? this.townhallLevel;
+      let heroAbilityCtx:
+        | (NativeTroopContext & {
+            spawn: (
+              k: string,
+              level: number,
+              x: number,
+              y: number,
+              at: number,
+              owner?: number,
+            ) => Unit;
+          })
+        | undefined;
+      for (let i = 0; i < heroes.length; i++) {
+        const hero = heroes[i];
+        const unit = findUnitById(b, hero.unitId);
         if (!unit) continue;
         // A knocked-out hero fires its ability automatically (SimulatePlayerInputOnDeath).
         if (!b.manualHeroAbilities && unit.hp <= 0 && !unit.spent && !hero.abilityUsed)
@@ -8692,31 +8795,26 @@ export class GameModel {
         hatchPhoenix(native, hero, unit);
         ragePetAfterHeroDeath(b, hero, unit);
         // Waves stop when the hero falls; the automatic activation above still fires once.
-        if (unit.hp > 0)
-          stepHeroAbilities(
-            {
-              ...native,
-              spawn: (k, level, x, y, at, owner) =>
-                spawnNativeUnit(native, k, level, x, y, at, owner),
-            },
-            hero,
-            unit,
-            b.townhall ?? this.townhallLevel,
-          );
+        if (unit.hp > 0) {
+          heroAbilityCtx ??= {
+            ...native,
+            spawn: (k, level, x, y, at, owner) =>
+              spawnNativeUnit(native, k as UnitKind, level, x, y, at, owner),
+          };
+          stepHeroAbilities(heroAbilityCtx, hero, unit, heroTownhall);
+        }
       }
-    const king = b.units.find((u) => u.hero);
-    if (
-      !b.manualHeroAbilities &&
-      king &&
-      !king.spent &&
-      king.hp <= 0 &&
-      b.hero &&
-      !b.hero.abilityUsed
-    )
-      this.activateHeroAbility(true);
-    for (const u of b.units) {
+    }
+    if (!b.manualHeroAbilities && b.hero && !b.hero.abilityUsed) {
+      const king = b.units.find((u) => u.hero);
+      if (king && !king.spent && king.hp <= 0) this.activateHeroAbility(true);
+    }
+    let anyRecalled = false;
+    for (let i = 0; i < b.units.length; i++) {
+      const u = b.units[i];
+      if (native && u.native?.recalled) anyRecalled = true;
       if (u.hp > 0) continue;
-      u.defeatedAt ??= b.elapsed;
+      u.defeatedAt ??= elapsed;
       // Nothing routes a fallen unit (a revived hero gets a fresh path), so its waypoints only
       // weighed down every keyframe clone and save of the battle.
       if (b.dropFallenPaths && u.path.length) u.path = [];
@@ -8726,9 +8824,9 @@ export class GameModel {
         const { troops } = b.siegeCargo;
         b.siegeCargo.released = true;
         for (const { kind, level, count } of troops)
-          for (let i = 0; i < count; i++) spawnNativeUnit(native, kind, level, u.x, u.y, b.elapsed);
+          for (let j = 0; j < count; j++) spawnNativeUnit(native, kind, level, u.x, u.y, elapsed);
       }
-      if (native && nativeBehavior(b, u.kind)) {
+      if (native && (kindCache![u.kind]?.isNative ?? nativeBehavior(b, u.kind))) {
         resolveNativeDeath(native, u);
         continue;
       }
@@ -8749,10 +8847,9 @@ export class GameModel {
           this.damage(v, troop.deathDamage);
       damageDefenders(b, u, troop.deathDamage, troop.deathRadius ?? 1.5);
     }
-    if (native && b.units.some((u) => u.native?.recalled))
-      b.units = b.units.filter((u) => !u.native?.recalled);
-    this.refreshBattleScore();
-    const stalled = b.stalledSupportEnds ? this.trackBattleProgress(b) : false;
+    if (anyRecalled) b.units = b.units.filter((u) => !u.native?.recalled);
+    this.refreshBattleScore(layout);
+    const stalled = b.stalledSupportEnds ? this.trackBattleProgress(b, layout) : false;
     if (
       b.destruction === 100 ||
       (timedBattle(b) && b.elapsed >= BATTLE_SECONDS) ||
@@ -8792,9 +8889,9 @@ export class GameModel {
    * Version 54 stall clock: remembers when any building (walls and traps aside) or defender
    * last lost hit points. True once that is STALLED_BATTLE_SECONDS ago.
    */
-  private trackBattleProgress(b: Battle) {
+  private trackBattleProgress(b: Battle, layout = this.buildingLayout(b)) {
     let hp = 0;
-    const score = this.buildingLayout(b).scoreBuildings;
+    const score = layout.scoreBuildings;
     for (let i = 0; i < score.length; i++) hp += Math.max(0, score[i].hp);
     const defenders = b.defenders;
     if (defenders) for (let i = 0; i < defenders.length; i++) hp += Math.max(0, defenders[i].hp);
@@ -8815,10 +8912,10 @@ export class GameModel {
     });
   }
   /** Recompute destruction, stars and loot from the buildings' current health. */
-  refreshBattleScore() {
+  refreshBattleScore(layout?: ReturnType<GameModel['buildingLayout']>) {
     const b = this.battle!;
-    const layout = this.buildingLayout(b);
-    const score = layout.scoreBuildings;
+    const resolvedLayout = layout ?? this.buildingLayout(b);
+    const score = resolvedLayout.scoreBuildings;
     const total = score.length;
     let dead = 0;
     let townHallDead = false;
@@ -8850,7 +8947,7 @@ export class GameModel {
     // Each resource building pays out as it is damaged. Storages hold four
     // shares, collectors one, and the Town Hall two of each resource.
     const available = b.availableLoot ?? campaignResources(campaignStage(b.index, b.catalog));
-    const lootBuildings = layout.lootBuildings;
+    const lootBuildings = resolvedLayout.lootBuildings;
     const goblin = b.catalog === 'goblin-v1';
     for (const resource of campaignResourceKeys(available)) {
       const storage =
@@ -8900,29 +8997,35 @@ export class GameModel {
         this.damage(building, power * (building.kind === 'wall' ? 40 : 1));
   }
   damage(b: Building, n: number, at = this.battle?.elapsed ?? 0, spell = false) {
-    if (b.hp <= 0 || isTrap(b.kind) || (this.battle && concealedTesla(this.battle, b))) return;
-    if (this.battle?.buildingEffects && buildingImmune(this.battle, b, at)) return;
-    if (this.battle?.nativeRoster && n > 0) noteBuildingDamage(this.battle, b, at, spell);
+    if (b.hp <= 0 || isTrap(b.kind)) return;
+    const battle = this.battle;
+    if (battle) {
+      if (b.kind === 'tesla' && concealedTesla(battle, b)) return;
+      if (battle.buildingEffects && buildingImmune(battle, b, at)) return;
+      if (battle.nativeRoster && n > 0) noteBuildingDamage(battle, b, at, spell);
+    }
     b.hp -= n;
-    if (b.hp <= 0) {
-      b.hp = 0;
-      if (b.kind === 'archertower' && this.battle?.nativeArcherTowers)
-        (this.battle.archerTowerDestructions ??= {})[b.id] ??= {
+    if (b.hp > 0) return;
+    b.hp = 0;
+    notifySubtileBuildingsChanged();
+    const kind = b.kind;
+    if (battle) {
+      if (kind === 'archertower' && battle.nativeArcherTowers)
+        (battle.archerTowerDestructions ??= {})[b.id] ??= {
           at,
           x: b.x + 1.5,
           y: b.y + 1.5,
           level: b.level,
         };
-      if (b.kind === 'darkdrill' && this.battle?.drillDestructions)
-        this.battle.drillDestructions[b.id] ??= { at, x: b.x + 1.5, y: b.y + 1.5, level: b.level };
-      if (b.kind === 'darkstorage' && !b.npc && this.battle)
-        (this.battle.darkStorageDestroyedAt ??= {})[b.id] = at;
-      const tesla = b.kind === 'tesla' ? this.battle?.teslas?.[b.id] : undefined;
+      if (kind === 'darkdrill' && battle.drillDestructions)
+        battle.drillDestructions[b.id] ??= { at, x: b.x + 1.5, y: b.y + 1.5, level: b.level };
+      if (kind === 'darkstorage' && !b.npc) (battle.darkStorageDestroyedAt ??= {})[b.id] = at;
+      const tesla = kind === 'tesla' ? battle.teslas?.[b.id] : undefined;
       if (tesla) tesla.destroyedAt = at;
-      if (this.battle?.late)
+      if (battle.late)
         lateBuildingDestroyed(
           {
-            battle: this.battle,
+            battle,
             dt: 0,
             phase: 'defenses',
             effect: this.onEffect,
@@ -8931,59 +9034,71 @@ export class GameModel {
           b,
           at,
         );
-      if (this.battle && b.kind === 'wizardtower') recordWizardTowerDestroyed(this.battle, b, at);
-      if (this.battle && b.kind === 'airsweeper') recordSweeperDestroyed(this.battle, b, at);
-      if (this.battle && b.kind === 'mortar') recordMortarDestroyed(this.battle, b, at);
-      if (this.battle && b.kind === 'cannon' && !b.npc) recordCannonDestroyed(this.battle, b, at);
-      if (this.battle && b.kind === 'bombtower') {
-        recordBombTowerDestroyed(this.battle, b, at);
+      if (kind === 'wizardtower') recordWizardTowerDestroyed(battle, b, at);
+      if (kind === 'airsweeper') recordSweeperDestroyed(battle, b, at);
+      if (kind === 'mortar') recordMortarDestroyed(battle, b, at);
+      if (kind === 'cannon' && !b.npc) recordCannonDestroyed(battle, b, at);
+      if (kind === 'bombtower') {
+        recordBombTowerDestroyed(battle, b, at);
         primeDeathBomb(
-          this.battle,
+          battle,
           b,
           bombTowerDeathDamage(b.level) *
-            (this.battle.practice || this.battle.catalog === 'goblin-v1'
+            (battle.practice || battle.catalog === 'goblin-v1'
               ? 1
-              : CAMPAIGN_LAYOUTS[this.battle.index].defense),
+              : CAMPAIGN_LAYOUTS[battle.index].defense),
           at,
         );
       }
-      this.onEffect({
-        type: 'destroy',
-        ...(b.kind === 'archertower' && this.battle?.nativeArcherTowers ? { sourceId: b.id } : {}),
-        ...(b.kind === 'darkdrill' && this.battle?.drillDestructions ? { sourceId: b.id } : {}),
-        ...(b.kind === 'darkstorage' && !b.npc ? { sourceId: b.id } : {}),
-        ...(b.kind === 'bombtower' ? { sourceId: b.id, weapon: 'towerbomb' as const } : {}),
-        ...(b.kind === 'wizardtower' ? { sourceId: b.id, weapon: 'arcane' as const } : {}),
-        ...(['airsweeper', 'mortar'].includes(b.kind) || (b.kind === 'cannon' && !b.npc)
-          ? { sourceId: b.id }
-          : {}),
-        x: b.x + BUILDINGS[b.kind].size / 2,
-        y: b.y + BUILDINGS[b.kind].size / 2,
-        major: b.kind === 'townhall',
-      });
-      // Selective re-path for large battles only; small battles keep the
-      // original mass invalidation so historical hashes are unchanged. Large
-      // battles skip unaffected units (their recomputed route would usually
-      // match) and rely on the per-tick A* budget to spread genuine spikes.
-      if (this.battle) {
-        if (this.battle.units.length > 100) {
-          const size = BUILDINGS[b.kind].size;
-          const x0 = b.x - 1;
-          const y0 = b.y - 1;
-          const x1 = b.x + size + 1;
-          const y1 = b.y + size + 1;
-          for (const u of this.battle.units) {
-            if (TROOPS[u.kind].flying) continue;
-            if (u.target !== b.id && u.defenderTarget === undefined) {
-              const crosses = u.path?.some((p) => p.x >= x0 && p.x < x1 && p.y >= y0 && p.y < y1);
-              if (!crosses) continue;
+    }
+    const size = BUILDINGS[kind].size;
+    this.onEffect({
+      type: 'destroy',
+      ...(kind === 'archertower' && battle?.nativeArcherTowers ? { sourceId: b.id } : {}),
+      ...(kind === 'darkdrill' && battle?.drillDestructions ? { sourceId: b.id } : {}),
+      ...(kind === 'darkstorage' && !b.npc ? { sourceId: b.id } : {}),
+      ...(kind === 'bombtower' ? { sourceId: b.id, weapon: 'towerbomb' as const } : {}),
+      ...(kind === 'wizardtower' ? { sourceId: b.id, weapon: 'arcane' as const } : {}),
+      ...(kind === 'airsweeper' || kind === 'mortar' || (kind === 'cannon' && !b.npc)
+        ? { sourceId: b.id }
+        : {}),
+      x: b.x + size / 2,
+      y: b.y + size / 2,
+      major: kind === 'townhall',
+    });
+    // Selective re-path for large battles only; small battles keep the
+    // original mass invalidation so historical hashes are unchanged. Large
+    // battles skip unaffected units (their recomputed route would usually
+    // match) and rely on the per-tick A* budget to spread genuine spikes.
+    if (battle) {
+      const units = battle.units;
+      if (units.length > 100) {
+        const x0 = b.x - 1;
+        const y0 = b.y - 1;
+        const x1 = b.x + size + 1;
+        const y1 = b.y + size + 1;
+        for (let i = 0; i < units.length; i++) {
+          const u = units[i];
+          if (TROOPS[u.kind].flying) continue;
+          if (u.target !== b.id && u.defenderTarget === undefined) {
+            const path = u.path;
+            let crosses = false;
+            if (path) {
+              for (let pi = 0; pi < path.length; pi++) {
+                const p = path[pi];
+                if (p.x >= x0 && p.x < x1 && p.y >= y0 && p.y < y1) {
+                  crosses = true;
+                  break;
+                }
+              }
             }
-            u.pathAt = 0;
+            if (!crosses) continue;
           }
-        } else {
-          for (const u of this.battle.units) {
-            u.pathAt = 0;
-          }
+          u.pathAt = 0;
+        }
+      } else {
+        for (let i = 0; i < units.length; i++) {
+          units[i].pathAt = 0;
         }
       }
     }
@@ -9744,9 +9859,24 @@ export function enemyBase(index: number) {
     return b;
   });
 }
+const TARGETABLE_NO_HIDDEN = (v: Building) => v.hp > 0 && !isTrap(v.kind);
+const NO_LATE_BOOST = { damage: 1, rate: 1 } as const;
+
 export function distanceTo(u: { x: number; y: number }, b: Building | { x: number; y: number }) {
-  const s = 'level' in b && b.kind in BUILDINGS ? BUILDINGS[b.kind as BuildingKind].size : 0;
-  return distance2D(Math.max(b.x - u.x, 0, u.x - b.x - s), Math.max(b.y - u.y, 0, u.y - b.y - s));
+  const bld = b as Building;
+  const s =
+    bld.kind !== undefined && bld.level !== undefined
+      ? (BUILDINGS[bld.kind as BuildingKind]?.size ?? 0)
+      : 0;
+  const x1 = b.x - u.x;
+  const x2 = u.x - b.x - s;
+  const dx = x1 > 0 ? x1 : x2 > 0 ? x2 : 0;
+  const y1 = b.y - u.y;
+  const y2 = u.y - b.y - s;
+  const dy = y1 > 0 ? y1 : y2 > 0 ? y2 : 0;
+  if (dx === 0) return dy;
+  if (dy === 0) return dx;
+  return Math.sqrt(dx * dx + dy * dy);
 }
 /** Walls by tile and non-wall structures of one building list (hp is read at each use). */
 interface BreachIndex {
@@ -10193,8 +10323,12 @@ const SEPARATION_CELLS = FULL_MAP_SIZE * FULL_MAP_SIZE * 2;
 const separationHead = new Int32Array(SEPARATION_CELLS).fill(-1);
 const separationTail = new Int32Array(SEPARATION_CELLS).fill(-1);
 const separationUnspent = new Int32Array(SEPARATION_CELLS);
+const separationMaxId = new Int32Array(SEPARATION_CELLS);
 let separationBucket = new Int32Array(256);
 let separationNext = new Int32Array(256);
+let separationId = new Int32Array(256);
+let separationX = new Float64Array(256);
+let separationY = new Float64Array(256);
 let separationSpent = new Float64Array(256);
 let separationFlying = new Uint8Array(256);
 let separationRadius = new Float64Array(256);
@@ -10218,13 +10352,10 @@ export function separateUnits(
   let count = 0;
   for (let i = 0; i < units.length; i++) {
     const u = units[i];
-    if (
-      u.hp > 0 &&
-      !u.native?.phoenixWaiting &&
-      !u.native?.phoenixEgg &&
-      u.native?.jellyAttachedRange === undefined
-    )
-      separationAlive[count++] = u;
+    if (u.hp <= 0) continue;
+    const n = u.native;
+    if (n && (n.phoenixWaiting || n.phoenixEgg || n.jellyAttachedRange !== undefined)) continue;
+    separationAlive[count++] = u;
   }
   if (count < 2) {
     if (count === 1) separationAlive[0] = undefined;
@@ -10242,11 +10373,17 @@ export function separateUnits(
     const capacity = count * 2;
     separationNext = new Int32Array(capacity);
     separationBucket = new Int32Array(capacity);
+    separationId = new Int32Array(capacity);
+    separationX = new Float64Array(capacity);
+    separationY = new Float64Array(capacity);
     separationSpent = new Float64Array(capacity);
     separationFlying = new Uint8Array(capacity);
     separationRadius = new Float64Array(capacity);
   }
   const next = separationNext,
+    ids = separationId,
+    xs = separationX,
+    ys = separationY,
     spent = separationSpent,
     bucket = separationBucket,
     flying = separationFlying,
@@ -10255,11 +10392,18 @@ export function separateUnits(
   // keeps its own list, in the same order the shared tile list used to hold them.
   for (let i = 0; i < count; i++) {
     const u = separationAlive[i]!;
-    flying[i] = TROOPS[u.kind].flying ? 1 : 0;
+    const uid = u.id;
+    const ux0 = u.x;
+    const uy0 = u.y;
+    const air = TROOPS[u.kind].flying ? 1 : 0;
+    ids[i] = uid;
+    xs[i] = ux0;
+    ys[i] = uy0;
+    flying[i] = air;
     radius[i] = u.kind === 'giant' ? 0.85 : 0.5;
     spent[i] = 0;
     next[i] = -1;
-    const key = (Math.floor(u.y) * mapSize + Math.floor(u.x)) * 2 + flying[i];
+    const key = (Math.floor(uy0) * mapSize + Math.floor(ux0)) * 2 + air;
     // Units can stand off the grid; the old sparse map still bucketed them by that key.
     if (key < 0 || key >= cells || !Number.isInteger(key)) {
       bucket[i] = -1;
@@ -10270,96 +10414,161 @@ export function separateUnits(
     separationUnspent[key]++;
     if (separationHead[key] < 0) {
       separationHead[key] = i;
+      separationMaxId[key] = uid;
       separationTouched.push(key);
-    } else next[separationTail[key]] = i;
+    } else {
+      next[separationTail[key]] = i;
+      if (uid > separationMaxId[key]) separationMaxId[key] = uid;
+    }
     separationTail[key] = i;
   }
   const maxBound = mapSize - 0.1;
-  const free = (air: number, x: number, y: number) =>
-    x >= 0.1 &&
-    y >= 0.1 &&
-    x < maxBound &&
-    y < maxBound &&
-    (air === 1 ||
-      (subCell
-        ? !(subCell[Math.floor(y * 2) * subSize + Math.floor(x * 2)] >= 1)
-        : tileBlocked![Math.floor(y) * mapSize + Math.floor(x)] !== 1 &&
-          tileWall![Math.floor(y) * mapSize + Math.floor(x)] !== 1));
+  const hasCap = maxPush !== undefined;
+  const cap = maxPush ?? 0;
   for (let i = 0; i < count; i++) {
     const u = separationAlive[i]!;
     const air = flying[i];
     const rI = radius[i];
-    const uid = u.id;
-    const cx = Math.floor(u.x),
-      cy = Math.floor(u.y);
-    for (let oy = -1; oy <= 1; oy++) {
-      const ny = cy + oy;
-      if (ny < 0 || ny >= mapSize) continue;
-      const rowKey = ny * mapSize;
-      for (let ox = -1; ox <= 1; ox++) {
-        const nx = cx + ox;
-        if (nx < 0 || nx >= mapSize) continue;
-        const key = (rowKey + nx) * 2 + air;
+    const uid = ids[i];
+    const bI = bucket[i];
+    let ux = xs[i],
+      uy = ys[i];
+    let spentI = spent[i];
+    const cx = Math.floor(ux),
+      cy = Math.floor(uy);
+    if (!(cx >= -1 && cx <= mapSize && cy >= -1 && cy <= mapSize)) continue;
+    const minY = cy > 0 ? cy - 1 : 0;
+    const maxY = cy + 1 < mapSize ? cy + 1 : mapSize - 1;
+    const minX = cx > 0 ? cx - 1 : 0;
+    const maxX = cx + 1 < mapSize ? cx + 1 : mapSize - 1;
+    for (let ny = minY; ny <= maxY; ny++) {
+      const rowBase = ny * mapSize * 2 + air;
+      for (let nx = minX; nx <= maxX; nx++) {
+        const key = rowBase + nx * 2;
+        const head = separationHead[key];
+        if (head < 0 || separationMaxId[key] <= uid) continue;
         // Buckets retain their initial membership even after pushes move a unit.
         // An exhausted unit still visits buckets that contain a movable neighbor.
-        if (maxPush !== undefined && spent[i] >= maxPush && separationUnspent[key] === 0) continue;
-        for (let j = separationHead[key]; j >= 0; j = next[j]) {
-          const v = separationAlive[j]!;
-          if (v.id <= uid) continue;
+        if (hasCap && spentI >= cap && separationUnspent[key] === 0) continue;
+        for (let j = head; j >= 0; j = next[j]) {
+          const vid = ids[j];
+          if (vid <= uid) continue;
           // Neither body can move again this tick. Skip geometry work only when both
           // allowances are spent; an exhausted body can still push an unspent neighbor.
-          if (maxPush !== undefined && spent[i] >= maxPush && spent[j] >= maxPush) continue;
+          if (hasCap && spentI >= cap && spent[j] >= cap) continue;
           const desired = (rI + radius[j]) * 0.5;
-          let dx = v.x - u.x;
+          let dx = xs[j] - ux;
           if (dx >= desired || dx <= -desired) continue;
-          let dy = v.y - u.y;
+          let dy = ys[j] - uy;
           if (dy >= desired || dy <= -desired) continue;
           const d2 = dx * dx + dy * dy;
-          const desiredSq = desired * desired;
-          if (d2 > desiredSq + 1e-12) continue;
+          if (d2 > desired * desired + 1e-12) continue;
           const overlapDistance = Math.sqrt(d2);
           if (overlapDistance >= desired) continue;
           let distance = overlapDistance;
           if (distance < 0.0001) {
-            const angle = ((uid * 127 + v.id * 31) % 628) / 100;
+            const angle = ((uid * 127 + vid * 31) % 628) / 100;
             dx = Math.cos(angle);
             dy = Math.sin(angle);
             distance = 1;
           }
           const push = Math.min(0.07, (desired - overlapDistance) * 0.25);
-          if (maxPush === undefined) {
+          const v = separationAlive[j]!;
+          if (!hasCap) {
             const px = (dx / distance) * push,
               py = (dy / distance) * push;
-            if (free(air, u.x - px, u.y - py)) {
-              u.x -= px;
-              u.y -= py;
+            const nux = ux - px,
+              nuy = uy - py;
+            if (
+              nux >= 0.1 &&
+              nuy >= 0.1 &&
+              nux < maxBound &&
+              nuy < maxBound &&
+              (air === 1 ||
+                (subCell
+                  ? !(subCell[Math.floor(nuy * 2) * subSize + Math.floor(nux * 2)] >= 1)
+                  : tileBlocked![Math.floor(nuy) * mapSize + Math.floor(nux)] !== 1 &&
+                    tileWall![Math.floor(nuy) * mapSize + Math.floor(nux)] !== 1))
+            ) {
+              ux = nux;
+              uy = nuy;
+              xs[i] = nux;
+              ys[i] = nuy;
+              u.x = nux;
+              u.y = nuy;
             }
-            if (free(air, v.x + px, v.y + py)) {
-              v.x += px;
-              v.y += py;
+            const nvx = xs[j] + px,
+              nvy = ys[j] + py;
+            if (
+              nvx >= 0.1 &&
+              nvy >= 0.1 &&
+              nvx < maxBound &&
+              nvy < maxBound &&
+              (air === 1 ||
+                (subCell
+                  ? !(subCell[Math.floor(nvy * 2) * subSize + Math.floor(nvx * 2)] >= 1)
+                  : tileBlocked![Math.floor(nvy) * mapSize + Math.floor(nvx)] !== 1 &&
+                    tileWall![Math.floor(nvy) * mapSize + Math.floor(nvx)] !== 1))
+            ) {
+              xs[j] = nvx;
+              ys[j] = nvy;
+              v.x = nvx;
+              v.y = nvy;
             }
             continue;
           }
-          const pushU = Math.min(push, maxPush - spent[i]);
+          const pushU = Math.min(push, cap - spentI);
           if (pushU > 0) {
             const px = (dx / distance) * pushU,
               py = (dy / distance) * pushU;
-            if (free(air, u.x - px, u.y - py)) {
-              u.x -= px;
-              u.y -= py;
-              spent[i] += pushU;
-              if (spent[i] >= maxPush && bucket[i] >= 0) separationUnspent[bucket[i]]--;
+            const nux = ux - px,
+              nuy = uy - py;
+            if (
+              nux >= 0.1 &&
+              nuy >= 0.1 &&
+              nux < maxBound &&
+              nuy < maxBound &&
+              (air === 1 ||
+                (subCell
+                  ? !(subCell[Math.floor(nuy * 2) * subSize + Math.floor(nux * 2)] >= 1)
+                  : tileBlocked![Math.floor(nuy) * mapSize + Math.floor(nux)] !== 1 &&
+                    tileWall![Math.floor(nuy) * mapSize + Math.floor(nux)] !== 1))
+            ) {
+              ux = nux;
+              uy = nuy;
+              xs[i] = nux;
+              ys[i] = nuy;
+              u.x = nux;
+              u.y = nuy;
+              spentI += pushU;
+              spent[i] = spentI;
+              if (spentI >= cap && bI >= 0) separationUnspent[bI]--;
             }
           }
-          const pushV = Math.min(push, maxPush - spent[j]);
+          const pushV = Math.min(push, cap - spent[j]);
           if (pushV > 0) {
             const px = (dx / distance) * pushV,
               py = (dy / distance) * pushV;
-            if (free(air, v.x + px, v.y + py)) {
-              v.x += px;
-              v.y += py;
-              spent[j] += pushV;
-              if (spent[j] >= maxPush) separationUnspent[key]--;
+            const nvx = xs[j] + px,
+              nvy = ys[j] + py;
+            if (
+              nvx >= 0.1 &&
+              nvy >= 0.1 &&
+              nvx < maxBound &&
+              nvy < maxBound &&
+              (air === 1 ||
+                (subCell
+                  ? !(subCell[Math.floor(nvy * 2) * subSize + Math.floor(nvx * 2)] >= 1)
+                  : tileBlocked![Math.floor(nvy) * mapSize + Math.floor(nvx)] !== 1 &&
+                    tileWall![Math.floor(nvy) * mapSize + Math.floor(nvx)] !== 1))
+            ) {
+              xs[j] = nvx;
+              ys[j] = nvy;
+              v.x = nvx;
+              v.y = nvy;
+              const nextSpentV = spent[j] + pushV;
+              spent[j] = nextSpentV;
+              if (nextSpentV >= cap) separationUnspent[key]--;
             }
           }
         }

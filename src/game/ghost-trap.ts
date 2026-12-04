@@ -70,39 +70,51 @@ const eligible = (u: Unit, at: number) =>
 export function stepGhostTrap(context: LateCombatContext) {
   const { battle, phase } = context;
   if (battle.finished || phase !== 'traps') return;
-  for (const trap of buildingsOfNpc(battle, 'ghost-trap')) {
+  const traps = buildingsOfNpc(battle, 'ghost-trap');
+  if (!traps.length) return;
+  const elapsed = battle.elapsed;
+  const units = battle.units;
+  const trigger = SOURCE.trigger;
+  for (let ti = 0; ti < traps.length; ti++) {
+    const trap = traps[ti];
     if (trap.constructing || trap.upgradeEnd) continue;
-    const center = {
-      x: trap.x + BUILDINGS[trap.kind].size / 2,
-      y: trap.y + BUILDINGS[trap.kind].size / 2,
-    };
+    const half = BUILDINGS[trap.kind].size / 2;
+    const cx = trap.x + half,
+      cy = trap.y + half;
     const state = battle.late!.ghostTrap?.traps[trap.id];
     if (!state && !battle.traps[trap.id]) {
-      const nearby = battle.units.filter(
-        (u) =>
-          eligible(u, battle.elapsed) &&
-          distance2D(u.x - center.x, u.y - center.y) <= SOURCE.trigger,
-      );
-      if (!nearby.length) continue;
-      nearby.sort(
-        (a, b) =>
-          distance2D(a.x - center.x, a.y - center.y) - distance2D(b.x - center.x, b.y - center.y) ||
-          a.id - b.id,
-      );
+      let best: Unit | undefined;
+      let bestDist = Infinity;
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!eligible(u, elapsed)) continue;
+        const dx = u.x - cx;
+        if (dx > trigger || dx < -trigger) continue;
+        const dy = u.y - cy;
+        if (dy > trigger || dy < -trigger) continue;
+        const dist = distance2D(dx, dy);
+        if (dist > trigger) continue;
+        if (best === undefined || dist < bestDist || (dist === bestDist && u.id < best.id)) {
+          best = u;
+          bestDist = dist;
+        }
+      }
+      if (!best) continue;
       battle.traps[trap.id] = {
-        activatedAt: battle.elapsed,
+        activatedAt: elapsed,
         resolved: false,
-        targetId: nearby[0].id,
-        ...center,
+        targetId: best.id,
+        x: cx,
+        y: cy,
         spawned: 0,
       };
       (battle.late!.ghostTrap ??= { traps: {} }).traps[trap.id] = {
         trapId: trap.id,
-        activatedAt: battle.elapsed,
+        activatedAt: elapsed,
         spawned: [],
       };
     }
-    spawnDue(battle, trap, center);
+    spawnDue(battle, trap, { x: cx, y: cy });
   }
 }
 

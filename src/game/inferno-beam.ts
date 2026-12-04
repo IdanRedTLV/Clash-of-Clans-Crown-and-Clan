@@ -1,9 +1,22 @@
 import source from '../../reference/inferno/native.json' with { type: 'json' };
 import { infernoGraph } from './inferno-graph';
-import { nativeScenePoses, type NativeMatrix } from './native-mesh';
+import { nativeScenePosesTransformed, type NativeMatrix } from './native-mesh';
 import { infernoStats, type InfernoDamageStage } from './inferno-weapon';
 
+type BeamProfile = {
+  export: string;
+  startZ: number;
+  fadeIn: number;
+  sound: string;
+  volume: number;
+  pitch: number;
+};
+const beamProfiles = new Map<number, BeamProfile>();
+
 export function infernoBeamProfile(level: number, stage: InfernoDamageStage) {
+  const key = level * 4 + stage;
+  let profile = beamProfiles.get(key);
+  if (profile) return profile;
   infernoStats(level);
   const row = source.levels[level - 1] as Record<string, string>;
   const effectName = row[['AttackEffect', 'AttackEffectLv2', 'AttackEffectLv3'][stage]];
@@ -11,7 +24,7 @@ export function infernoBeamProfile(level: number, stage: InfernoDamageStage) {
   const emitter = (source.particles as Record<string, Record<string, string>[]>)[
     effect.ParticleEmitter
   ][0];
-  return {
+  profile = {
     export: emitter.ParticleExportName,
     startZ: Number(emitter.StartZ),
     fadeIn: Number(emitter.FadeInTime) / 1000,
@@ -19,6 +32,8 @@ export function infernoBeamProfile(level: number, stage: InfernoDamageStage) {
     volume: Number(effect.Volume) / 100,
     pitch: Number(effect.MinPitch) / 100,
   };
+  beamProfiles.set(key, profile);
+  return profile;
 }
 
 /** Linear source-duration acquisition envelope; native easing is not yet verified. */
@@ -51,5 +66,5 @@ export function infernoBeamPoses(
     (dx / length) * 1.2,
     from.y,
   ];
-  return nativeScenePoses(infernoGraph(), profile.export, seconds, {}, root);
+  return nativeScenePosesTransformed(infernoGraph(), profile.export, seconds, root);
 }

@@ -477,7 +477,20 @@ const SHORTFALL_RETURN_PANELS = new Set<NonNullable<Panel>>([
   'crafting',
   'merge-confirm',
 ]);
-const n = (v: number) => Math.floor(v).toLocaleString('en-US');
+function n(v: number) {
+  const f = Math.floor(v);
+  if (!Number.isFinite(f) || f <= -1e15 || f >= 1e15 || Object.is(f, -0))
+    return f.toLocaleString('en-US');
+  if (f >= 0 && f < 1000) return String(f);
+  const neg = f < 0;
+  const s = String(neg ? -f : f);
+  const len = s.length;
+  if (len <= 3) return neg ? `-${s}` : s;
+  const head = len % 3 || 3;
+  let out = neg ? '-' + s.slice(0, head) : s.slice(0, head);
+  for (let i = head; i < len; i += 3) out += ',' + s.slice(i, i + 3);
+  return out;
+}
 /** A guide step's words: the client's <cRRGGBB>…</c> colours as spans, everything else text. */
 const guideMarkup = (text: string) =>
   html(text)
@@ -498,7 +511,8 @@ const practiceArmyLine = (drill: PracticeLevel) => {
 /** Siege machines in a stored army: they use the siege reserve, not troop housing. */
 const presetSiege = (army: Record<string, number>) =>
   Object.entries(army).reduce((sum, [k, count]) => sum + (isSiege(k as TroopKind) ? count : 0), 0);
-const damageNumber = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+const DAMAGE_NUMBER_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+const damageNumber = (v: number) => DAMAGE_NUMBER_FORMAT.format(v);
 /** One glyph per achievement action. */
 const ACHIEVEMENT_ICONS: Record<string, string> = {
   upgrade: 'Hammer',
@@ -1092,15 +1106,53 @@ type TrayButtonRef = {
   nameEl: HTMLElement | null;
   healthBar: HTMLElement | null;
   healthFill: HTMLElement | null;
+  lastCount?: number;
+  lastLevel?: number;
+  lastSiegeBlocked?: boolean;
+  lastSelected?: boolean;
+  lastCanSelect?: boolean;
+};
+type HeroCardRef = {
+  el: HTMLElement;
+  kind?: HeroKind;
+  badge: HTMLElement | null;
+  nameEl: HTMLElement | null;
+  levelEl: HTMLElement | null;
+  healthEl: HTMLElement | null;
+  fillEl: HTMLElement | null;
+  lastState?: string;
+  lastIntent?: string;
+  lastSelected?: boolean;
+  lastTome?: boolean;
+  lastVial?: boolean;
+  lastEnabled?: boolean;
+  lastHotkey?: boolean;
+  lastLabel?: string;
+  lastLevel?: number;
+  lastHealth?: number;
+  lastWidth?: string;
+  lastPhoenix?: boolean;
+  lastReason?: string;
+  lastAccessible?: string;
+};
+type LiveLootRowRef = {
+  el: HTMLElement;
+  remaining: HTMLElement | null;
+  keep: HTMLElement | null;
+  lastRemaining?: number;
+  lastKeep?: number;
+  lastTaken?: number;
+  lastLost?: number;
 };
 type LiveBattleRefs = {
   clockNote: HTMLElement | null;
   ladder: HTMLElement | null;
   overflow: HTMLElement | null;
-  lootRows: Map<
-    string,
-    { el: HTMLElement; remaining: HTMLElement | null; keep: HTMLElement | null }
-  >;
+  lootRows: Map<string, LiveLootRowRef>;
+  lastClockNote?: string;
+  lastLadderDelta?: number;
+  lastOverflowHide?: boolean;
+  lastOverflowLost?: boolean;
 };
 type LiveRefs = {
   buildingListRows: { button: HTMLButtonElement; status: HTMLElement }[];
@@ -1110,8 +1162,8 @@ type LiveRefs = {
   heroGems: HTMLElement[];
   petTimers: HTMLElement[];
   petGems: HTMLElement[];
-  nativeHeroCards: HTMLElement[];
-  legacyHeroCard: HTMLElement | null;
+  nativeHeroCards: HeroCardRef[];
+  legacyHeroCard: HeroCardRef | null;
   trayButtons: TrayButtonRef[];
   deployLabel: HTMLElement | null;
   liveBattle: LiveBattleRefs | null;
@@ -7307,12 +7359,30 @@ export class HUD {
     if (!live) return;
     const view = battleLiveView(this.model);
     if (!view) return;
-    setText(live.clockNote, this.liveClockNote(view));
-    if (view.ladderDelta !== undefined)
+    const clockNote = this.liveClockNote(view);
+    if (live.lastClockNote !== clockNote) {
+      live.lastClockNote = clockNote;
+      setText(live.clockNote, clockNote);
+    }
+    if (view.ladderDelta !== undefined && live.lastLadderDelta !== view.ladderDelta) {
+      live.lastLadderDelta = view.ladderDelta;
       setText(live.ladder, `If ended now: ${this.signedTrophies(view.ladderDelta)} trophies`);
-    for (const row of view.loot) {
+    }
+    for (let i = 0; i < view.loot.length; i++) {
+      const row = view.loot[i];
       const ref = live.lootRows.get(row.kind);
       if (!ref) continue;
+      if (
+        ref.lastRemaining === row.remaining &&
+        ref.lastKeep === row.keep &&
+        ref.lastTaken === row.taken &&
+        ref.lastLost === row.lost
+      )
+        continue;
+      ref.lastRemaining = row.remaining;
+      ref.lastKeep = row.keep;
+      ref.lastTaken = row.taken;
+      ref.lastLost = row.lost;
       setText(ref.remaining, n(row.remaining));
       setText(ref.keep, n(row.keep));
       const taken = String(row.taken);
@@ -7327,10 +7397,23 @@ export class HUD {
     const note = live.overflow;
     if (note) {
       const b = this.model.battle!;
-      const limited = view.loot.some((r) => (b.lootRoom?.[r.kind] ?? r.total) < r.total);
+      let limited = false;
+      for (let i = 0; i < view.loot.length; i++) {
+        const r = view.loot[i];
+        if ((b.lootRoom?.[r.kind] ?? r.total) < r.total) {
+          limited = true;
+          break;
+        }
+      }
       const hide = !limited && !view.lost;
-      if (note.hidden !== hide) note.hidden = hide;
-      setText(note, view.lost ? 'Excess loot lost · keep shown' : 'Storage limited · keep capped');
+      if (live.lastOverflowHide !== hide) {
+        live.lastOverflowHide = hide;
+        if (note.hidden !== hide) note.hidden = hide;
+      }
+      if (live.lastOverflowLost !== view.lost) {
+        live.lastOverflowLost = view.lost;
+        setText(note, view.lost ? 'Excess loot lost · keep shown' : 'Storage limited · keep capped');
+      }
     }
   }
   // ----------------------------------------------------------------- drawer
@@ -7561,12 +7644,13 @@ export class HUD {
   }
   /** Keep the actual card mounted; never change a held card into a different action. */
   private patchBattleHeroCard(
-    card: HTMLElement,
+    ref: HeroCardRef,
     view:
       | NonNullable<ReturnType<typeof battleHeroView>>
       | NonNullable<ReturnType<typeof battleLegacyHeroView>>,
     hotkey: boolean,
   ) {
+    const card = ref.el;
     if (
       this.pressedActions.size &&
       (card.dataset.heroIntent !== view.intent || card.dataset.heroState !== view.state)
@@ -7574,42 +7658,105 @@ export class HUD {
       this.renderPending = true;
       return;
     }
+    const tome = !!view.tome;
+    const health = Math.round(view.fraction * 100);
+    const width = pct(view.fraction * 100);
+    if (
+      ref.lastState === view.state &&
+      ref.lastIntent === view.intent &&
+      ref.lastSelected === view.selected &&
+      ref.lastTome === tome &&
+      ref.lastVial === view.vialActive &&
+      ref.lastEnabled === view.enabled &&
+      ref.lastHotkey === hotkey &&
+      ref.lastLabel === view.label &&
+      ref.lastLevel === view.level &&
+      ref.lastHealth === health &&
+      ref.lastWidth === width &&
+      ref.lastPhoenix === view.phoenix &&
+      ref.lastReason === view.reason &&
+      ref.lastAccessible === view.accessibleLabel
+    )
+      return;
     const attr = (el: Element | null, key: string, value: string) => {
       if (el && el.getAttribute(key) !== value) el.setAttribute(key, value);
     };
-    card.dataset.heroState = view.state;
-    card.dataset.cardState = view.state;
-    card.dataset.heroIntent = view.intent;
-    card.classList.toggle('selected', view.selected);
-    card.classList.toggle('tome-active', !!view.tome);
-    card.classList.toggle('vial-active', view.vialActive);
-    (card as HTMLButtonElement).disabled = !view.enabled;
-    attr(card, 'aria-pressed', String(view.selected));
-    attr(card, 'aria-label', `${view.name}, ${view.accessibleLabel}`);
-    attr(
-      card,
-      'aria-description',
-      `Level ${view.level} · ${view.reason} · ${view.phoenix ? 'Phoenix revival' : 'Health'} ${Math.round(view.fraction * 100)}%`,
-    );
-    if (hotkey) attr(card, 'aria-keyshortcuts', 'H');
-    else card.removeAttribute('aria-keyshortcuts');
-    const badge = card.querySelector<HTMLElement>('.troop-key');
-    if (badge) badge.hidden = !hotkey;
-    setText(card.querySelector('.troop-name'), view.label);
-    setText(card.querySelector('.troop-level'), `★ ${view.level}`);
-    const health = card.querySelector('.hero-health');
-    attr(health, 'aria-valuenow', String(Math.round(view.fraction * 100)));
-    attr(
-      health,
-      'aria-label',
-      `${view.name} ${view.phoenix ? 'Phoenix revival remaining' : 'health'}`,
-    );
-    const fill = health?.querySelector<HTMLElement>('i');
-    if (fill) {
-      const width = pct(view.fraction * 100);
-      if (fill.style.width !== width) fill.style.width = width;
-      const color = view.phoenix ? '#fff2bf' : '';
-      if (!!fill.style.background !== view.phoenix) fill.style.background = color;
+    if (ref.lastState !== view.state) {
+      card.dataset.heroState = view.state;
+      card.dataset.cardState = view.state;
+      ref.lastState = view.state;
+    }
+    if (ref.lastIntent !== view.intent) {
+      card.dataset.heroIntent = view.intent;
+      ref.lastIntent = view.intent;
+    }
+    if (ref.lastSelected !== view.selected) {
+      card.classList.toggle('selected', view.selected);
+      attr(card, 'aria-pressed', String(view.selected));
+      ref.lastSelected = view.selected;
+    }
+    if (ref.lastTome !== tome) {
+      card.classList.toggle('tome-active', tome);
+      ref.lastTome = tome;
+    }
+    if (ref.lastVial !== view.vialActive) {
+      card.classList.toggle('vial-active', view.vialActive);
+      ref.lastVial = view.vialActive;
+    }
+    if (ref.lastEnabled !== view.enabled) {
+      (card as HTMLButtonElement).disabled = !view.enabled;
+      ref.lastEnabled = view.enabled;
+    }
+    if (ref.lastAccessible !== view.accessibleLabel) {
+      attr(card, 'aria-label', `${view.name}, ${view.accessibleLabel}`);
+      ref.lastAccessible = view.accessibleLabel;
+    }
+    if (
+      ref.lastLevel !== view.level ||
+      ref.lastReason !== view.reason ||
+      ref.lastPhoenix !== view.phoenix ||
+      ref.lastHealth !== health
+    ) {
+      attr(
+        card,
+        'aria-description',
+        `Level ${view.level} · ${view.reason} · ${view.phoenix ? 'Phoenix revival' : 'Health'} ${health}%`,
+      );
+      ref.lastReason = view.reason;
+    }
+    if (ref.lastHotkey !== hotkey) {
+      if (hotkey) attr(card, 'aria-keyshortcuts', 'H');
+      else if (card.hasAttribute('aria-keyshortcuts')) card.removeAttribute('aria-keyshortcuts');
+      if (ref.badge) ref.badge.hidden = !hotkey;
+      ref.lastHotkey = hotkey;
+    }
+    if (ref.lastLabel !== view.label) {
+      setText(ref.nameEl, view.label);
+      ref.lastLabel = view.label;
+    }
+    if (ref.lastLevel !== view.level) {
+      setText(ref.levelEl, `★ ${view.level}`);
+      ref.lastLevel = view.level;
+    }
+    if (ref.lastHealth !== health) {
+      attr(ref.healthEl, 'aria-valuenow', String(health));
+      ref.lastHealth = health;
+    }
+    if (ref.lastPhoenix !== view.phoenix) {
+      attr(
+        ref.healthEl,
+        'aria-label',
+        `${view.name} ${view.phoenix ? 'Phoenix revival remaining' : 'health'}`,
+      );
+      if (ref.fillEl) {
+        const color = view.phoenix ? '#fff2bf' : '';
+        if (!!ref.fillEl.style.background !== view.phoenix) ref.fillEl.style.background = color;
+      }
+      ref.lastPhoenix = view.phoenix;
+    }
+    if (ref.lastWidth !== width) {
+      if (ref.fillEl && ref.fillEl.style.width !== width) ref.fillEl.style.width = width;
+      ref.lastWidth = width;
     }
   }
   /** Home village tray: the saved lineup with levels; opens the Hero Hall. */
@@ -12143,10 +12290,7 @@ export class HUD {
     const liveTop = this.hudEl.querySelector<HTMLElement>('.battle-live-top');
     let liveBattle: LiveBattleRefs | null = null;
     if (liveTop) {
-      const lootRows = new Map<
-        string,
-        { el: HTMLElement; remaining: HTMLElement | null; keep: HTMLElement | null }
-      >();
+      const lootRows = new Map<string, LiveLootRowRef>();
       for (const kind of ['gold', 'elixir', 'dark'] as const) {
         const el = liveTop.querySelector<HTMLElement>(`.loot-row.${kind}`);
         if (el)
@@ -12164,6 +12308,21 @@ export class HUD {
       };
     }
     const inBattle = !!this.model.battle;
+    const toHeroRef = (el: HTMLElement, withKind: boolean): HeroCardRef => {
+      const healthEl = el.querySelector<HTMLElement>('.hero-health');
+      return {
+        el,
+        kind: withKind
+          ? (el.dataset.action!.slice('hero-select:'.length) as HeroKind)
+          : undefined,
+        badge: el.querySelector<HTMLElement>('.troop-key'),
+        nameEl: el.querySelector<HTMLElement>('.troop-name'),
+        levelEl: el.querySelector<HTMLElement>('.troop-level'),
+        healthEl,
+        fillEl: healthEl?.querySelector<HTMLElement>('i') ?? null,
+      };
+    };
+    const legacyCardEl = inBattle ? one('.hero-card') : null;
     return {
       buildingListRows:
         this.panel === 'buildings'
@@ -12179,9 +12338,11 @@ export class HUD {
       petTimers: inBattle ? [] : all('[data-pet-timer]'),
       petGems: inBattle ? [] : all('[data-pet-gems]'),
       nativeHeroCards: inBattle
-        ? all('.deploy-tray .hero-card[data-action^="hero-select:"]')
+        ? all('.deploy-tray .hero-card[data-action^="hero-select:"]').map((el) =>
+            toHeroRef(el, true),
+          )
         : [],
-      legacyHeroCard: inBattle ? one('.hero-card') : null,
+      legacyHeroCard: legacyCardEl ? toHeroRef(legacyCardEl, false) : null,
       trayButtons: tray
         ? Array.from(
             tray.querySelectorAll<HTMLButtonElement>(
@@ -12391,15 +12552,16 @@ export class HUD {
     // Native battle cards: refresh state transitions, otherwise just the health bars.
     if (m.battle?.nativeHeroes?.length) {
       const hotkey = battleHeroHotkey(m);
-      for (const card of refs.nativeHeroCards) {
-        if (!card.isConnected) continue;
-        const kind = card.dataset.action!.slice('hero-select:'.length) as HeroKind;
+      for (let i = 0; i < refs.nativeHeroCards.length; i++) {
+        const ref = refs.nativeHeroCards[i];
+        if (!ref.el.isConnected) continue;
+        const kind = ref.kind!;
         const view = battleHeroView(m, kind);
-        if (view) this.patchBattleHeroCard(card, view, hotkey === kind);
+        if (view) this.patchBattleHeroCard(ref, view, hotkey === kind);
       }
     }
     const heroCard = refs.legacyHeroCard;
-    if (heroCard?.isConnected && m.battle?.hero && !m.battle.nativeHeroes?.length) {
+    if (heroCard?.el.isConnected && m.battle?.hero && !m.battle.nativeHeroes?.length) {
       const view = battleLegacyHeroView(m);
       if (view) this.patchBattleHeroCard(heroCard, view, view.enabled);
     }
@@ -12487,10 +12649,23 @@ export class HUD {
         const spell = troop ? null : (action.slice('spell:'.length) as SpellKind);
         const view = troop ? battleTroopView(m, troop) : battleSpellView(m, spell!);
         const count = view.count,
-          name = troop ? TROOPS[troop].name : SPELLS[spell!].name;
-        const siegeBlocked = !!troop && this.siegeUnavailable(troop),
+          siegeBlocked = !!troop && this.siegeUnavailable(troop),
           unavailable = !view.canSelect,
           selected = view.selected;
+        if (
+          ref.lastCount === count &&
+          ref.lastLevel === view.level &&
+          ref.lastSiegeBlocked === siegeBlocked &&
+          ref.lastSelected === selected &&
+          ref.lastCanSelect === view.canSelect
+        )
+          continue;
+        ref.lastCount = count;
+        ref.lastLevel = view.level;
+        ref.lastSiegeBlocked = siegeBlocked;
+        ref.lastSelected = selected;
+        ref.lastCanSelect = view.canSelect;
+        const name = troop ? TROOPS[troop].name : SPELLS[spell!].name;
         setText(ref.levelEl, `★ ${view.level}`);
         const description = `Level ${view.level} · ${view.reason}`;
         if (el.getAttribute('aria-description') !== description)

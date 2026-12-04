@@ -13,6 +13,7 @@ import { nativeTintPixels } from './native-tint-pixels';
 import { runtimeBudget } from './runtime-budget';
 import {
   nativeMeshTexture,
+  isSharedPoses,
   nativeTriangles,
   type NativeMeshGraph,
   type NativeMeshPose,
@@ -54,6 +55,253 @@ export function nativePoseReady(
 // at most 16K texels per page; larger pages retain their existing upload path.
 const MAX_ADDITIVE_SOURCE_BYTES = 64 << 10;
 const additiveSources = new WeakSet<Phaser.Textures.TextureSource>();
+
+interface TextureGpuBaker {
+  contextToken: WebGLTexture | null;
+  program: WebGLProgram;
+  posLoc: number;
+  multLoc: WebGLUniformLocation | null;
+  addLoc: WebGLUniformLocation | null;
+  uvRectLoc: WebGLUniformLocation | null;
+  vbo: WebGLBuffer;
+  fbo: WebGLFramebuffer;
+  srcTex: WebGLTexture;
+  /** Straight-RGBA source sheet cache (up to 8 sheets): prevents texImage2D ping-ponging. */
+  srcCache: Map<HTMLImageElement, { tex: WebGLTexture; src: string }>;
+}
+const TEXTURE_BAKER_SRC_CACHE_LIMIT = 8;
+const textureBakers = new WeakMap<Phaser.Renderer.WebGL.WebGLRenderer, TextureGpuBaker | null>();
+
+const TEXTURE_BAKE_VERT = `
+attribute vec2 aPos;
+varying vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+// Matches nativeTintPixels(pixels, mult, add) bit-for-bit: straight RGB * mult + add, clamped
+// before premultiplying with exact integer rounding into bottom-up RGBA bytes.
+const TEXTURE_BAKE_FRAG = `
+precision highp float;
+uniform sampler2D uSrc;
+uniform vec3 uMult;
+uniform vec3 uAdd;
+uniform vec4 uUvRect;
+varying vec2 vUv;
+void main() {
+  vec4 s = texture2D(uSrc, uUvRect.xy + vUv * uUvRect.zw);
+  vec3 c = clamp(s.rgb * uMult + uAdd, 0.0, 1.0);
+  vec3 p = floor(c * s.a * 255.0 + 0.5) / 255.0;
+  gl_FragColor = vec4(p, s.a);
+}`;
+
+function getTextureBaker(renderer: Phaser.Renderer.WebGL.WebGLRenderer): TextureGpuBaker | null {
+  const gl = renderer.gl;
+  if (
+    !gl ||
+    gl.isContextLost() ||
+    typeof gl.createProgram !== 'function' ||
+    typeof gl.createFramebuffer !== 'function'
+  ) {
+    return null;
+  }
+  const contextToken = renderer.blankTexture?.webGLTexture ?? null;
+  const existing = textureBakers.get(renderer);
+  if (existing === null) return null;
+  if (existing !== undefined && existing.contextToken === contextToken) return existing;
+  const compile = (type: number, source: string) => {
+    const shader = gl.createShader(type);
+    if (!shader) return null;
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      gl.deleteShader(shader);
+      return null;
+    }
+    return shader;
+  };
+  const vs = compile(gl.VERTEX_SHADER, TEXTURE_BAKE_VERT);
+  const fs = compile(gl.FRAGMENT_SHADER, TEXTURE_BAKE_FRAG);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    textureBakers.set(renderer, null);
+    return null;
+  }
+  const program = gl.createProgram();
+  if (!program) {
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    textureBakers.set(renderer, null);
+    return null;
+  }
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    textureBakers.set(renderer, null);
+    return null;
+  }
+  const posLoc = gl.getAttribLocation(program, 'aPos');
+  const srcLoc = gl.getUniformLocation(program, 'uSrc');
+  const multLoc = gl.getUniformLocation(program, 'uMult');
+  const addLoc = gl.getUniformLocation(program, 'uAdd');
+  const uvRectLoc = gl.getUniformLocation(program, 'uUvRect');
+  const vbo = gl.createBuffer();
+  const fbo = gl.createFramebuffer();
+  const srcTex = gl.createTexture();
+  if (posLoc < 0 || !vbo || !fbo || !srcTex) {
+    gl.deleteProgram(program);
+    if (vbo) gl.deleteBuffer(vbo);
+    if (fbo) gl.deleteFramebuffer(fbo);
+    if (srcTex) gl.deleteTexture(srcTex);
+    textureBakers.set(renderer, null);
+    return null;
+  }
+  const prevVao = renderer.glWrapper.state.vao;
+  if (prevVao)
+    renderer.glWrapper.updateVAO({
+      vao: null as unknown as Phaser.Renderer.WebGL.Wrappers.WebGLVAOWrapper,
+    });
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, srcTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.useProgram(program);
+  if (srcLoc) gl.uniform1i(srcLoc, 0);
+  const bound0 = renderer.glTextureUnits.units[0];
+  if (bound0) gl.bindTexture(gl.TEXTURE_2D, bound0.webGLTexture);
+  renderer.glWrapper.state.vao = prevVao;
+  renderer.glWrapper.update(undefined, true);
+  const baker: TextureGpuBaker = {
+    contextToken,
+    program,
+    posLoc,
+    multLoc,
+    addLoc,
+    uvRectLoc,
+    vbo,
+    fbo,
+    srcTex,
+    srcCache: new Map(),
+  };
+  textureBakers.set(renderer, baker);
+  return baker;
+}
+
+/**
+ * Bakes straight source texels (optional crop + saturating color transform + premultiply with
+ * exact integer rounding) directly on the main WebGL context, avoiding synchronous GPU-process
+ * stalls from cross-context checkFramebufferStatus / readPixels.
+ */
+function bakeTintedOnGPU(
+  renderer: Phaser.Renderer.WebGL.WebGLRenderer,
+  target: Phaser.Renderer.WebGL.Wrappers.WebGLTextureWrapper,
+  source: HTMLImageElement | ImageBitmap,
+  mul0: number,
+  mul1: number,
+  mul2: number,
+  add0: number,
+  add1: number,
+  add2: number,
+  u0: number,
+  v0: number,
+  uw: number,
+  vh: number,
+): boolean {
+  const gl = renderer.gl;
+  if (!target.webGLTexture || gl.isContextLost()) return false;
+  const baker = getTextureBaker(renderer);
+  if (!baker) return false;
+  const prevVao = renderer.glWrapper.state.vao;
+  if (prevVao)
+    renderer.glWrapper.updateVAO({
+      vao: null as unknown as Phaser.Renderer.WebGL.Wrappers.WebGLVAOWrapper,
+    });
+
+  gl.activeTexture(gl.TEXTURE0);
+  if (source instanceof HTMLImageElement) {
+    const imgSrc = source.currentSrc || source.src;
+    let cached = baker.srcCache.get(source);
+    if (cached && cached.src === imgSrc) {
+      gl.bindTexture(gl.TEXTURE_2D, cached.tex);
+    } else {
+      let tex = cached?.tex;
+      if (!tex) {
+        if (baker.srcCache.size >= TEXTURE_BAKER_SRC_CACHE_LIMIT) {
+          const oldestKey = baker.srcCache.keys().next().value!;
+          const oldest = baker.srcCache.get(oldestKey)!;
+          baker.srcCache.delete(oldestKey);
+          tex = oldest.tex;
+        } else {
+          tex = gl.createTexture() ?? undefined;
+        }
+        if (!tex) {
+          tex = baker.srcTex;
+        } else {
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        }
+      }
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
+      if (tex !== baker.srcTex) baker.srcCache.set(source, { tex, src: imgSrc });
+    }
+  } else {
+    gl.bindTexture(gl.TEXTURE_2D, baker.srcTex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
+  }
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, baker.fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.webGLTexture, 0);
+  gl.viewport(0, 0, target.width, target.height);
+  gl.disable(gl.SCISSOR_TEST);
+  gl.disable(gl.BLEND);
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.STENCIL_TEST);
+  gl.disable(gl.CULL_FACE);
+  gl.colorMask(true, true, true, true);
+
+  gl.useProgram(baker.program);
+  if (baker.multLoc) gl.uniform3f(baker.multLoc, mul0, mul1, mul2);
+  if (baker.addLoc) gl.uniform3f(baker.addLoc, add0, add1, add2);
+  if (baker.uvRectLoc) gl.uniform4f(baker.uvRectLoc, u0, v0, uw, vh);
+  gl.bindBuffer(gl.ARRAY_BUFFER, baker.vbo);
+  gl.enableVertexAttribArray(baker.posLoc);
+  gl.vertexAttribPointer(baker.posLoc, 2, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.disableVertexAttribArray(baker.posLoc);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+
+  if (target.isMipmap()) {
+    gl.bindTexture(gl.TEXTURE_2D, target.webGLTexture);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  }
+  const bound0 = renderer.glTextureUnits.units[0];
+  if (bound0) gl.bindTexture(gl.TEXTURE_2D, bound0.webGLTexture);
+  renderer.glWrapper.state.vao = prevVao;
+  renderer.glWrapper.update(undefined, true);
+  return true;
+}
+
 function prepareAdditiveTexture(scene: Phaser.Scene, key: string) {
   if (!scene.textures.exists(key)) return;
   const source = scene.textures.get(key).source[0];
@@ -287,13 +535,75 @@ function tintedTexture(
     add2;
   const bytes = TINT_ORDER.get(key);
   if (bytes !== undefined && scene.textures.exists(key)) {
-    // Refresh LRU order on hit.
-    TINT_ORDER.delete(key);
-    TINT_ORDER.set(key, bytes);
+    // Only refresh LRU order when approaching budget to avoid Map mutation churn on every hit.
+    if (tintedBytesTotal > runtimeBudget.tintedTextureBytes * 0.75) {
+      TINT_ORDER.delete(key);
+      TINT_ORDER.set(key, bytes);
+    }
     return { key, region };
   }
   if (!bake) return undefined;
   const started = performance.now();
+  const renderer = scene.game.renderer as Phaser.Renderer.WebGL.WebGLRenderer;
+  const gl = renderer?.gl;
+  const pageBytes = image.width * image.height * 4;
+  // Fast GPU bake on the main WebGL context: avoids cross-context checkFramebufferStatus /
+  // readPixels pipeline stalls and 2D canvas readback for both small pages and decoded crops.
+  if (pageBytes > 0 && gl && !gl.isContextLost() && getTextureBaker(renderer)) {
+    let bakeSource: HTMLImageElement | ImageBitmap | undefined;
+    let u0 = 0,
+      v0 = 0,
+      uw = 1,
+      vh = 1;
+    if (pageBytes <= PAGE_LIMIT) {
+      bakeSource = image;
+      u0 = region.x / image.width;
+      v0 = (image.height - region.y - region.height) / image.height;
+      uw = region.width / image.width;
+      vh = region.height / image.height;
+    } else {
+      bakeSource = regionCrop(original, image, region);
+      if (!bakeSource) return undefined;
+    }
+    const texture = renderer.createTexture2D(
+      0,
+      gl.LINEAR,
+      gl.LINEAR,
+      gl.CLAMP_TO_EDGE,
+      gl.CLAMP_TO_EDGE,
+      gl.RGBA,
+      undefined,
+      region.width,
+      region.height,
+      false,
+      false,
+      false,
+    );
+    if (bakeTintedOnGPU(renderer, texture, bakeSource, mul0, mul1, mul2, add0, add1, add2, u0, v0, uw, vh)) {
+      const srcRef = bakeSource;
+      const origCreate = texture.createResource;
+      texture.createResource = function (
+        this: Phaser.Renderer.WebGL.Wrappers.WebGLTextureWrapper,
+      ) {
+        origCreate.call(this);
+        if (!renderer.gl.isContextLost() && srcRef.width > 0 && srcRef.height > 0)
+          bakeTintedOnGPU(renderer, this, srcRef, mul0, mul1, mul2, add0, add1, add2, u0, v0, uw, vh);
+      };
+      tintTextures = scene.textures;
+      nativeSceneStats.bakes++;
+      if (!scene.textures.addGLTexture(key, texture)) {
+        renderer.deleteTexture(texture);
+        return undefined;
+      }
+      const size = region.width * region.height * 4;
+      TINT_ORDER.set(key, size);
+      tintedBytesTotal += size;
+      evictTints(key);
+      bakeSpent += performance.now() - started;
+      return { key, region };
+    }
+    renderer.deleteTexture(texture);
+  }
   const source = sourcePixels(original, image);
   // Keep large pages on the asynchronous crop path: uploading a whole page solely to read
   // one region is too expensive, even though the resulting CPU buffer would be small.
@@ -322,8 +632,6 @@ function tintedTexture(
     pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
   }
   const data = nativeTintPixels(pixels, [mul0, mul1, mul2], [add0, add1, add2]);
-  const renderer = scene.game.renderer as Phaser.Renderer.WebGL.WebGLRenderer;
-  const gl = renderer.gl;
   // Bytes already have premultiplied alpha and bottom-up rows. Preserve them on every upload,
   // including context restoration, instead of applying Phaser's default conversions again.
   const texture = renderer.createTexture2D(
@@ -392,6 +700,34 @@ function mergedTriangles(poses: readonly NativeScenePose[], start: number, end: 
   return cached;
 }
 
+interface CompiledRun {
+  key: string;
+  order: number;
+  length: number;
+  first: NativeMeshPose;
+  last: NativeMeshPose;
+  texture: string;
+  isTinted: boolean;
+  tint: number;
+  tint2: number;
+  mode: number;
+  blend: number;
+  alpha: number;
+  vertices: number[];
+  indices: number[];
+}
+interface CompiledPlan {
+  scene: Phaser.Scene;
+  prefix: string;
+  merge: boolean;
+  gpuSaturate: boolean;
+  additiveTint: boolean;
+  hasTinted: boolean;
+  runs: CompiledRun[];
+}
+/** Pre-compiled run plans for memoized shared pose lists (never populated for transient 1-frame lists). */
+const compiledPlans = new WeakMap<readonly NativeScenePose[], CompiledPlan>();
+
 // Per-leaf draw state of the poses being rendered, resolved before runs are formed.
 let sLeaf: boolean[] = [];
 let sTexture: string[] = [];
@@ -409,6 +745,7 @@ const byte = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 255);
 const rgb = (c: readonly number[]) => (byte(c[0]) << 16) | (byte(c[1]) << 8) | byte(c[2]);
 
 type NativeMesh = Phaser.GameObjects.Mesh2D & {
+  _alpha: number;
   tint: number;
   tint2: number;
   tintMode: number;
@@ -429,6 +766,8 @@ type NativeMesh = Phaser.GameObjects.Mesh2D & {
   nativeRunLength: number;
   /** Drawn with a GPU clamp while its texel bake waited for budget: re-render when it lands. */
   nativePending?: boolean;
+  /** True when `vertices` is shared via CompiledPlan and must not be mutated in place. */
+  nativeSharedVertices?: boolean;
 };
 /**
  * Parked meshes are interchangeable across views: one pool per scene bounds the hidden objects
@@ -450,9 +789,19 @@ export class NativeMeshView {
    */
   readonly runMeshes: (Phaser.GameObjects.Mesh2D | undefined)[] = [];
   private spare: NativeMesh[] = [];
-  private textureKeys: string[] = [];
+  /** Single-mesh shortcut: avoids Map.get hashing on 1-leaf particles and 1-run merged views. */
+  private singleKey?: string;
+  private singleMesh?: NativeMesh;
+  private textureKeys = new Map<number, string>();
   private stamp = 0;
   private renderer: Phaser.Renderer.WebGL.WebGLRenderer;
+  private additiveBlend: number;
+  private lastPoses?: readonly NativeScenePose[];
+  private lastMerge = false;
+  private lastGpuSaturate = false;
+  readonly lastRunMeshes: NativeMesh[] = [];
+  private lastRunOrders: number[] = [];
+  private lastRunAlphas: number[] = [];
   /**
    * Scene-attached additive leaves draw through the additive tint mode in the normal blend state
    * (exact on the opaque backbuffer). Detached leaves compose into transparent buffers, whose
@@ -482,10 +831,23 @@ export class NativeMeshView {
   ) {
     this.renderer = scene.game.renderer as Phaser.Renderer.WebGL.WebGLRenderer;
     this.additiveTint = configureNativeTriangleRendering(this.renderer) && !detached;
+    this.additiveBlend = nativeBlendMode(this.renderer, 8);
     this.triangleBatcher = nativeQuadTriangleBatcher(this.renderer);
   }
   private baseTexture(id: number) {
-    return (this.textureKeys[id] ??= nativeMeshTexture(this.prefix, id));
+    let key = this.textureKeys.get(id);
+    if (key === undefined) {
+      key = nativeMeshTexture(this.prefix, id);
+      this.textureKeys.set(id, key);
+    }
+    return key;
+  }
+  matchesFastPath(poses: readonly NativeScenePose[]) {
+    return (
+      poses === this.lastPoses &&
+      this.mergeLeaves === this.lastMerge &&
+      this.gpuSaturate === this.lastGpuSaturate
+    );
   }
   render(
     poses: readonly NativeScenePose[],
@@ -500,9 +862,177 @@ export class NativeMeshView {
      */
     assignDepth = true,
   ) {
+    // Fast path for immutable shared pose lists unchanged since the previous render:
+    // skip Pass 1 state resolution, run merging, map lookups and stale-mesh scans.
+    const merge = this.mergeLeaves;
+    if (
+      poses === this.lastPoses &&
+      merge === this.lastMerge &&
+      this.gpuSaturate === this.lastGpuSaturate
+    ) {
+      const runs = this.lastRunMeshes;
+      const orders = this.lastRunOrders;
+      const alphas = this.lastRunAlphas;
+      for (let i = 0; i < runs.length; i++) {
+        const mesh = runs[i];
+        if (mesh.tint !== mesh.nativeTint) mesh.tint = mesh.nativeTint;
+        if (mesh.tint2 !== mesh.nativeTint2) mesh.tint2 = mesh.nativeTint2;
+        if (mesh.tintMode !== mesh.nativeTintMode) mesh.tintMode = mesh.nativeTintMode;
+        if (mesh.blendMode !== mesh.nativeBlend) mesh.setBlendMode(mesh.nativeBlend);
+        mesh.x = x;
+        mesh.y = y;
+        if (assignDepth) {
+          const wantDepth = depth + orders[i] * PART_DEPTH_STEP;
+          if (mesh.depth !== wantDepth) mesh.setDepth(wantDepth);
+        }
+        const wantAlpha = alpha * alphas[i];
+        if (mesh._alpha !== wantAlpha) {
+          if (wantAlpha > 0 && wantAlpha <= 1 && mesh._alpha > 0) mesh._alpha = wantAlpha;
+          else mesh.setAlpha(wantAlpha);
+        }
+        if (!mesh.visible) mesh.setVisible(true);
+      }
+      return;
+    }
     // Group poses are skipped: NativeSceneView passes its full list and composites groups itself.
     const stamp = ++this.stamp;
     const n = poses.length;
+    // Shared/looping pose lists hit a pre-compiled run plan: skips Pass 1 state resolution,
+    // run merging, mergedTriangles key building, and affine vertex transforms across all
+    // instances and subsequent animation cycles. Transient 1-frame pose lists bypass WeakMap
+    // lookups/insertions completely to avoid ephemeron GC pressure.
+    const shared = isSharedPoses(poses);
+    const cachedPlan = shared ? compiledPlans.get(poses) : undefined;
+    if (
+      cachedPlan &&
+      cachedPlan.scene === this.scene &&
+      cachedPlan.prefix === this.prefix &&
+      cachedPlan.merge === merge &&
+      cachedPlan.gpuSaturate === this.gpuSaturate &&
+      cachedPlan.additiveTint === this.additiveTint
+    ) {
+      let valid = true;
+      const runs = cachedPlan.runs;
+      if (cachedPlan.hasTinted) {
+        const textures = this.scene.textures;
+        for (let i = 0; i < runs.length; i++)
+          if (runs[i].isTinted && !textures.exists(runs[i].texture)) {
+            valid = false;
+            break;
+          }
+      }
+      if (valid) {
+        const runMeshes = this.runMeshes;
+        if (!assignDepth) {
+          runMeshes.length = n;
+          for (let i = 0; i < n; i++) runMeshes[i] = undefined;
+        }
+        const lastRunMeshes = this.lastRunMeshes;
+        const lastRunOrders = this.lastRunOrders;
+        const lastRunAlphas = this.lastRunAlphas;
+        lastRunMeshes.length = 0;
+        lastRunOrders.length = 0;
+        lastRunAlphas.length = 0;
+        const runCount = runs.length;
+        for (let r = 0; r < runCount; r++) {
+          const run = runs[r];
+          const wantAlpha = alpha * run.alpha;
+          const wantDepth = depth + run.order * PART_DEPTH_STEP;
+          let mesh =
+            this.singleKey === run.key
+              ? this.singleMesh
+              : (this.meshes.get(run.key) as NativeMesh | undefined);
+          if (!mesh) {
+            const recycled = this.takeSpare();
+            if (recycled) {
+              mesh = recycled;
+              mesh.vertices = run.vertices;
+              mesh.indices = run.indices;
+              mesh.nativeSharedVertices = true;
+              mesh.setTexture(run.texture);
+              retainTint(run.texture);
+              this.meshes.set(run.key, mesh);
+            } else {
+              mesh = new Phaser.GameObjects.Mesh2D(
+                this.scene,
+                x,
+                y,
+                run.texture,
+                run.vertices,
+                run.indices,
+                true,
+              ) as NativeMesh;
+              mesh.nativeSharedVertices = true;
+              mesh.setOrigin(0, 0).setRenderAsTriangles(true);
+              if (this.triangleBatcher)
+                Object.assign(mesh.customRenderNodes, {
+                  BatchHandlerTriangles: this.triangleBatcher,
+                });
+              if (!this.detached) this.scene.add.existing(mesh);
+              this.meshes.set(run.key, mesh);
+              retainTint(run.texture);
+            }
+          } else {
+            if (mesh.vertices !== run.vertices) {
+              mesh.vertices = run.vertices;
+              mesh.nativeSharedVertices = true;
+            }
+            if (mesh.indices !== run.indices) mesh.indices = run.indices;
+            if (mesh.texture.key !== run.texture) {
+              releaseTint(mesh.texture.key);
+              retainTint(run.texture);
+              mesh.setTexture(run.texture);
+            }
+          }
+          if (!assignDepth) runMeshes[run.order] = mesh;
+          mesh.nativeStamp = stamp;
+          mesh.nativePose = run.first;
+          mesh.nativeRunLast = run.last;
+          mesh.nativeRunLength = run.length;
+          mesh.nativePending = false;
+          mesh.nativeTint = run.tint;
+          mesh.nativeTint2 = run.tint2;
+          mesh.nativeTintMode = run.mode;
+          mesh.nativeBlend = run.blend;
+          if (mesh.tint !== run.tint) mesh.tint = run.tint;
+          if (mesh.tint2 !== run.tint2) mesh.tint2 = run.tint2;
+          if (mesh.tintMode !== run.mode) mesh.tintMode = run.mode;
+          if (mesh.blendMode !== run.blend) mesh.setBlendMode(run.blend);
+          if (run.mode === NATIVE_ADDITIVE_TINT_MODE)
+            mesh.nativeAdditiveBlend = this.additiveBlend;
+          mesh.x = x;
+          mesh.y = y;
+          if (assignDepth && mesh.depth !== wantDepth) mesh.setDepth(wantDepth);
+          if (mesh._alpha !== wantAlpha) {
+            if (wantAlpha > 0 && wantAlpha <= 1 && mesh._alpha > 0) mesh._alpha = wantAlpha;
+            else mesh.setAlpha(wantAlpha);
+          }
+          if (!mesh.visible) mesh.setVisible(true);
+          lastRunMeshes.push(mesh);
+          lastRunOrders.push(run.order);
+          lastRunAlphas.push(run.alpha);
+        }
+        if (runCount !== this.meshes.size)
+          for (const [key, mesh] of this.meshes)
+            if ((mesh as NativeMesh).nativeStamp !== stamp) {
+              releaseTint(mesh.texture.key);
+              this.meshes.delete(key);
+              this.park(mesh as NativeMesh);
+            }
+        if (runCount === 1) {
+          this.singleKey = runs[0].key;
+          this.singleMesh = lastRunMeshes[0];
+        } else {
+          this.singleKey = undefined;
+          this.singleMesh = undefined;
+        }
+        this.lastPoses = poses;
+        this.lastMerge = merge;
+        this.lastGpuSaturate = this.gpuSaturate;
+        return;
+      }
+    }
+    const recordPlan = shared;
     if (sLeaf.length < n) {
       sLeaf = new Array(n);
       sTexture = new Array(n);
@@ -515,6 +1045,7 @@ export class NativeMeshView {
       sPending = new Array(n);
     }
     // Pass 1: each leaf's draw state (texture, tint, mode, blend, alpha).
+    let hadPending = false;
     for (let order = 0; order < n; order++) {
       const pose = poses[order];
       if ('group' in pose) {
@@ -572,6 +1103,7 @@ export class NativeMeshView {
             region = baked.region;
           } else {
             pending = true;
+            hadPending = true;
             tint = rgb(m);
             tint2 = rgb(a);
             if (!additive) mode = NATIVE_COLOR_TINT_MODE;
@@ -585,21 +1117,31 @@ export class NativeMeshView {
       sBlend[order] =
         pose.blend === 0 || additive
           ? Phaser.BlendModes.NORMAL
-          : nativeBlendMode(this.renderer, pose.blend);
+          : pose.blend === 8
+            ? this.additiveBlend
+            : nativeBlendMode(this.renderer, pose.blend);
       sAlpha[order] = m[3];
       sRegion[order] = region;
       sPending[order] = pending;
     }
     // Pass 2: runs of consecutive leaves with one draw state, each drawn by one mesh under the
     // first leaf's key (every run is one leaf long unless leaves merge).
-    const merge = this.mergeLeaves;
     const runMeshes = this.runMeshes;
-    runMeshes.length = n;
+    if (!assignDepth) runMeshes.length = n;
+    const lastRunMeshes = this.lastRunMeshes;
+    const lastRunOrders = this.lastRunOrders;
+    const lastRunAlphas = this.lastRunAlphas;
+    lastRunMeshes.length = 0;
+    lastRunOrders.length = 0;
+    lastRunAlphas.length = 0;
+    const planRuns: CompiledRun[] | undefined = recordPlan && !hadPending ? [] : undefined;
+    let planHasTinted = false;
     let drawn = 0;
+    let firstDrawnKey: string | undefined;
     let order = 0;
     while (order < n) {
       if (!sLeaf[order]) {
-        runMeshes[order] = undefined;
+        if (!assignDepth) runMeshes[order] = undefined;
         order++;
         continue;
       }
@@ -628,9 +1170,13 @@ export class NativeMeshView {
       const wantAlpha = alpha * sAlpha[order];
       const wantDepth = depth + order * PART_DEPTH_STEP;
       drawn++;
-      for (let i = order + 1; i < end; i++) runMeshes[i] = undefined;
-      let mesh = this.meshes.get(first.key) as NativeMesh | undefined;
-      runMeshes[order] = mesh;
+      if (drawn === 1) firstDrawnKey = first.key;
+      if (!assignDepth) for (let i = order + 1; i < end; i++) runMeshes[i] = undefined;
+      let mesh =
+        this.singleKey === first.key
+          ? this.singleMesh
+          : (this.meshes.get(first.key) as NativeMesh | undefined);
+      if (!assignDepth) runMeshes[order] = mesh;
       if (
         mesh &&
         mesh.nativePose === first &&
@@ -652,10 +1198,38 @@ export class NativeMeshView {
         if (mesh.tint2 !== mesh.nativeTint2) mesh.tint2 = mesh.nativeTint2;
         if (mesh.tintMode !== mesh.nativeTintMode) mesh.tintMode = mesh.nativeTintMode;
         if (mesh.blendMode !== mesh.nativeBlend) mesh.setBlendMode(mesh.nativeBlend);
-        if (mesh.x !== x || mesh.y !== y) mesh.setPosition(x, y);
+        mesh.x = x;
+        mesh.y = y;
         if (assignDepth && mesh.depth !== wantDepth) mesh.setDepth(wantDepth);
-        if (mesh.alpha !== wantAlpha) mesh.setAlpha(wantAlpha);
+        if (mesh._alpha !== wantAlpha) {
+          if (wantAlpha > 0 && wantAlpha <= 1 && mesh._alpha > 0) mesh._alpha = wantAlpha;
+          else mesh.setAlpha(wantAlpha);
+        }
         if (!mesh.visible) mesh.setVisible(true);
+        if (planRuns) {
+          mesh.nativeSharedVertices = true;
+          const tinted = isTinted(texture);
+          if (tinted) planHasTinted = true;
+          planRuns.push({
+            key: first.key,
+            order,
+            length,
+            first,
+            last,
+            texture,
+            isTinted: tinted,
+            tint,
+            tint2,
+            mode,
+            blend: wantBlend,
+            alpha: sAlpha[order],
+            vertices: mesh.vertices as number[],
+            indices: mesh.indices as number[],
+          });
+        }
+        lastRunMeshes.push(mesh);
+        lastRunOrders.push(order);
+        lastRunAlphas.push(sAlpha[order]);
         order = end;
         continue;
       }
@@ -666,7 +1240,7 @@ export class NativeMeshView {
       const recycled = mesh ? undefined : this.takeSpare();
       const holder = mesh ?? recycled;
       let vertices: number[];
-      if (!holder) {
+      if (!holder || planRuns || holder.nativeSharedVertices) {
         vertices = new Array<number>(total);
       } else {
         vertices = holder.vertices as number[];
@@ -715,7 +1289,7 @@ export class NativeMeshView {
       const indices = length === 1 ? nativeTriangles(vertices) : mergedTriangles(poses, order, end);
       if (recycled) {
         mesh = recycled;
-        runMeshes[order] = mesh;
+        if (!assignDepth) runMeshes[order] = mesh;
         if (mesh.vertices !== vertices) mesh.vertices = vertices;
         if (mesh.indices !== indices) mesh.indices = indices;
         // Always rebind: a parked mesh may hold a baked page evicted while it sat idle.
@@ -737,7 +1311,7 @@ export class NativeMeshView {
           Object.assign(mesh.customRenderNodes, { BatchHandlerTriangles: this.triangleBatcher });
         if (!this.detached) this.scene.add.existing(mesh);
         this.meshes.set(first.key, mesh);
-        runMeshes[order] = mesh;
+        if (!assignDepth) runMeshes[order] = mesh;
         retainTint(texture);
       } else {
         if (mesh.vertices !== vertices) mesh.vertices = vertices;
@@ -753,21 +1327,60 @@ export class NativeMeshView {
       mesh.nativeRunLast = last;
       mesh.nativeRunLength = length;
       mesh.nativePending = pending;
+      mesh.nativeSharedVertices = !!planRuns;
       mesh.nativeTint = tint;
       mesh.nativeTint2 = tint2;
       mesh.nativeTintMode = mode;
       if (mesh.tint !== tint) mesh.tint = tint;
       if (mesh.tint2 !== tint2) mesh.tint2 = tint2;
       if (mesh.tintMode !== mode) mesh.tintMode = mode;
-      if (mesh.x !== x || mesh.y !== y) mesh.setPosition(x, y);
+      mesh.x = x;
+      mesh.y = y;
       if (assignDepth && mesh.depth !== wantDepth) mesh.setDepth(wantDepth);
-      if (mesh.alpha !== wantAlpha) mesh.setAlpha(wantAlpha);
+      if (mesh._alpha !== wantAlpha) {
+        if (wantAlpha > 0 && wantAlpha <= 1 && mesh._alpha > 0) mesh._alpha = wantAlpha;
+        else mesh.setAlpha(wantAlpha);
+      }
       if (mesh.blendMode !== wantBlend) mesh.setBlendMode(wantBlend);
       mesh.nativeBlend = wantBlend;
       if (mode === NATIVE_ADDITIVE_TINT_MODE)
-        mesh.nativeAdditiveBlend = nativeBlendMode(this.renderer, 8);
+        mesh.nativeAdditiveBlend = this.additiveBlend;
       if (!mesh.visible) mesh.setVisible(true);
+      if (planRuns) {
+        const tinted = isTinted(texture);
+        if (tinted) planHasTinted = true;
+        planRuns.push({
+          key: first.key,
+          order,
+          length,
+          first,
+          last,
+          texture,
+          isTinted: tinted,
+          tint,
+          tint2,
+          mode,
+          blend: wantBlend,
+          alpha: sAlpha[order],
+          vertices,
+          indices,
+        });
+      }
+      lastRunMeshes.push(mesh);
+      lastRunOrders.push(order);
+      lastRunAlphas.push(sAlpha[order]);
       order = end;
+    }
+    if (planRuns) {
+      compiledPlans.set(poses, {
+        scene: this.scene,
+        prefix: this.prefix,
+        merge,
+        gpuSaturate: this.gpuSaturate,
+        additiveTint: this.additiveTint,
+        hasTinted: planHasTinted,
+        runs: planRuns,
+      });
     }
     if (drawn !== this.meshes.size)
       for (const [key, mesh] of this.meshes)
@@ -776,6 +1389,16 @@ export class NativeMeshView {
           this.meshes.delete(key);
           this.park(mesh as NativeMesh);
         }
+    if (drawn === 1 && firstDrawnKey !== undefined) {
+      this.singleKey = firstDrawnKey;
+      this.singleMesh = lastRunMeshes[0];
+    } else {
+      this.singleKey = undefined;
+      this.singleMesh = undefined;
+    }
+    this.lastPoses = hadPending ? undefined : poses;
+    this.lastMerge = merge;
+    this.lastGpuSaturate = this.gpuSaturate;
   }
   /** Hidden spares stay on the display list (no splice) until a new leaf key needs one. */
   private park(mesh: NativeMesh) {
@@ -812,6 +1435,12 @@ export class NativeMeshView {
    * of any art takes the parked meshes back. Group content views (detached) still destroy.
    */
   retire() {
+    this.singleKey = undefined;
+    this.singleMesh = undefined;
+    this.lastPoses = undefined;
+    this.lastRunMeshes.length = 0;
+    this.lastRunOrders.length = 0;
+    this.lastRunAlphas.length = 0;
     for (const mesh of this.meshes.values()) {
       releaseTint(mesh.texture.key);
       this.park(mesh as NativeMesh);
@@ -819,6 +1448,12 @@ export class NativeMeshView {
     this.meshes.clear();
   }
   clear() {
+    this.singleKey = undefined;
+    this.singleMesh = undefined;
+    this.lastPoses = undefined;
+    this.lastRunMeshes.length = 0;
+    this.lastRunOrders.length = 0;
+    this.lastRunAlphas.length = 0;
     for (const mesh of this.meshes.values()) {
       releaseTint(mesh.texture.key);
       mesh.destroy();

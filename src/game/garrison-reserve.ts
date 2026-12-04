@@ -103,13 +103,31 @@ export function releaseGarrisonTroop(
     at < 0
   )
     return null;
-  for (const troop of reserve.troops) {
+  const cx = castle.centerX,
+    cy = castle.centerY;
+  const triggerSq = GARRISON_TRIGGER_RADIUS * GARRISON_TRIGGER_RADIUS;
+  for (let ti = 0; ti < reserve.troops.length; ti++) {
+    const troop = reserve.troops[ti];
     if (!troop.count) continue;
+    const stats = garrisonStats(troop.kind, troop.level);
+    const airTargets = stats.airTargets;
+    const groundTargets = stats.groundTargets;
     let nearest: GarrisonTarget | undefined;
-    let nearestDistance = GARRISON_TRIGGER_RADIUS ** 2;
-    for (const target of targets) {
-      if (!garrisonCanTarget(target, troop, at)) continue;
-      const distance = (target.x - castle.centerX) ** 2 + (target.y - castle.centerY) ** 2;
+    let nearestDistance = triggerSq;
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i];
+      if (
+        target.hp <= 0 ||
+        target.ejected ||
+        (target.spawnedAt ?? 0) > at ||
+        !(target.flying ? airTargets : groundTargets)
+      )
+        continue;
+      const dx = target.x - cx;
+      if (dx > GARRISON_TRIGGER_RADIUS || dx < -GARRISON_TRIGGER_RADIUS) continue;
+      const dy = target.y - cy;
+      if (dy > GARRISON_TRIGGER_RADIUS || dy < -GARRISON_TRIGGER_RADIUS) continue;
+      const distance = dx * dx + dy * dy;
       if (
         distance < nearestDistance ||
         (nearest && distance === nearestDistance && target.id < nearest.id)

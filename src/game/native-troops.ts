@@ -73,6 +73,7 @@ import {
   attackerDefenderTarget,
   damageDefenders,
   hurtDefender,
+  hasAlertedDefenderInReach,
   hasDefenderCandidates,
   isGarrisonDefender,
   preferredResource,
@@ -90,7 +91,7 @@ import {
   type NativeDamageRamp,
 } from './native-damage-ramp';
 import { recordInfernoDragonTransition } from './inferno-dragon-transitions';
-import { friendlyCombatant, healingEligible, troopHealingEligible } from './friendly-unit';
+import { findUnitById, friendlyCombatant, healingEligible, troopHealingEligible } from './friendly-unit';
 import { healerContribution } from './healing';
 import {
   advanceHealerWindup,
@@ -334,14 +335,23 @@ export const nativeBehavior = (battle: Battle, kind: UnitKind) =>
 export const unitLevel = (battle: Battle, u: Pick<Unit, 'kind' | 'level'>) =>
   u.level ?? battle.troopLevels?.[u.kind as TroopKind] ?? 1;
 export function statsFor(battle: Battle, u: Pick<Unit, 'kind' | 'level' | 'id'>) {
-  if (battle.nativeHeroes && u.id !== undefined) {
-    const hero = battle.nativeHeroes.find((entry) => entry.unitId === u.id);
-    if (hero) {
-      const base = heroStatsFor(hero, battle.townhall ?? 18, !!battle.nativeHeroPassiveSpeedDamage);
-      return jellyHeroStats(battle, hero, base);
+  const heroes = battle.nativeHeroes;
+  if (heroes && u.id !== undefined && isHeroUnitKind(u.kind)) {
+    const uid = u.id;
+    for (let i = 0; i < heroes.length; i++) {
+      const hero = heroes[i];
+      if (hero.unitId === uid) {
+        const base = heroStatsFor(
+          hero,
+          battle.townhall ?? 18,
+          !!battle.nativeHeroPassiveSpeedDamage,
+        );
+        return jellyHeroStats(battle, hero, base);
+      }
     }
   }
-  return sneezyCombatStats(battle, u, nativeUnitStats(u.kind, unitLevel(battle, u)));
+  const base = nativeUnitStats(u.kind, unitLevel(battle, u));
+  return u.kind === 'sneezy' ? sneezyCombatStats(battle, u, base) : base;
 }
 
 function completeHeroAttack(battle: Battle, unit: Unit) {
@@ -477,7 +487,7 @@ export function spawnNativeUnit(
     native: initialNativeState(kind, s.level, owner),
   };
   // Units spawned by a Clone Spell copy inherit its expiry.
-  const source = owner === undefined ? undefined : battle.units.find((u) => u.id === owner);
+  const source = owner === undefined ? undefined : findUnitById(battle, owner);
   if (source?.native?.cloneUntil !== undefined) unit.native!.cloneUntil = source.native.cloneUntil;
   battle.units.push(unit);
   ctx.effect({ type: 'spawn', x: unit.x, y: unit.y });
@@ -489,31 +499,89 @@ function clampToMap(x: number, y: number, mapSize: BattleMapSize) {
     y: Math.max(0.5, Math.min(mapSize - 0.5, y)),
   };
 }
+const openGroundMinX = new Float64Array(64);
+const openGroundMinY = new Float64Array(64);
+const openGroundMaxX = new Float64Array(64);
+const openGroundMaxY = new Float64Array(64);
 /** Ground units never appear inside a standing footprint; search outward one ring at a time. */
 function openGround(buildings: Building[], x: number, y: number, mapSize: BattleMapSize) {
-  const solid = (px: number, py: number) =>
-    buildings.some(
-      (b) =>
-        b.hp > 0 &&
-        !isTrap(b.kind) &&
-        b.kind !== 'wall' &&
-        px >= b.x &&
-        py >= b.y &&
-        px < b.x + BUILDINGS[b.kind].size &&
-        py < b.y + BUILDINGS[b.kind].size,
-    );
   const start = clampToMap(x, y, mapSize);
-  if (!solid(start.x, start.y)) return start;
-  for (let ring = 1; ring < 8; ring++)
-    for (let i = 0; i < ring * 8; i++) {
-      const angle = (i / (ring * 8)) * Math.PI * 2;
-      const p = clampToMap(
-        start.x + Math.cos(angle) * ring * 0.5,
-        start.y + Math.sin(angle) * ring * 0.5,
-        mapSize,
-      );
-      if (!solid(p.x, p.y)) return p;
+  const sx = start.x,
+    sy = start.y;
+  let startBlocked = false;
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    if (b.hp <= 0 || sx < b.x || sy < b.y) continue;
+    if (b.kind === 'wall' || isTrap(b.kind)) continue;
+    const size = BUILDINGS[b.kind].size;
+    if (sx < b.x + size && sy < b.y + size) {
+      startBlocked = true;
+      break;
     }
+  }
+  if (!startBlocked) return start;
+  // Collect only standing non-wall, non-trap footprints overlapping the max ring radius (3.5 tiles).
+  const loX = sx - 4,
+    hiX = sx + 4,
+    loY = sy - 4,
+    hiY = sy + 4;
+  let nearCount = 0;
+  let overflow: Building[] | undefined;
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    if (b.hp <= 0 || b.x > hiX || b.y > hiY) continue;
+    if (b.kind === 'wall' || isTrap(b.kind)) continue;
+    const size = BUILDINGS[b.kind].size;
+    const bx2 = b.x + size,
+      by2 = b.y + size;
+    if (bx2 <= loX || by2 <= loY) continue;
+    if (nearCount < 64) {
+      openGroundMinX[nearCount] = b.x;
+      openGroundMinY[nearCount] = b.y;
+      openGroundMaxX[nearCount] = bx2;
+      openGroundMaxY[nearCount] = by2;
+      nearCount++;
+    } else {
+      (overflow ??= []).push(b);
+    }
+  }
+  const hi = mapSize - 0.5;
+  for (let ring = 1; ring < 8; ring++) {
+    const steps = ring * 8;
+    const radius = ring * 0.5;
+    for (let i = 0; i < steps; i++) {
+      const angle = (i / steps) * Math.PI * 2;
+      let px = sx + Math.cos(angle) * radius;
+      let py = sy + Math.sin(angle) * radius;
+      if (px < 0.5) px = 0.5;
+      else if (px > hi) px = hi;
+      if (py < 0.5) py = 0.5;
+      else if (py > hi) py = hi;
+      let blocked = false;
+      for (let k = 0; k < nearCount; k++) {
+        if (
+          px >= openGroundMinX[k] &&
+          py >= openGroundMinY[k] &&
+          px < openGroundMaxX[k] &&
+          py < openGroundMaxY[k]
+        ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked && overflow) {
+        for (let k = 0; k < overflow.length; k++) {
+          const b = overflow[k];
+          const size = BUILDINGS[b.kind].size;
+          if (px >= b.x && py >= b.y && px < b.x + size && py < b.y + size) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (!blocked) return { x: px, y: py };
+    }
+  }
   return start;
 }
 /** Positions evenly around a point; randomized rows use the battle seed and source id. */
@@ -665,99 +733,162 @@ function chooseTarget(ctx: NativeTroopContext, u: Unit, base: NativeUnitStats) {
 const nearer = (d: number, distance: number, b: Building, best: Building | undefined) =>
   d < distance - 1e-9 || (Math.abs(d - distance) <= 1e-9 && !!best && b.id < best.id);
 
-/** Group-following support units trail the nearest cluster of friendly housing. */
-interface GroupCell {
-  units: number[];
-  space: number;
-  minX: number;
-  maxX: number;
-  minY: number;
-  maxY: number;
-}
-const GROUP_FLAT_SHIFT = 4;
-const GROUP_FLAT_SIDE = 64;
-const GROUP_FLAT_LIMIT = GROUP_FLAT_SIDE - GROUP_FLAT_SHIFT;
+/**
+ * Group-following support units trail the nearest cluster of friendly housing.
+ * 32×32 sub-cell CSR grid (`subCell = radius / 2`) with a 32-bit occupancy mask per row:
+ * - Center sub-cell `(0, 0)` has max distance `sqrt(2)/2 * R < R` (always interior).
+ * - Each of the 5 rows in the `5×5` neighborhood extracts a 5-bit mask of non-empty cells
+ *   via bit shifts, skipping empty sub-cells completely.
+ * - Per-cell `cellUpper` (sum of `5×5` neighborhood) seeds `anchorBound[a]`, enabling exact
+ *   hot-anchor branch-and-bound pruning in `groupAnchor` without changing tie-break order.
+ */
+const GROUP_SUB_SHIFT = 4;
+const GROUP_SUB_SIDE = 32;
+const GROUP_SUB_CELLS = GROUP_SUB_SIDE * GROUP_SUB_SIDE;
+const GROUP_SUB_MIN = -GROUP_SUB_SHIFT;
+const GROUP_SUB_MAX = GROUP_SUB_SIDE - GROUP_SUB_SHIFT;
+const GROUP_SUB_SAFE_MIN = GROUP_SUB_MIN + 2;
+const GROUP_SUB_SAFE_MAX = GROUP_SUB_MAX - 2;
+
 interface GroupWeights {
   tick: number;
   radius: number;
+  living: number;
+  subCell: number;
+  hasOverflow: boolean;
+  hotAnchor: number;
   /** Living units' positions and housing as they stood when the first follower asked. */
   x: Float64Array;
   y: Float64Array;
   space: Float64Array;
-  /** Direct flat grid for normal board cells [-4..59]; Map fallback for out-of-range cells. */
-  flat: (GroupCell | undefined)[];
-  flatTouched: number[];
-  /** Cell → indices into the snapshot arrays (out-of-flat cells only). */
-  grid: Map<number, GroupCell>;
-  /** Empty cell lists kept for the next snapshot. */
-  buckets: GroupCell[];
+  unitCell: Int32Array;
+  /** Flat 32×32 CSR sub-cell storage with 32-bit row masks (zero heap allocations per tick). */
+  rowMask: Uint32Array;
+  cellCount: Int32Array;
+  cellSpace: Float64Array;
+  cellUpper: Int32Array;
+  cellStart: Int32Array;
+  cellWrite: Int32Array;
+  cellMinX: Float64Array;
+  cellMaxX: Float64Array;
+  cellMinY: Float64Array;
+  cellMaxY: Float64Array;
+  touched: Int32Array;
+  touchedLen: number;
+  sortedX: Float64Array;
+  sortedY: Float64Array;
+  sortedSpace: Float64Array;
   anchors: Unit[];
-  /** Snapshot index and memoized weight (-1 = uncomputed) parallel to `anchors`. */
+  /** Snapshot index, memoized exact weight (-1 = uncomputed), and upper bound parallel to `anchors`. */
   anchorIndices: Int32Array;
   anchorWeights: Int32Array;
+  anchorBound: Int32Array;
 }
 const groupWeightCache = new WeakMap<Battle, GroupWeights>();
-/** Numeric cell keys; units stay within a few tiles of either supported battle board. */
-const groupCell = (cx: number, cy: number) => (cx + 1024) * 4096 + (cy + 1024);
 
 function anchorWeight(snapshot: GroupWeights, anchorPos: number) {
   const known = snapshot.anchorWeights[anchorPos];
   if (known >= 0) return known;
   const at = snapshot.anchorIndices[anchorPos];
   const radius = snapshot.radius;
-  const cell = Math.max(1, radius);
   const rLow = Math.max(0, radius - 1e-12);
   const rHigh = radius + 1e-12;
   const rSqLow = rLow * rLow;
   const rSqHigh = rHigh * rHigh;
   const sx = snapshot.x,
     sy = snapshot.y,
-    sp = snapshot.space,
-    flat = snapshot.flat,
-    grid = snapshot.grid;
+    sp = snapshot.space;
   const ax = sx[at],
     ay = sy[at];
-  const cx = Math.floor(ax / cell),
-    cy = Math.floor(ay / cell);
   let space = 0;
-  for (let dy = -1; dy <= 1; dy++) {
-    const gy = cy + dy;
-    const inY = gy >= -GROUP_FLAT_SHIFT && gy < GROUP_FLAT_LIMIT;
-    const row = (gy + GROUP_FLAT_SHIFT) * GROUP_FLAT_SIDE;
-    for (let dx = -1; dx <= 1; dx++) {
-      const gx = cx + dx;
-      const bucket =
-        inY && gx >= -GROUP_FLAT_SHIFT && gx < GROUP_FLAT_LIMIT
-          ? flat[row + gx + GROUP_FLAT_SHIFT]
-          : grid.get(groupCell(gx, gy));
-      if (!bucket) continue;
-      const list = bucket.units;
-      const len = list.length;
-      if (len >= 8) {
-        const farX = Math.max(Math.abs(bucket.minX - ax), Math.abs(bucket.maxX - ax));
-        const farY = Math.max(Math.abs(bucket.minY - ay), Math.abs(bucket.maxY - ay));
-        const farSq = farX * farX + farY * farY;
-        if (farSq <= rSqLow || (farSq <= rSqHigh && Math.sqrt(farSq) <= radius)) {
-          space += bucket.space;
-          continue;
+  const subCell = snapshot.subCell;
+  if (subCell > 0 && !snapshot.hasOverflow) {
+    const cx = Math.floor(ax / subCell);
+    const cy = Math.floor(ay / subCell);
+    if (
+      cx >= GROUP_SUB_SAFE_MIN &&
+      cx < GROUP_SUB_SAFE_MAX &&
+      cy >= GROUP_SUB_SAFE_MIN &&
+      cy < GROUP_SUB_SAFE_MAX
+    ) {
+      const row = cy + GROUP_SUB_SHIFT;
+      const col = cx + GROUP_SUB_SHIFT;
+      const shift = col - 2;
+      const rowMask = snapshot.rowMask;
+      const cellCount = snapshot.cellCount;
+      const cellSpace = snapshot.cellSpace;
+      const cellStart = snapshot.cellStart;
+      const cellMinX = snapshot.cellMinX;
+      const cellMaxX = snapshot.cellMaxX;
+      const cellMinY = snapshot.cellMinY;
+      const cellMaxY = snapshot.cellMaxY;
+      const sortedX = snapshot.sortedX;
+      const sortedY = snapshot.sortedY;
+      const sortedSpace = snapshot.sortedSpace;
+      // Center cell (0, 0) has diagonal sqrt(2)/2 * R < R: always 100% interior.
+      space = cellSpace[(row << 5) + col];
+      for (let ry = row - 2; ry <= row + 2; ry++) {
+        let m = (rowMask[ry] >>> shift) & 0x1f;
+        if (ry === row) m &= 0x1b;
+        if (m === 0) continue;
+        const rowOff = (ry << 5) + shift;
+        while (m !== 0) {
+          const bit = m & -m;
+          m ^= bit;
+          const cIdx = rowOff + (31 - Math.clz32(bit));
+          const cnt = cellCount[cIdx];
+          if (cnt === 1) {
+            const pos = cellStart[cIdx];
+            const ox = sortedX[pos] - ax;
+            const oy = sortedY[pos] - ay;
+            const d2 = ox * ox + oy * oy;
+            if (d2 <= rSqLow || (d2 <= rSqHigh && Math.sqrt(d2) <= radius))
+              space += sortedSpace[pos];
+            continue;
+          }
+          const minX = cellMinX[cIdx],
+            maxX = cellMaxX[cIdx];
+          const nearX = minX > ax ? minX - ax : ax > maxX ? ax - maxX : 0;
+          const minY = cellMinY[cIdx],
+            maxY = cellMaxY[cIdx];
+          const nearY = minY > ay ? minY - ay : ay > maxY ? ay - maxY : 0;
+          const nearSq = nearX * nearX + nearY * nearY;
+          if (nearSq > rSqHigh || (nearSq > rSqLow && Math.sqrt(nearSq) > radius)) continue;
+          const farX = ax - minX > maxX - ax ? ax - minX : maxX - ax;
+          const farY = ay - minY > maxY - ay ? ay - minY : maxY - ay;
+          const farSq = farX * farX + farY * farY;
+          if (farSq <= rSqLow || (farSq <= rSqHigh && Math.sqrt(farSq) <= radius)) {
+            space += cellSpace[cIdx];
+            continue;
+          }
+          const start = cellStart[cIdx];
+          const end = start + cnt;
+          for (let p = start; p < end; p++) {
+            const ox = sortedX[p] - ax;
+            const oy = sortedY[p] - ay;
+            const d2 = ox * ox + oy * oy;
+            if (d2 <= rSqLow || (d2 <= rSqHigh && Math.sqrt(d2) <= radius))
+              space += sortedSpace[p];
+          }
         }
-        const nearX = Math.max(bucket.minX - ax, 0, ax - bucket.maxX);
-        const nearY = Math.max(bucket.minY - ay, 0, ay - bucket.maxY);
-        const nearSq = nearX * nearX + nearY * nearY;
-        if (nearSq > rSqHigh || (nearSq > rSqLow && Math.sqrt(nearSq) > radius)) continue;
       }
-      for (let i = 0; i < len; i++) {
-        const other = list[i];
-        const ox = sx[other] - ax;
-        if (ox > radius || ox < -radius) continue;
-        const oy = sy[other] - ay;
-        if (oy > radius || oy < -radius) continue;
-        const d2 = ox * ox + oy * oy;
-        if (d2 <= rSqLow || (d2 <= rSqHigh && Math.sqrt(d2) <= radius)) space += sp[other];
-      }
+      snapshot.anchorWeights[anchorPos] = space;
+      snapshot.anchorBound[anchorPos] = space;
+      return space;
     }
   }
+  // Exact fallback for sub-unit radius or off-board coordinates.
+  const living = snapshot.living;
+  for (let i = 0; i < living; i++) {
+    const ox = sx[i] - ax;
+    if (ox > radius || ox < -radius) continue;
+    const oy = sy[i] - ay;
+    if (oy > radius || oy < -radius) continue;
+    const d2 = ox * ox + oy * oy;
+    if (d2 <= rSqLow || (d2 <= rSqHigh && Math.sqrt(d2) <= radius)) space += sp[i];
+  }
   snapshot.anchorWeights[anchorPos] = space;
+  snapshot.anchorBound[anchorPos] = space;
   return space;
 }
 
@@ -772,72 +903,95 @@ function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boo
     const units = battle.units;
     const friendlyCheck = !!battle.nativeFriendlyEligibility;
     const elapsed = battle.elapsed;
-    let living = 0;
-    for (let k = 0; k < units.length; k++) {
-      const other = units[k];
-      if (other.hp > 0 && (!friendlyCheck || friendlyCombatant(other, elapsed))) living++;
-    }
+    const uLen = units.length;
     if (!cached) {
-      const capacity = Math.max(16, living);
+      const capacity = Math.max(16, uLen);
       cached = {
         tick: elapsed,
         radius: s.groupRadius,
+        living: 0,
+        subCell: 0,
+        hasOverflow: false,
+        hotAnchor: -1,
         x: new Float64Array(capacity),
         y: new Float64Array(capacity),
         space: new Float64Array(capacity),
-        flat: new Array(GROUP_FLAT_SIDE * GROUP_FLAT_SIDE),
-        flatTouched: [],
-        grid: new Map(),
-        buckets: [],
+        unitCell: new Int32Array(capacity),
+        rowMask: new Uint32Array(GROUP_SUB_SIDE),
+        cellCount: new Int32Array(GROUP_SUB_CELLS),
+        cellSpace: new Float64Array(GROUP_SUB_CELLS),
+        cellUpper: new Int32Array(GROUP_SUB_CELLS),
+        cellStart: new Int32Array(GROUP_SUB_CELLS),
+        cellWrite: new Int32Array(GROUP_SUB_CELLS),
+        cellMinX: new Float64Array(GROUP_SUB_CELLS),
+        cellMaxX: new Float64Array(GROUP_SUB_CELLS),
+        cellMinY: new Float64Array(GROUP_SUB_CELLS),
+        cellMaxY: new Float64Array(GROUP_SUB_CELLS),
+        touched: new Int32Array(GROUP_SUB_CELLS),
+        touchedLen: 0,
+        sortedX: new Float64Array(capacity),
+        sortedY: new Float64Array(capacity),
+        sortedSpace: new Float64Array(capacity),
         anchors: [],
         anchorIndices: new Int32Array(capacity),
         anchorWeights: new Int32Array(capacity),
+        anchorBound: new Int32Array(capacity),
       };
       groupWeightCache.set(battle, cached);
     } else {
       cached.tick = elapsed;
       cached.radius = s.groupRadius;
-      if (cached.x.length < living) {
-        const capacity = living * 2;
+      cached.hotAnchor = -1;
+      if (cached.x.length < uLen) {
+        const capacity = uLen * 2;
         cached.x = new Float64Array(capacity);
         cached.y = new Float64Array(capacity);
         cached.space = new Float64Array(capacity);
+        cached.unitCell = new Int32Array(capacity);
+        cached.sortedX = new Float64Array(capacity);
+        cached.sortedY = new Float64Array(capacity);
+        cached.sortedSpace = new Float64Array(capacity);
         cached.anchorIndices = new Int32Array(capacity);
         cached.anchorWeights = new Int32Array(capacity);
+        cached.anchorBound = new Int32Array(capacity);
       }
-      const flat = cached.flat,
-        touched = cached.flatTouched,
-        buckets = cached.buckets;
-      for (let t = 0; t < touched.length; t++) {
+      const cellCount = cached.cellCount;
+      const cellSpace = cached.cellSpace;
+      const touched = cached.touched;
+      const tLen = cached.touchedLen;
+      for (let t = 0; t < tLen; t++) {
         const idx = touched[t];
-        const bucket = flat[idx]!;
-        bucket.units.length = 0;
-        buckets.push(bucket);
-        flat[idx] = undefined;
+        cellCount[idx] = 0;
+        cellSpace[idx] = 0;
       }
-      touched.length = 0;
-      if (cached.grid.size) {
-        for (const bucket of cached.grid.values()) {
-          bucket.units.length = 0;
-          buckets.push(bucket);
-        }
-        cached.grid.clear();
-      }
+      cached.rowMask.fill(0);
+      cached.touchedLen = 0;
       cached.anchors.length = 0;
     }
-    const cell = Math.max(1, s.groupRadius);
+    const subCell = s.groupRadius >= 1 ? s.groupRadius * 0.5 : 0;
+    cached.subCell = subCell;
     const sx = cached.x,
       sy = cached.y,
       sp = cached.space,
-      flat = cached.flat,
-      touched = cached.flatTouched,
-      buckets = cached.buckets,
+      unitCell = cached.unitCell,
+      rowMask = cached.rowMask,
+      cellCount = cached.cellCount,
+      cellSpace = cached.cellSpace,
+      cellMinX = cached.cellMinX,
+      cellMaxX = cached.cellMaxX,
+      cellMinY = cached.cellMinY,
+      cellMaxY = cached.cellMaxY,
+      touched = cached.touched,
       anchors = cached.anchors,
       anchorIndices = cached.anchorIndices,
-      anchorWeights = cached.anchorWeights;
+      anchorWeights = cached.anchorWeights,
+      anchorBound = cached.anchorBound;
     let i = 0,
-      anchorCount = 0;
-    for (let k = 0; k < units.length; k++) {
+      anchorCount = 0,
+      touchedLen = 0,
+      totalSpace = 0,
+      hasOverflow = false;
+    for (let k = 0; k < uLen; k++) {
       const other = units[k];
       if (other.hp <= 0 || (friendlyCheck && !friendlyCombatant(other, elapsed))) continue;
       const ox = other.x,
@@ -846,62 +1000,38 @@ function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boo
       sx[i] = ox;
       sy[i] = oy;
       sp[i] = housing;
-      const gx = Math.floor(ox / cell),
-        gy = Math.floor(oy / cell);
-      let bucket: GroupCell | undefined;
-      if (
-        gx >= -GROUP_FLAT_SHIFT &&
-        gx < GROUP_FLAT_LIMIT &&
-        gy >= -GROUP_FLAT_SHIFT &&
-        gy < GROUP_FLAT_LIMIT
-      ) {
-        const flatIdx = (gy + GROUP_FLAT_SHIFT) * GROUP_FLAT_SIDE + gx + GROUP_FLAT_SHIFT;
-        bucket = flat[flatIdx];
-        if (!bucket) {
-          bucket = buckets.pop() ?? {
-            units: [],
-            space: 0,
-            minX: 0,
-            maxX: 0,
-            minY: 0,
-            maxY: 0,
-          };
-          bucket.space = 0;
-          bucket.minX = bucket.maxX = ox;
-          bucket.minY = bucket.maxY = oy;
-          flat[flatIdx] = bucket;
-          touched.push(flatIdx);
+      totalSpace += housing;
+      if (subCell > 0 && !hasOverflow) {
+        const gx = Math.floor(ox / subCell),
+          gy = Math.floor(oy / subCell);
+        if (
+          gx >= GROUP_SUB_MIN &&
+          gx < GROUP_SUB_MAX &&
+          gy >= GROUP_SUB_MIN &&
+          gy < GROUP_SUB_MAX
+        ) {
+          const row = gy + GROUP_SUB_SHIFT;
+          const col = gx + GROUP_SUB_SHIFT;
+          const flatIdx = (row << 5) + col;
+          unitCell[i] = flatIdx;
+          const prev = cellCount[flatIdx];
+          if (prev === 0) {
+            touched[touchedLen++] = flatIdx;
+            rowMask[row] |= 1 << col;
+            cellMinX[flatIdx] = cellMaxX[flatIdx] = ox;
+            cellMinY[flatIdx] = cellMaxY[flatIdx] = oy;
+          } else {
+            if (ox < cellMinX[flatIdx]) cellMinX[flatIdx] = ox;
+            if (ox > cellMaxX[flatIdx]) cellMaxX[flatIdx] = ox;
+            if (oy < cellMinY[flatIdx]) cellMinY[flatIdx] = oy;
+            if (oy > cellMaxY[flatIdx]) cellMaxY[flatIdx] = oy;
+          }
+          cellCount[flatIdx] = prev + 1;
+          cellSpace[flatIdx] += housing;
         } else {
-          if (ox < bucket.minX) bucket.minX = ox;
-          if (ox > bucket.maxX) bucket.maxX = ox;
-          if (oy < bucket.minY) bucket.minY = oy;
-          if (oy > bucket.maxY) bucket.maxY = oy;
-        }
-      } else {
-        const key = groupCell(gx, gy);
-        bucket = cached.grid.get(key);
-        if (!bucket) {
-          bucket = buckets.pop() ?? {
-            units: [],
-            space: 0,
-            minX: 0,
-            maxX: 0,
-            minY: 0,
-            maxY: 0,
-          };
-          bucket.space = 0;
-          bucket.minX = bucket.maxX = ox;
-          bucket.minY = bucket.maxY = oy;
-          cached.grid.set(key, bucket);
-        } else {
-          if (ox < bucket.minX) bucket.minX = ox;
-          if (ox > bucket.maxX) bucket.maxX = ox;
-          if (oy < bucket.minY) bucket.minY = oy;
-          if (oy > bucket.maxY) bucket.maxY = oy;
+          hasOverflow = true;
         }
       }
-      bucket.units.push(i);
-      bucket.space += housing;
       // Anchor candidates in unit order: units that do not follow a group themselves. Units
       // missing from the snapshot (spawned later this tick) could never win a weight of 0.
       if (!nativeUnitStats(other.kind, unitLevel(battle, other)).groups) {
@@ -912,12 +1042,71 @@ function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boo
       }
       i++;
     }
+    cached.living = i;
+    cached.touchedLen = touchedLen;
+    cached.hasOverflow = hasOverflow;
+    if (subCell > 0 && !hasOverflow && i > 0) {
+      const cellStart = cached.cellStart,
+        cellWrite = cached.cellWrite,
+        cellUpper = cached.cellUpper;
+      let cursor = 0;
+      for (let t = 0; t < touchedLen; t++) {
+        const cIdx = touched[t];
+        cellStart[cIdx] = cursor;
+        cellWrite[cIdx] = cursor;
+        cursor += cellCount[cIdx];
+        const row = cIdx >> 5;
+        const col = cIdx & 31;
+        if (row >= 2 && row < GROUP_SUB_SIDE - 2 && col >= 2 && col < GROUP_SUB_SIDE - 2) {
+          const shift = col - 2;
+          let upper = 0;
+          for (let ry = row - 2; ry <= row + 2; ry++) {
+            let m = (rowMask[ry] >>> shift) & 0x1f;
+            if (m === 0) continue;
+            const rowOff = (ry << 5) + shift;
+            while (m !== 0) {
+              const bit = m & -m;
+              m ^= bit;
+              upper += cellSpace[rowOff + (31 - Math.clz32(bit))];
+            }
+          }
+          cellUpper[cIdx] = upper;
+        } else {
+          cellUpper[cIdx] = totalSpace;
+        }
+      }
+      const sortedX = cached.sortedX,
+        sortedY = cached.sortedY,
+        sortedSpace = cached.sortedSpace;
+      for (let j = 0; j < i; j++) {
+        const cIdx = unitCell[j];
+        const pos = cellWrite[cIdx]++;
+        sortedX[pos] = sx[j];
+        sortedY[pos] = sy[j];
+        sortedSpace[pos] = sp[j];
+      }
+      let bestSeedUpper = -1;
+      let seedAnchor = -1;
+      for (let a = 0; a < anchorCount; a++) {
+        const uBound = cellUpper[unitCell[anchorIndices[a]]];
+        anchorBound[a] = uBound;
+        if (uBound > bestSeedUpper) {
+          bestSeedUpper = uBound;
+          seedAnchor = a;
+        }
+      }
+      cached.hotAnchor = seedAnchor;
+    } else {
+      for (let a = 0; a < anchorCount; a++) anchorBound[a] = totalSpace;
+    }
   }
   // Capture at the same first follower as before, even if it can already attack. Later
   // followers must read those positions; only the unused anchor selection can be skipped.
   if (!following) return undefined;
   const snapshot = cached;
   const anchors = snapshot.anchors;
+  const anchorLen = anchors.length;
+  const bound = snapshot.anchorBound;
   const range = s.groupRange;
   const rLow = Math.max(0, range - 1e-12);
   const rHigh = range + 1e-12;
@@ -926,9 +1115,55 @@ function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boo
   const ux = u.x,
     uy = u.y,
     uid = u.id;
-  let best: Unit | undefined,
-    weight = 0;
-  for (let a = 0; a < anchors.length; a++) {
+  let best: Unit | undefined;
+  let bestPos = -1;
+  let weight = 0;
+  let start2 = 0;
+  const hot = snapshot.hotAnchor;
+  if (hot >= 0 && hot < anchorLen) {
+    const ally = anchors[hot];
+    if (ally.id !== uid && ally.hp > 0) {
+      const dx = ally.x - ux;
+      if (dx <= range && dx >= -range) {
+        const dy = ally.y - uy;
+        if (dy <= range && dy >= -range) {
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= rSqLow || (d2 <= rSqHigh && Math.sqrt(d2) <= range)) {
+            const space = anchorWeight(snapshot, hot);
+            if (space > 0) {
+              weight = space;
+              best = ally;
+              bestPos = hot;
+              start2 = hot + 1;
+              // Earlier anchors win on tie (`>=`), so scan `[0..hot-1]` for the first match,
+              // then switch to strict `>` for all remaining anchors.
+              for (let a = 0; a < hot; a++) {
+                if (bound[a] < weight) continue;
+                const cand = anchors[a];
+                if (cand.id === uid || cand.hp <= 0) continue;
+                const cdx = cand.x - ux;
+                if (cdx > range || cdx < -range) continue;
+                const cdy = cand.y - uy;
+                if (cdy > range || cdy < -range) continue;
+                const cd2 = cdx * cdx + cdy * cdy;
+                if (cd2 > rSqHigh || (cd2 > rSqLow && Math.sqrt(cd2) > range)) continue;
+                const cSpace = anchorWeight(snapshot, a);
+                if (cSpace >= weight) {
+                  weight = cSpace;
+                  best = cand;
+                  bestPos = a;
+                  start2 = a + 1;
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  for (let a = start2; a < anchorLen; a++) {
+    if (bound[a] <= weight) continue;
     const ally = anchors[a];
     if (ally.id === uid || ally.hp <= 0) continue;
     const dx = ally.x - ux;
@@ -941,22 +1176,32 @@ function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boo
     if (space > weight) {
       weight = space;
       best = ally;
+      bestPos = a;
     }
   }
+  if (bestPos >= 0) snapshot.hotAnchor = bestPos;
   return best;
 }
 /** The Warden's follower threshold uses source group weights, not army housing. */
 function wardenHasGroup(battle: Battle, warden: Unit, stats: NativeUnitStats) {
   let weight = 0;
-  for (const ally of battle.units) {
-    if (
-      ally.id === warden.id ||
-      !friendlyCombatant(ally, battle.elapsed) ||
-      distance2D(ally.x - warden.x, ally.y - warden.y) > stats.groupRange
-    )
-      continue;
-    weight += num(nativeUnitRow(ally.kind, unitLevel(battle, ally)), 'FriendlyGroupWeight');
-    if (weight >= stats.groupMinWeight) return true;
+  const units = battle.units;
+  const elapsed = battle.elapsed;
+  const wid = warden.id;
+  const wx = warden.x,
+    wy = warden.y;
+  const range = stats.groupRange;
+  const minWeight = stats.groupMinWeight;
+  for (let i = 0; i < units.length; i++) {
+    const ally = units[i];
+    if (ally.hp <= 0 || ally.id === wid) continue;
+    const dx = ally.x - wx;
+    if (dx > range || dx < -range) continue;
+    const dy = ally.y - wy;
+    if (dy > range || dy < -range) continue;
+    if (!friendlyCombatant(ally, elapsed) || distance2D(dx, dy) > range) continue;
+    weight += nativeUnitStats(ally.kind, unitLevel(battle, ally)).friendlyGroupWeight;
+    if (weight >= minWeight) return true;
   }
   return false;
 }
@@ -1321,16 +1566,16 @@ export function stepNativeUnit(
       return;
     }
   }
-  if (unitFrozen(u, at)) {
+  if (state.effects && unitFrozen(u, at)) {
     u.attacking = false;
     return;
   }
-  if (sneezySummon(battle, u)) {
+  if (u.kind === 'sneezy' && sneezySummon(battle, u)) {
     u.attacking = true;
     return;
   }
   if (battle.nativeDiggyMasterTarget && isHeroUnitKind(u.kind)) delete state.wallTarget;
-  if (stepEquipmentDash(ctx, u, dt)) return;
+  if (state.dash && stepEquipmentDash(ctx, u, dt)) return;
   if (s.ability === 'DisableAttacking') {
     u.attacking = false;
     return;
@@ -1361,7 +1606,7 @@ export function stepNativeUnit(
     return;
   }
   if (s.mergeTo && stepMerge(ctx, u, s, speed, dt)) return;
-  if (sneezySpawner(battle, u)) {
+  if (u.kind === 'sneezy' && sneezySpawner(battle, u)) {
     // The ability's zero-DPS void attack carries no visible projectile or damage event.
     delete u.defenderTarget;
     let target = ctx.buildingsById.get(u.target ?? -1);
@@ -1426,8 +1671,18 @@ export function stepNativeUnit(
   if (windupHandled) return;
   const masterBuilding = followPetMaster(ctx, u, s);
   // A stale defender target still takes the shared cleanup path, even when all defenders
-  // have died. Otherwise an empty defender phase needs no options or route preparation.
-  if (!masterBuilding && (u.defenderTarget !== undefined || hasDefenderCandidates(battle))) {
+  // have died. Otherwise skip allocating traits, route, and closures unless this unit can
+  // actually engage a defender this tick.
+  if (
+    !masterBuilding &&
+    (u.defenderTarget !== undefined ||
+      (hasDefenderCandidates(battle) &&
+        s.preferredClass !== 'Wall' &&
+        !(s.heal > 0 && s.dps <= 0) &&
+        ((u.kind === 'headhunter' && battle.nativeHeadhunterHeroRules) ||
+          (u.kind === 'poisonlizard' && battle.nativeAttackerHitPoison) ||
+          hasAlertedDefenderInReach(battle, u, s.airTargets))))
+  ) {
     const rollingLog = !!(u.kind === 'loglauncher' && battle.nativeLogLauncherPiercing);
     const bowler = !!(u.kind === 'bowler' && battle.nativeBowlerWindup);
     const miteJump = nativeMiteJump(battle, u.kind);
@@ -1690,26 +1945,20 @@ export function stepNativeUnit(
     if (damageRamp) {
       strike(ctx, u, s, target, rampedDamage(u, damageRamp, damage, target.id, false, at));
       finishRampingHit(u, target, damageRamp);
+    } else if (!s.increasingDamage) {
+      state.firingSince ??= at;
+      strike(ctx, u, s, target, damage);
     } else {
       const row = nativeUnitRow(u.kind, s.level);
       state.firingSince ??= at;
       const firing = at - state.firingSince;
-      const stage = flag(row, 'IncreasingDamage')
-        ? firing >= nativeSeconds(row, 'Lv3SwitchTime')
+      const stage =
+        firing >= nativeSeconds(row, 'Lv3SwitchTime')
           ? 'DPSLv3'
           : firing >= nativeSeconds(row, 'Lv2SwitchTime')
             ? 'DPSLv2'
-            : 'DPS'
-        : 'DPS';
-      strike(
-        ctx,
-        u,
-        s,
-        target,
-        flag(row, 'IncreasingDamage') && s.dps > 0
-          ? (damage * num(row, stage, s.dps)) / s.dps
-          : damage,
-      );
+            : 'DPS';
+      strike(ctx, u, s, target, s.dps > 0 ? (damage * num(row, stage, s.dps)) / s.dps : damage);
     }
     return;
   }
@@ -1820,26 +2069,12 @@ function moveToward(u: Unit, point: { x: number; y: number }, travel: number) {
   u.y += (dy / len) * step;
 }
 
-/** `ActiveWhileAloneRadius` per ability row: read per unit per tick, so memoized. */
-const aloneRadii = new Map<string, Map<number, number>>();
-function aloneRadius(ability: string, level: number) {
-  let byLevel = aloneRadii.get(ability);
-  if (!byLevel) aloneRadii.set(ability, (byLevel = new Map()));
-  let radius = byLevel.get(level);
-  if (radius === undefined) {
-    radius = tiles(nativeRow('abilities', ability, level), 'ActiveWhileAloneRadius');
-    byLevel.set(level, radius);
-  }
-  return radius;
-}
 /** Abilities active while no other friendly unit is nearby (Baby Dragon). */
 function aloneScale(battle: Battle, u: Unit, s: NativeUnitStats, state: NativeUnitState) {
   // Version 53 hero passives feed the shared damage and attack-interval scales.
   // Keep the original path for Baby Dragons and historical recordings.
-  if (battle.nativeHeroPassives && u.hero) return 1;
-  if (!s.ability) return 1;
-  const radius = aloneRadius(s.ability, s.abilityLevel);
-  if (radius <= 0) return 1;
+  const radius = s.aloneRadius;
+  if (radius <= 0 || (battle.nativeHeroPassives && u.hero)) return 1;
   const elapsed = battle.elapsed,
     friendlyCheck = !!battle.nativeFriendlyEligibility,
     ux = u.x,
@@ -2235,27 +2470,40 @@ function stepMerge(
   speed: number,
   dt: number,
 ) {
-  const battle = ctx.battle;
+  if (!s.mergeTo) return false;
   const state = u.native!;
-  if (state.cloneUntil !== undefined || !s.mergeTo) return false;
-  const idle = (m: Unit) => battle.elapsed - (m.native?.lastAttackAt ?? -Infinity) > 2;
-  if (!idle(u)) return false;
+  if (state.cloneUntil !== undefined) return false;
+  const battle = ctx.battle;
+  const elapsed = battle.elapsed;
+  if (elapsed - (state.lastAttackAt ?? -Infinity) <= 2) return false;
   let partner: Unit | undefined,
     best = Infinity;
-  for (const other of battle.units) {
+  const limit = s.mergeRadius + 1e-9;
+  const spawnCutoff = elapsed + 1e-9;
+  const ux = u.x,
+    uy = u.y,
+    uid = u.id,
+    ukind = u.kind;
+  const units = battle.units;
+  for (let i = 0; i < units.length; i++) {
+    const other = units[i];
     if (
-      other.id === u.id ||
-      other.kind !== u.kind ||
+      other.id === uid ||
+      other.kind !== ukind ||
       other.hp <= 0 ||
-      other.native?.recalled ||
-      other.native?.cloneUntil !== undefined ||
-      (other.spawnedAt ?? 0) > battle.elapsed + 1e-9 ||
-      !idle(other)
+      (other.spawnedAt ?? 0) > spawnCutoff
     )
       continue;
-    const d = distance2D(other.x - u.x, other.y - u.y);
+    const on = other.native;
+    if (on && (on.recalled || on.cloneUntil !== undefined)) continue;
+    if (elapsed - (on?.lastAttackAt ?? -Infinity) <= 2) continue;
+    const dx = other.x - ux;
+    if (dx > limit || dx < -limit) continue;
+    const dy = other.y - uy;
+    if (dy > limit || dy < -limit) continue;
+    const d = distance2D(dx, dy);
     if (
-      d <= s.mergeRadius + 1e-9 &&
+      d <= limit &&
       (d < best - 1e-9 || (Math.abs(d - best) <= 1e-9 && partner && other.id < partner.id))
     ) {
       best = d;
@@ -2601,7 +2849,7 @@ export function resolveNativeImpact(ctx: NativeTroopContext, p: CombatProjectile
 /** Apply a unit's timed deployment abilities once, using its lifecycle origin. */
 export function applyDeploymentAbilities(battle: Battle, u: Unit, s: NativeUnitStats, at: number) {
   const state = (u.native ??= {});
-  if (!state.deploymentAbility && isSiege(u.kind) === false && s.superLicence) {
+  if (!state.deploymentAbility && s.superLicence && !isSiege(u.kind)) {
     state.deploymentAbility = true;
     for (const ability of s.abilities) {
       const row = nativeRow('abilities', ability.name, ability.level);
@@ -2636,8 +2884,9 @@ export function applyDeploymentAbilities(battle: Battle, u: Unit, s: NativeUnitS
 /** Timers that run even while the unit is frozen. */
 function stepLifecycle(ctx: NativeTroopContext, u: Unit, s: NativeUnitStats, at: number) {
   const battle = ctx.battle;
-  applyDeploymentAbilities(battle, u, s, at);
-  const state = u.native!;
+  const state = (u.native ??= {});
+  if (!state.deploymentAbility && s.superLicence) applyDeploymentAbilities(battle, u, s, at);
+  if (!s.hasLifecycle) return;
   if (s.aura && state.aura === undefined) {
     const cast = castNativeSpell(battle, s.aura, s.auraLevel, 'attack', u.x, u.y, {
       at,
@@ -2669,6 +2918,8 @@ function stepSummons(ctx: NativeTroopContext, u: Unit, s: NativeUnitStats, at: n
   const battle = ctx.battle;
   const state = u.native!;
   state.summonAt ??= (u.spawnedAt ?? at) + s.summonDelay;
+  const due = state.summonAt <= at + 1e-9 && u.hp > 0;
+  if (!due && !(battle.nativePetSummonRecall && isPetUnitKind(u.kind))) return;
   const kind = unitKindForName(s.summon) as UnitKind | undefined;
   if (
     !kind ||
@@ -2685,6 +2936,7 @@ function stepSummons(ctx: NativeTroopContext, u: Unit, s: NativeUnitStats, at: n
     : battle.nativeWitchRecall && (u.kind === 'witch' || u.kind === 'superwitch')
       ? (state.summonerId ?? u.id)
       : u.id;
+  if (!due) return;
   const interval =
     battle.nativeWitchSummonCadence && u.kind === 'witch'
       ? s.summonCooldown
@@ -2917,7 +3169,7 @@ function stepRuinWitch(
       : findPath(
           u,
           { x: pile.x, y: pile.y, level: pile.level, kind: pile.kind } as Building,
-          ctx.buildings.filter((b) => b.hp > 0),
+          ctx.buildings,
           1,
           !!ctx.battle.nativeSubtiles,
           [],
@@ -3187,25 +3439,34 @@ function stepNativeHealer(
   let target = boundMaster && ally(boundMaster) ? boundMaster : undefined;
   const bound = !!target;
   if (bound) u.healTarget = target!.id;
-  if (!bound && u.healTarget !== undefined)
-    for (const a of units)
-      if (a.id === u.healTarget && ally(a)) {
-        target = a;
-        break;
-      }
+  if (!bound && u.healTarget !== undefined) {
+    const existing = findUnitById(battle, u.healTarget);
+    if (existing && ally(existing)) target = existing;
+  }
   if (!bound && (!target || target.hp >= target.maxHp)) {
     // The first of the old sort by (already full, distance, id): a single pass over the
     // roster keeps the same winner without the filtered copy and the O(n log n) sort.
     target = undefined;
     let bestFull = 1,
       bestDistance = Infinity;
-    for (const a of units) {
-      if (!ally(a)) continue;
-      if (!((s.airTargets || !TROOPS[a.kind].flying) && (s.groundTargets || TROOPS[a.kind].flying)))
-        continue;
-      const full = Number(a.hp >= a.maxHp);
+    const ux = u.x,
+      uy = u.y;
+    const airTargets = s.airTargets,
+      groundTargets = s.groundTargets;
+    for (let i = 0; i < units.length; i++) {
+      const a = units[i];
+      if (a.hp <= 0 || a.id === u.id || a.ejected) continue;
+      const full = a.hp >= a.maxHp ? 1 : 0;
       if (full > bestFull) continue;
-      const d = distance2D(a.x - u.x, a.y - u.y);
+      if ((a.spawnedAt ?? 0) > battle.elapsed + 1e-9) continue;
+      const aFlying = !!TROOPS[a.kind].flying;
+      if (!((airTargets || !aFlying) && (groundTargets || aFlying))) continue;
+      const dx = a.x - ux;
+      const dy = a.y - uy;
+      if (full === bestFull && (dx > bestDistance || dx < -bestDistance || dy > bestDistance || dy < -bestDistance))
+        continue;
+      if (!eligible(battle, a)) continue;
+      const d = distance2D(dx, dy);
       if (full < bestFull || d < bestDistance || (d === bestDistance && a.id < target!.id)) {
         bestFull = full;
         bestDistance = d;
@@ -3329,7 +3590,7 @@ export function targetableUnit(battle: Battle, u: Unit) {
   if (!battle.nativeRoster || !u.native) return true;
   if (u.native.untargetable) return false;
   if ((u.native.effects?.invisibleUntil ?? 0) > battle.elapsed + 1e-9) return false;
-  if (nativeBehavior(battle, u.kind) && statsFor(battle, u).underground && !u.native.surfaced)
+  if (!u.native.surfaced && nativeBehavior(battle, u.kind) && statsFor(battle, u).underground)
     return false;
   return true;
 }

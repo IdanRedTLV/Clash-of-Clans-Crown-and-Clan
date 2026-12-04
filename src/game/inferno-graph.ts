@@ -4,7 +4,7 @@ import {
   NATIVE_IDENTITY,
   nativeVertices,
   type NativeScenePose,
-  nativeScenePoses,
+  nativeScenePosesShared,
   type NativeMatrix,
   type NativeMeshGraph,
 } from './native-mesh';
@@ -23,6 +23,9 @@ export const loadInfernoArt = () => INFERNO_SOURCE.load();
 export const infernoArtLoaded = () => INFERNO_SOURCE.loaded;
 export const infernoGraph = () => INFERNO_SOURCE.get();
 
+const EMPTY_CONTROLS: Readonly<Record<string, number | false>> = {};
+const AMMO_OFF_CONTROLS: Readonly<Record<string, number | false>> = { ammo: false };
+
 /** Original source layers. The world adapter supplies registration explicitly. */
 export function infernoPoses(
   level: number,
@@ -34,8 +37,14 @@ export function infernoPoses(
   const { art } = infernoStats(level);
   if (!Number.isFinite(seconds) || seconds < 0) throw new Error('Invalid Inferno art time');
   const sample = (name: string, empty = false) =>
-    nativeScenePoses(infernoGraph(), name, seconds, empty ? { ammo: false } : {}, root);
-  if (state === 'ruin') return sample(art.ExportNameDamaged);
+    nativeScenePosesShared(
+      infernoGraph(),
+      name,
+      seconds,
+      empty ? AMMO_OFF_CONTROLS : EMPTY_CONTROLS,
+      root,
+    );
+  if (state === 'ruin') return sample(art.ExportNameDamaged) as NativeScenePose[];
   const base = sample(art.ExportNameBase);
   if (state === 'constructing') return [...base, ...sample(art.ExportNameConstruction)];
   if (state === 'upgrading')

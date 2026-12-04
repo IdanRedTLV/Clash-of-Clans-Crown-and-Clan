@@ -3,6 +3,7 @@ import type { NativeBattleHero } from './native-heroes';
 import type { NativeUnitStats } from './native-units';
 import { nativeRow, num, seconds, text, tiles } from './native-data';
 import { petRow } from './native-hero-data';
+import { findUnitById } from './friendly-unit';
 
 function jellyAbility(level: number) {
   const pet = petRow('jelly', level);
@@ -11,7 +12,7 @@ function jellyAbility(level: number) {
 
 export function updateJellyAttachment(battle: Battle, owner: NativeBattleHero, hero: Unit) {
   if (!battle.nativeJellyAttachment || owner.pet?.kind !== 'jelly') return;
-  const pet = battle.units.find((unit) => unit.id === owner.petId);
+  const pet = findUnitById(battle, owner.petId);
   if (!pet?.native) return;
   const active =
     hero.hp > 0 &&
@@ -35,9 +36,12 @@ export function updateJellyAttachment(battle: Battle, owner: NativeBattleHero, h
 
 export function stepJellyAttachments(battle: Battle) {
   if (!battle.nativeJellyAttachment) return;
-  for (const owner of battle.nativeHeroes ?? []) {
+  const heroes = battle.nativeHeroes;
+  if (!heroes || !heroes.length) return;
+  for (let i = 0; i < heroes.length; i++) {
+    const owner = heroes[i];
     if (owner.pet?.kind !== 'jelly') continue;
-    const hero = battle.units.find((unit) => unit.id === owner.unitId);
+    const hero = findUnitById(battle, owner.unitId);
     if (hero) updateJellyAttachment(battle, owner, hero);
   }
 }

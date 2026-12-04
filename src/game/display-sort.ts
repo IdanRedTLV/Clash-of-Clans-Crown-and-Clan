@@ -68,13 +68,33 @@ export function sortByDepth(list: Sortable[]) {
       }
       const middle = runs[r + 1],
         end = runs[r + 2];
-      let a = start,
-        b = middle,
-        out = start;
-      while (a < middle && b < end)
-        into[out++] = keys[from[a]] <= keys[from[b]] ? from[a++] : from[b++];
-      while (a < middle) into[out++] = from[a++];
-      while (b < end) into[out++] = from[b++];
+      // Adjacent merged runs that do not overlap need no per-element key comparisons.
+      if (keys[from[middle - 1]] <= keys[from[middle]]) {
+        into.set(from.subarray(start, end), start);
+      } else {
+        let a = start,
+          b = middle,
+          out = start;
+        let ai = from[a],
+          bi = from[b];
+        let ak = keys[ai],
+          bk = keys[bi];
+        for (;;) {
+          if (ak <= bk) {
+            into[out++] = ai;
+            if (++a === middle) break;
+            ai = from[a];
+            ak = keys[ai];
+          } else {
+            into[out++] = bi;
+            if (++b === end) break;
+            bi = from[b];
+            bk = keys[bi];
+          }
+        }
+        while (a < middle) into[out++] = from[a++];
+        while (b < end) into[out++] = from[b++];
+      }
       runs[merged] = start;
       merged++;
     }
@@ -91,7 +111,8 @@ export function sortByDepth(list: Sortable[]) {
     stamp = 1;
   }
   for (let i = 0; i < n; i++) {
-    if (placed[i] === stamp) continue;
+    const first = from[i];
+    if (first === i || placed[i] === stamp) continue;
     let at = i;
     const held = list[i];
     for (;;) {

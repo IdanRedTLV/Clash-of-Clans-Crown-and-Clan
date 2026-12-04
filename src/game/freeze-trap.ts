@@ -47,36 +47,51 @@ export function stepFreezeTrap(context: LateCombatContext) {
 }
 
 function triggerFreezeTraps(battle: Battle) {
-  for (const trap of buildingsOfNpc(battle, 'freeze-trap')) {
+  const traps = buildingsOfNpc(battle, 'freeze-trap');
+  if (!traps.length) return;
+  const elapsed = battle.elapsed;
+  const units = battle.units;
+  const nativeTrigger = !!battle.nativeFreezeTrapTriggerRules;
+  for (let ti = 0; ti < traps.length; ti++) {
+    const trap = traps[ti];
     if (trap.constructing || trap.upgradeEnd) continue;
     if (battle.traps[trap.id]) continue;
-    const c = {
-      x: trap.x + BUILDINGS[trap.kind].size / 2,
-      y: trap.y + BUILDINGS[trap.kind].size / 2,
-    };
-    const nearby = battle.units.filter(
-      (u) =>
-        eligible(u, battle.elapsed) &&
-        (!battle.nativeFreezeTrapTriggerRules || unitTriggersTraps(u)) &&
-        (u.hero ? 25 : TROOPS[u.kind].space) >= FREEZE_TRAP.minHousing &&
-        (TROOPS[u.kind].flying ? FREEZE_TRAP.air : FREEZE_TRAP.ground) &&
-        distance2D(u.x - c.x, u.y - c.y) <= FREEZE_TRAP.trigger,
-    );
-    if (!nearby.length) continue;
-    nearby.sort(
-      (a, b) => distance2D(a.x - c.x, a.y - c.y) - distance2D(b.x - c.x, b.y - c.y) || a.id - b.id,
-    );
+    const half = BUILDINGS[trap.kind].size / 2;
+    const cx = trap.x + half,
+      cy = trap.y + half;
+    let best: Unit | undefined;
+    let bestDist = Infinity;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!eligible(u, elapsed)) continue;
+      if ((u.hero ? 25 : TROOPS[u.kind].space) < FREEZE_TRAP.minHousing) continue;
+      if (!(TROOPS[u.kind].flying ? FREEZE_TRAP.air : FREEZE_TRAP.ground)) continue;
+      const dx = u.x - cx;
+      if (dx > FREEZE_TRAP.trigger || dx < -FREEZE_TRAP.trigger) continue;
+      const dy = u.y - cy;
+      if (dy > FREEZE_TRAP.trigger || dy < -FREEZE_TRAP.trigger) continue;
+      if (nativeTrigger && !unitTriggersTraps(u)) continue;
+      const dist = distance2D(dx, dy);
+      if (dist > FREEZE_TRAP.trigger) continue;
+      if (best === undefined || dist < bestDist || (dist === bestDist && u.id < best.id)) {
+        best = u;
+        bestDist = dist;
+      }
+    }
+    if (!best) continue;
     battle.traps[trap.id] = {
-      activatedAt: battle.elapsed,
+      activatedAt: elapsed,
       resolved: false,
-      targetId: nearby[0].id,
-      ...c,
+      targetId: best.id,
+      x: cx,
+      y: cy,
     };
-    const castAt = battle.elapsed + FREEZE_TRAP.delay;
+    const castAt = elapsed + FREEZE_TRAP.delay;
     (battle.late!.freezeTrap ??= { casts: {} }).casts[trap.id] = {
       trapId: trap.id,
-      ...c,
-      activatedAt: battle.elapsed,
+      x: cx,
+      y: cy,
+      activatedAt: elapsed,
       castAt,
       hitAt: castAt + FREEZE_SPELL.hitTime,
       hit: false,

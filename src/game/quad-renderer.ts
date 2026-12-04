@@ -1,5 +1,21 @@
 import Phaser from 'phaser';
 
+function textureSampleTree(lo: number, hi: number): string {
+  if (lo + 1 >= hi) return `return texture2D(uMainSampler[${lo}], texCoord);`;
+  const mid = (lo + hi) >> 1;
+  const left = textureSampleTree(lo, mid);
+  const right = textureSampleTree(mid, hi);
+  return `#if TEXTURE_COUNT > ${mid}
+if (outTexDatum < ${mid - 1}.5) {
+${left}
+} else {
+${right}
+}
+#else
+${left}
+#endif`;
+}
+
 function stableTextureSampling(
   renderer: Phaser.Renderer.WebGL.WebGLRenderer,
   node: Phaser.Renderer.WebGL.RenderNodes.BatchHandlerQuad,
@@ -8,12 +24,9 @@ function stableTextureSampling(
   if (sampler) {
     // The engine compares an interpolated float texture ID with exact integers.
     // Rounding near IDs such as 3 and 5 can fall through to transparent black.
-    // Half-integer boundaries keep all pixels in the intended texture slot.
-    const branches = Array.from(
-      { length: renderer.maxTextures },
-      (_, i) =>
-        `#if TEXTURE_COUNT > ${i}\nif (outTexDatum < ${i}.5) return texture2D(uMainSampler[${i}], texCoord);\n#endif`,
-    ).join('\n');
+    // A balanced binary tree on half-integer boundaries keeps all pixels in the
+    // intended texture slot in O(log2 N) comparisons (4 max for 16 samplers).
+    const tree = textureSampleTree(0, Math.max(1, renderer.maxTextures));
     node.programManager.replaceAddition(sampler.name, {
       name: 'StableTextureSampling',
       // A distinct tag prevents Phaser replacing this sampler when it adjusts
@@ -25,8 +38,7 @@ vec4 getTexture(vec2 texCoord) {
 #if TEXTURE_COUNT == 1
 return texture2D(uMainSampler[0], texCoord);
 #else
-${branches}
-return vec4(0.0);
+${tree}
 #endif
 }`,
         fragmentProcess: 'vec4 fragColor = getTexture(texCoord);',
@@ -83,18 +95,25 @@ function nativeColorTint(node: Phaser.Renderer.WebGL.RenderNodes.BatchHandlerQua
   return true;
 }
 
+type NativeIndexState = {
+  flags: Uint8Array;
+  maxNative: number;
+};
+
 type NativeIndexedQuad = Phaser.Renderer.WebGL.RenderNodes.BatchHandlerQuad & {
   /** Kept on the node so timestamped development imports cannot wrap its hooks twice. */
-  nativeTriangleIndexFlags?: Uint8Array;
+  nativeTriangleIndexState?: NativeIndexState;
 };
 
 /** Share four vertices without changing either native triangle's vertex order. */
 function nativeTriangleIndices(node: Phaser.Renderer.WebGL.RenderNodes.BatchHandlerQuad) {
   const indexed = node as NativeIndexedQuad;
-  const cached = indexed.nativeTriangleIndexFlags;
+  const cached = indexed.nativeTriangleIndexState;
   if (cached) return cached;
   const flags = new Uint8Array(node.instancesPerBatch);
+  const state: NativeIndexState = { flags, maxNative: -1 };
   const previous = new Uint8Array(flags.length);
+  let prevMaxNative = -1;
   const indices = new Uint16Array(node.indexBuffer.dataBuffer);
   const renderer = node.manager.renderer;
   // This element buffer now changes between batches. Keep the managed wrapper's hint in
@@ -119,13 +138,15 @@ function nativeTriangleIndices(node: Phaser.Renderer.WebGL.RenderNodes.BatchHand
     originalSetup.call(this, drawingContext);
     if (uploaded) return;
     uploaded = true;
+    const limit = Math.min(this.instanceCount - 1, Math.max(state.maxNative, prevMaxNative));
+    if (limit < 0) return;
     let first = this.instanceCount,
       last = -1;
-    for (let slot = 0; slot < this.instanceCount; slot++) {
+    for (let slot = 0; slot <= limit; slot++) {
       const native = flags[slot];
       if (previous[slot] === native) continue;
       previous[slot] = native;
-      first = Math.min(first, slot);
+      if (slot < first) first = slot;
       last = slot;
       const at = slot * 6,
         vertex = slot * 4;
@@ -144,6 +165,7 @@ function nativeTriangleIndices(node: Phaser.Renderer.WebGL.RenderNodes.BatchHand
       }
       indices[at + 5] = vertex + 3;
     }
+    prevMaxNative = prevMaxNative > limit ? prevMaxNative : state.maxNative;
     if (last >= first) {
       // Element bindings belong to the VAO: bind this batch's VAO before updating its EBO.
       const renderer = this.manager.renderer;
@@ -162,14 +184,17 @@ function nativeTriangleIndices(node: Phaser.Renderer.WebGL.RenderNodes.BatchHand
     try {
       return originalRun.call(this, drawingContext);
     } finally {
-      flags.fill(0, 0, count);
+      if (state.maxNative >= 0) {
+        flags.fill(0, 0, Math.min(count, state.maxNative + 1));
+        state.maxNative = -1;
+      }
       uploaded = false;
     }
   };
   node.setupUniforms = setup;
   node.run = run;
-  indexed.nativeTriangleIndexFlags = flags;
-  return flags;
+  indexed.nativeTriangleIndexState = state;
+  return state;
 }
 
 /** Carry native tint2 and combine adjacent strip triangles without changing vertex order. */
@@ -178,7 +203,8 @@ function batchTrianglesWithTint2(
   asQuads = false,
 ) {
   const getTint = Phaser.Renderer.WebGL.Utils.getTintAppendFloatAlpha;
-  const indexFlags = asQuads ? nativeTriangleIndices(node) : undefined;
+  const indexState = asQuads ? nativeTriangleIndices(node) : undefined;
+  const indexFlags = indexState?.flags;
   type Batcher = {
     instanceCount: number;
     manager: { setCurrentBatchNode(node: unknown, context: unknown): void };
@@ -203,6 +229,7 @@ function batchTrianglesWithTint2(
     tintMode: number;
     tint: number;
     tint2?: number;
+    _alpha?: number;
     alpha: number;
     texture: { source: { glTexture: unknown }[] };
   };
@@ -238,7 +265,10 @@ function batchTrianglesWithTint2(
     // the off-diagonal terms at zero, so each vertex is a scale and an offset per axis.
     const upright = mb === 0 && mc === 0;
     const flipV = gameObject.flipV;
-    const tint = getTint(gameObject.tint, gameObject.alpha);
+    const tint = getTint(
+      gameObject.tint,
+      gameObject._alpha !== undefined ? gameObject._alpha : gameObject.alpha,
+    );
     const tint2 = ((gameObject.tintMode << 24) | ((gameObject.tint2 ?? 0) & 0xffffff)) >>> 0;
     const sources = gameObject.texture.source;
     const floatsPerInstance = this.floatsPerInstance;
@@ -251,6 +281,7 @@ function batchTrianglesWithTint2(
     // is a call into the texture batcher for an answer that has not changed.
     let lastSource = -1;
     let textureDatum = 0;
+    const fast = upright && !round;
     for (let i = 0; i < triangles; i++) {
       const i4 = i * 4;
       const source = indices[i4 + 3];
@@ -265,38 +296,155 @@ function batchTrianglesWithTint2(
         indices[i4 + 7] === source &&
         indices[i4 + 4] === indices[i4 + 2] &&
         indices[i4 + 5] === indices[i4 + 1];
-      if (paired) indexFlags[this.instanceCount] = 1;
-      for (let corner = 0; corner < (paired ? 4 : 3); corner++) {
-        // Sprite vertex order is BL, TL, BR, TR: b, a, c, c draws the original a, b, c.
-        const target = !paired && asQuads && corner < 2 ? 1 - corner : corner;
-        let offset = baseOffset + target * 7;
-        const v = indices[paired && corner === 3 ? i4 + 6 : i4 + corner] * 4;
-        const vx = vertices[v],
-          vy = vertices[v + 1];
-        let x: number, y: number;
-        if (upright) {
-          x = ma * vx + mtx;
-          y = md * vy + mty;
-        } else {
-          x = ma * vx + mc * vy + mtx;
-          y = mb * vx + md * vy + mty;
-        }
-        if (round) {
-          x = Math.round(x);
-          y = Math.round(y);
-        }
-        const texV = vertices[v + 3];
-        viewF32[offset++] = x;
-        viewF32[offset++] = y;
-        viewF32[offset++] = vertices[v + 2];
-        viewF32[offset++] = flipV ? 1 - texV : texV;
-        viewF32[offset++] = textureDatum;
-        viewU32[offset++] = tint2;
-        viewU32[offset++] = tint;
+      if (paired) {
+        indexFlags[this.instanceCount] = 1;
+        indexState!.maxNative = this.instanceCount;
       }
-      if (asQuads && !paired)
-        // Copy all seven attribute words exactly; transform each source vertex only once.
-        viewU32.copyWithin(baseOffset + 21, baseOffset + 14, baseOffset + 21);
+      if (fast) {
+        const v0 = indices[i4] * 4,
+          v1 = indices[i4 + 1] * 4,
+          v2 = indices[i4 + 2] * 4;
+        if (paired) {
+          const v3 = indices[i4 + 6] * 4;
+          let o = baseOffset;
+          const t0 = vertices[v0 + 3],
+            t1 = vertices[v1 + 3],
+            t2 = vertices[v2 + 3],
+            t3 = vertices[v3 + 3];
+          viewF32[o] = ma * vertices[v0] + mtx;
+          viewF32[o + 1] = md * vertices[v0 + 1] + mty;
+          viewF32[o + 2] = vertices[v0 + 2];
+          viewF32[o + 3] = flipV ? 1 - t0 : t0;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+          o += 7;
+          viewF32[o] = ma * vertices[v1] + mtx;
+          viewF32[o + 1] = md * vertices[v1 + 1] + mty;
+          viewF32[o + 2] = vertices[v1 + 2];
+          viewF32[o + 3] = flipV ? 1 - t1 : t1;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+          o += 7;
+          viewF32[o] = ma * vertices[v2] + mtx;
+          viewF32[o + 1] = md * vertices[v2 + 1] + mty;
+          viewF32[o + 2] = vertices[v2 + 2];
+          viewF32[o + 3] = flipV ? 1 - t2 : t2;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+          o += 7;
+          viewF32[o] = ma * vertices[v3] + mtx;
+          viewF32[o + 1] = md * vertices[v3 + 1] + mty;
+          viewF32[o + 2] = vertices[v3 + 2];
+          viewF32[o + 3] = flipV ? 1 - t3 : t3;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+        } else if (asQuads) {
+          // Sprite vertex order is BL, TL, BR, TR: b, a, c, c draws the original a, b, c.
+          const t0 = vertices[v0 + 3],
+            t1 = vertices[v1 + 3],
+            t2 = vertices[v2 + 3];
+          const x2 = ma * vertices[v2] + mtx,
+            y2 = md * vertices[v2 + 1] + mty,
+            u2 = vertices[v2 + 2],
+            tv2 = flipV ? 1 - t2 : t2;
+          let o = baseOffset;
+          viewF32[o] = ma * vertices[v1] + mtx;
+          viewF32[o + 1] = md * vertices[v1 + 1] + mty;
+          viewF32[o + 2] = vertices[v1 + 2];
+          viewF32[o + 3] = flipV ? 1 - t1 : t1;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+          o += 7;
+          viewF32[o] = ma * vertices[v0] + mtx;
+          viewF32[o + 1] = md * vertices[v0 + 1] + mty;
+          viewF32[o + 2] = vertices[v0 + 2];
+          viewF32[o + 3] = flipV ? 1 - t0 : t0;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+          o += 7;
+          viewF32[o] = x2;
+          viewF32[o + 1] = y2;
+          viewF32[o + 2] = u2;
+          viewF32[o + 3] = tv2;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+          o += 7;
+          viewF32[o] = x2;
+          viewF32[o + 1] = y2;
+          viewF32[o + 2] = u2;
+          viewF32[o + 3] = tv2;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+        } else {
+          const t0 = vertices[v0 + 3],
+            t1 = vertices[v1 + 3],
+            t2 = vertices[v2 + 3];
+          let o = baseOffset;
+          viewF32[o] = ma * vertices[v0] + mtx;
+          viewF32[o + 1] = md * vertices[v0 + 1] + mty;
+          viewF32[o + 2] = vertices[v0 + 2];
+          viewF32[o + 3] = flipV ? 1 - t0 : t0;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+          o += 7;
+          viewF32[o] = ma * vertices[v1] + mtx;
+          viewF32[o + 1] = md * vertices[v1 + 1] + mty;
+          viewF32[o + 2] = vertices[v1 + 2];
+          viewF32[o + 3] = flipV ? 1 - t1 : t1;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+          o += 7;
+          viewF32[o] = ma * vertices[v2] + mtx;
+          viewF32[o + 1] = md * vertices[v2 + 1] + mty;
+          viewF32[o + 2] = vertices[v2 + 2];
+          viewF32[o + 3] = flipV ? 1 - t2 : t2;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+        }
+      } else {
+        for (let corner = 0; corner < (paired ? 4 : 3); corner++) {
+          // Sprite vertex order is BL, TL, BR, TR: b, a, c, c draws the original a, b, c.
+          const target = !paired && asQuads && corner < 2 ? 1 - corner : corner;
+          let offset = baseOffset + target * 7;
+          const v = indices[paired && corner === 3 ? i4 + 6 : i4 + corner] * 4;
+          const vx = vertices[v],
+            vy = vertices[v + 1];
+          let x: number, y: number;
+          if (upright) {
+            x = ma * vx + mtx;
+            y = md * vy + mty;
+          } else {
+            x = ma * vx + mc * vy + mtx;
+            y = mb * vx + md * vy + mty;
+          }
+          if (round) {
+            x = Math.round(x);
+            y = Math.round(y);
+          }
+          const texV = vertices[v + 3];
+          viewF32[offset++] = x;
+          viewF32[offset++] = y;
+          viewF32[offset++] = vertices[v + 2];
+          viewF32[offset++] = flipV ? 1 - texV : texV;
+          viewF32[offset++] = textureDatum;
+          viewU32[offset++] = tint2;
+          viewU32[offset++] = tint;
+        }
+        if (asQuads && !paired)
+          // Copy all seven attribute words exactly; transform each source vertex only once.
+          viewU32.copyWithin(baseOffset + 21, baseOffset + 14, baseOffset + 21);
+      }
       if (paired) i++;
       this.instanceCount++;
       this.currentBatchEntry.count++;

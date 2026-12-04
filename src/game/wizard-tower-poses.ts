@@ -1,6 +1,8 @@
 import effects from '../../reference/wizard-tower/effects.json' with { type: 'json' };
 import {
-  nativeScenePoses,
+  markSharedPoses,
+  nativeScenePosesShared,
+  nativeScenePosesTransformed,
   nativeVertices,
   type NativeMeshGraph,
   type NativeMatrix,
@@ -51,20 +53,57 @@ const animation = (level: number) =>
 export const wizardProjectileRow = (level: number) =>
   effects.projectiles[levelRow(level).projectile as keyof typeof effects.projectiles][0];
 
+const EMPTY_CONTROLS: Readonly<Record<string, number | false>> = {};
+const WIZARD_TOWER_ROOT: NativeMatrix = [
+  WIZARD_TOWER_ART.scale,
+  0,
+  -WIZARD_TOWER_ART.anchorX * WIZARD_TOWER_ART.scale,
+  0,
+  WIZARD_TOWER_ART.scale,
+  -WIZARD_TOWER_ART.anchorY * WIZARD_TOWER_ART.scale,
+];
+const TOWER_WIZARD_ROOT: NativeMatrix = [
+  WIZARD_TOWER_ART.scale,
+  0,
+  WIZARD_TOWER_ART.roofX,
+  0,
+  WIZARD_TOWER_ART.scale,
+  (WIZARD_TOWER_ART.roofY - WIZARD_TOWER_ART.anchorY) * WIZARD_TOWER_ART.scale,
+];
+const TOWER_WIZARD_ROOT_FLIP: NativeMatrix = [
+  -WIZARD_TOWER_ART.scale,
+  0,
+  WIZARD_TOWER_ART.roofX,
+  0,
+  WIZARD_TOWER_ART.scale,
+  (WIZARD_TOWER_ART.roofY - WIZARD_TOWER_ART.anchorY) * WIZARD_TOWER_ART.scale,
+];
+const towerBodyCache = new Map<string, NativeScenePose[]>();
+const reducedWizardCache = new WeakMap<readonly NativeScenePose[], NativeScenePose[]>();
+
 export function wizardTowerPoses(level: number, state: WizardTowerVisualState) {
   levelRow(level);
+  const cacheKey = `${level}:${state}`;
+  const cached = towerBodyCache.get(cacheKey);
+  if (cached) return cached;
   const row = BODY.get().levels[level - 1];
-  const { scale, anchorX, anchorY } = WIZARD_TOWER_ART;
-  const root: NativeMatrix = [scale, 0, -anchorX * scale, 0, scale, -anchorY * scale];
-  const sample = (name: string) => nativeScenePoses(wizardTowerGraph(), name, 0, {}, root);
-  if (state === 'ruin') return sample(row.ExportNameDamaged);
-  if (state === 'constructing')
-    return [...sample(row.ExportNameBase), ...sample(row.ExportNameConstruction)];
-  return [
-    ...sample(row.ExportNameBase),
-    ...sample(row.ExportName),
-    ...(state === 'upgrading' ? sample(row.ExportNameBuildAnim) : []),
-  ];
+  const sample = (name: string) =>
+    nativeScenePosesShared(wizardTowerGraph(), name, 0, EMPTY_CONTROLS, WIZARD_TOWER_ROOT);
+  let result: NativeScenePose[];
+  if (state === 'ruin') result = sample(row.ExportNameDamaged) as NativeScenePose[];
+  else if (state === 'constructing')
+    result = markSharedPoses([
+      ...sample(row.ExportNameBase),
+      ...sample(row.ExportNameConstruction),
+    ]);
+  else
+    result = markSharedPoses([
+      ...sample(row.ExportNameBase),
+      ...sample(row.ExportName),
+      ...(state === 'upgrading' ? sample(row.ExportNameBuildAnim) : []),
+    ]);
+  towerBodyCache.set(cacheKey, result);
+  return result;
 }
 /** Original views face right; mirror them for targets to the left of the tower. */
 export function towerWizardFacing(dx: number, dy: number) {
@@ -120,23 +159,27 @@ export function towerWizardPose(
 export function towerWizardPoses(level: number, pose: TowerWizardPose, reduced = false) {
   const rows = animation(level),
     row = rows[pose.action === 'idle' ? 0 : 1];
-  const s = WIZARD_TOWER_ART.scale; // Original Wizard animation rows have no extra scale.
-  const root: NativeMatrix = [
-    pose.flip ? -s : s,
-    0,
-    WIZARD_TOWER_ART.roofX,
-    0,
-    s,
-    (WIZARD_TOWER_ART.roofY - WIZARD_TOWER_ART.anchorY) * s,
-  ];
-  const poses = nativeScenePoses(
+  const root = pose.flip ? TOWER_WIZARD_ROOT_FLIP : TOWER_WIZARD_ROOT;
+  const poses = nativeScenePosesShared(
     towerWizardGraph(),
     row.ExportName + '_' + pose.direction,
     pose.time,
-    {},
+    EMPTY_CONTROLS,
     root,
-  );
-  return reduced ? poses.filter((p) => p.blend !== 8) : poses;
+  ) as NativeScenePose[];
+  if (!reduced) return poses;
+  let filtered = reducedWizardCache.get(poses);
+  if (!filtered) {
+    let anyAdd = false;
+    for (let i = 0; i < poses.length; i++)
+      if (poses[i].blend === 8) {
+        anyAdd = true;
+        break;
+      }
+    filtered = anyAdd ? markSharedPoses(poses.filter((p) => p.blend !== 8)) : poses;
+    reducedWizardCache.set(poses, filtered);
+  }
+  return filtered;
 }
 const bounds = new Map<string, [number, number, number, number]>();
 export function wizardTowerBounds(level: number, state: WizardTowerVisualState = 'setup') {
@@ -222,6 +265,6 @@ export function wizardProjectilePose(
     export: row.ExportName,
     rotation: angle,
     time,
-    poses: nativeScenePoses(wizardEffectGraph(), row.ExportName, time, {}, [c, -sn, 0, sn, c, 0]),
+    poses: nativeScenePosesTransformed(wizardEffectGraph(), row.ExportName, time, [c, -sn, 0, sn, c, 0]),
   };
 }

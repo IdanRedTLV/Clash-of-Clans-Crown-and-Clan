@@ -2,9 +2,13 @@ import { nativeSuperLicence, nativeSuperLicences, num, text } from './native-dat
 import { TROOP_SOURCE } from './native-units';
 import source from '../../reference/full-client/progression.json' with { type: 'json' };
 import type { TroopKind } from './data';
-export const isSiege = (kind: string) =>
-  (source.troopDefs as Record<string, { ProductionBuilding?: string }>)[kind]
-    ?.ProductionBuilding === 'Siege Workshop';
+const SIEGE_KINDS: Record<string, true> = Object.create(null);
+for (const [kind, def] of Object.entries(
+  source.troopDefs as Record<string, { ProductionBuilding?: string }>,
+)) {
+  if (def?.ProductionBuilding === 'Siege Workshop') SIEGE_KINDS[kind] = true;
+}
+export const isSiege = (kind: string) => SIEGE_KINDS[kind] === true;
 // Both are pure functions of static data and run per unit per tick through `troopLevel`.
 const licences = new Map<TroopKind, ReturnType<typeof nativeSuperLicence> | undefined>();
 export const superLicence = (kind: TroopKind) => {

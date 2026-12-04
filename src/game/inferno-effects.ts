@@ -36,6 +36,23 @@ const transitionHorizon = finite(
   ),
 );
 
+const defaultIsoLayer = effects[0].IsoLayer;
+const parsedEffects = effects.map((effect, emitterIndex) => {
+  const name = effect.ParticleEmitter;
+  const rows = emitters[name];
+  const row = rows[0];
+  const delaySec = Number(effect.EmitterDelayMs ?? 0) / 1000;
+  const duration = Number(row.EmissionTime) / 1000;
+  const minLifeMs = Number(row.MinLife ?? 0);
+  const maxLifeMs = Number(row.MaxLife ?? 0);
+  const maxLifeSec = (maxLifeMs >= minLifeMs ? maxLifeMs : minLifeMs) / 1000;
+  const endAge = duration + maxLifeSec;
+  const count = Number(row.ParticleCount);
+  const step = count > 0 ? duration / count : 0;
+  const layer = effect.IsoLayer ?? defaultIsoLayer;
+  return { emitterIndex, name, rows, delaySec, duration, maxLifeSec, endAge, count, step, layer };
+});
+
 /**
  * Detached source hit emitters, seeded by immutable pulse tick and beam slot.
  *
@@ -48,60 +65,87 @@ export function infernoImpactPoses(
   reduced: boolean,
   iso: (x: number, y: number) => { x: number; y: number },
   elapsed?: number,
+  inView?: (x: number, y: number) => boolean,
 ): NativeParticlePose[] {
   if (!battle || reduced || (elapsed === undefined && battle.finished)) return [];
+  const infernos = battle.infernos;
+  if (!infernos) return [];
   const now = elapsed ?? battle.elapsed;
   const result: NativeParticlePose[] = [];
-  for (const [id, state] of Object.entries(battle.infernos ?? {}))
-    for (const hit of state.hits) {
-      if (hit.at > now || now - hit.at > hitHorizon) continue;
-      const tick = Math.round((hit.at * 1000) / 64);
+  let rId = 0,
+    rTick = 0,
+    rBase = 0;
+  const random = (slot: number) => visualRandom(rId, rTick, rBase + slot);
+  for (const id in infernos) {
+    const state = infernos[id];
+    const numId = Number(id);
+    const hits = state.hits;
+    for (let hi = 0; hi < hits.length; hi++) {
+      const hit = hits[hi];
+      const dt = now - hit.at;
+      if (dt < 0 || dt > hitHorizon) continue;
       const point = iso(hit.targetX, hit.targetY);
-      const origin = { x: point.x, y: point.y - (hit.toAir ? 46 : 0) };
-      effects.forEach((effect, emitterIndex) => {
-        const name = effect.ParticleEmitter;
-        const rows = emitters[name],
-          row = rows[0];
-        const age = now - hit.at - Number(effect.EmitterDelayMs ?? 0) / 1000;
-        const duration = Number(row.EmissionTime) / 1000;
-        if (age < 0 || age >= duration + Number(row.MaxLife) / 1000) return;
-        const count = Number(row.ParticleCount);
-        for (let i = 0; i < count; i++) {
+      const oy = point.y - (hit.toAir ? 46 : 0);
+      if (inView && !inView(point.x, oy)) continue;
+      const tick = Math.round((hit.at * 1000) / 64);
+      const origin = { x: point.x, y: oy };
+      rId = numId;
+      rTick = tick;
+      const slotBase = hit.slot * 100000;
+      for (let ei = 0; ei < parsedEffects.length; ei++) {
+        const ef = parsedEffects[ei];
+        const age = dt - ef.delaySec;
+        if (age < 0 || age >= ef.endAge) continue;
+        const step = ef.step;
+        const first = step > 0 ? Math.max(0, Math.floor((age - ef.maxLifeSec) / step)) : 0;
+        const last = step > 0 ? Math.min(ef.count - 1, Math.floor(age / step)) : ef.count - 1;
+        if (first > last) continue;
+        const emBase = slotBase + ef.emitterIndex * 1000;
+        const keyPrefix = `inferno:${id}:${tick}:${hit.slot}:${ef.emitterIndex}:`;
+        for (let i = first; i <= last; i++) {
+          const pAge = age - step * i;
+          if (pAge < 0 || pAge >= ef.maxLifeSec) continue;
+          rBase = emBase + i * 16;
           const pose = particle(
-            `inferno:${id}:${tick}:${hit.slot}:${emitterIndex}:${i}`,
-            name,
-            rows,
-            age - (duration * i) / count,
+            keyPrefix + i,
+            ef.name,
+            ef.rows,
+            pAge,
             origin,
-            (randomSlot) =>
-              visualRandom(
-                Number(id),
-                tick,
-                hit.slot * 100000 + emitterIndex * 1000 + i * 16 + randomSlot,
-              ),
-            effect.IsoLayer ?? effects[0].IsoLayer,
+            random,
+            ef.layer,
             false,
           );
           if (pose) result.push(pose);
         }
-      });
+      }
     }
-  for (const [id, state] of Object.entries(battle.infernos ?? {}))
-    for (const event of state.transitions ?? []) {
-      if (event.at > now || now - event.at > transitionHorizon) continue;
-      const name = event.stage === 1 ? 'DarkRay Up2' : 'DarkRay Up3';
-      const tick = Math.round((event.at * 1000) / 64);
-      const pose = particle(
-        `inferno:${id}:transition:${tick}:${event.slot}`,
-        name,
-        emitters[name],
-        now - event.at,
-        iso(event.x, event.y),
-        (slot) => visualRandom(Number(id), tick, 2000000 + event.slot * 16 + slot),
-        'Objects',
-        false,
-      );
-      if (pose) result.push(pose);
+    const transitions = state.transitions;
+    if (transitions) {
+      rId = numId;
+      for (let ti = 0; ti < transitions.length; ti++) {
+        const event = transitions[ti];
+        const dt = now - event.at;
+        if (dt < 0 || dt > transitionHorizon) continue;
+        const point = iso(event.x, event.y);
+        if (inView && !inView(point.x, point.y)) continue;
+        const name = event.stage === 1 ? 'DarkRay Up2' : 'DarkRay Up3';
+        const tick = Math.round((event.at * 1000) / 64);
+        rTick = tick;
+        rBase = 2000000 + event.slot * 16;
+        const pose = particle(
+          `inferno:${id}:transition:${tick}:${event.slot}`,
+          name,
+          emitters[name],
+          dt,
+          point,
+          random,
+          'Objects',
+          false,
+        );
+        if (pose) result.push(pose);
+      }
     }
+  }
   return result;
 }

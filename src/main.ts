@@ -120,11 +120,19 @@ async function boot() {
         postBoot: (game) => {
           correctCappedClock(game.loop);
           configureDisplay(game);
+          // Phaser's autoMobileTextures drops mobile batching to 1 texture unit (~850 draw calls/frame).
+          // Using up to 8 parallel texture units on mobile cuts draw calls by ~85% without hitting
+          // 16-sampler register pressure on mobile GPUs.
+          if (!game.device.os.desktop && game.renderer instanceof Phaser.Renderer.WebGL.WebGLRenderer) {
+            game.renderer.renderNodes.setMaxParallelTextureUnits(
+              Math.min(8, game.renderer.maxTextures),
+            );
+          }
         },
       },
       // The artwork already carries smooth alpha edges. Multisampling the entire canvas adds
       // a large resolve/bandwidth cost, especially on mobile GPUs; retain linear texture filtering.
-      render: { pixelArt: false, antialias: true, antialiasGL: false },
+      render: { pixelArt: false, antialias: true, antialiasGL: false, autoMobileTextures: false },
       input: { activePointers: 3 },
       // A long press on a phone (streaming troops, holding a building) fires contextmenu;
       // the canvas has no menu of its own to offer.

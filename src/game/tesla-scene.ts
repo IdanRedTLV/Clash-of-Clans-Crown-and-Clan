@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import type { Battle, Building } from './model';
 import type { AudioManager } from './audio';
 import { cueAudible, registerCachedSample, type SampleCue } from './sample-audio';
-import { NativeSceneView, quantizedDensity } from './native-scene-view';
+import { NativeSceneView, effectSceneView, quantizedDensity } from './native-scene-view';
 import { presentationLive, presentationTime } from './presentation-clock';
 import { guardRender } from './render-guard';
 import { NativeMeshView, preloadNativeMeshes } from './native-mesh-scene';
@@ -52,6 +52,11 @@ export class TeslaPresentation {
   readonly attacks = new Map<string, NativeSceneView>();
   readonly grass = new Map<string, NativeSceneView>();
   private signatures = new Map<number, string>();
+  private frameSamples = new Map<string, ReturnType<typeof teslaPoses>>();
+  private wanted = new Set<number>();
+  private revealing = new Set<number>();
+  private attacking = new Set<string>();
+  private scattering = new Set<string>();
   private homeSequence = 0;
   private homeEffects: {
     id: number;
@@ -87,6 +92,7 @@ export class TeslaPresentation {
     this.attacks.clear();
     this.grass.clear();
     this.signatures.clear();
+    this.frameSamples.clear();
     this.homeEffects = [];
   }
   destroy() {
@@ -107,10 +113,15 @@ export class TeslaPresentation {
     if (battle) elapsed = presentationTime(battle);
     const camera = this.scene.cameras.main;
     const zoom = quantizedDensity(Math.max(1, camera.zoomX, camera.zoomY));
-    const wanted = new Set<number>(),
-      revealing = new Set<number>(),
-      attacking = new Set<string>(),
-      scattering = new Set<string>();
+    this.frameSamples.clear();
+    const wanted = this.wanted,
+      revealing = this.revealing,
+      attacking = this.attacking,
+      scattering = this.scattering;
+    wanted.clear();
+    revealing.clear();
+    attacking.clear();
+    scattering.clear();
     const cues: SampleCue[] = [];
     const revealClip = teslaGraph().clips[teslaGraph().exports.tesla_appear_fx];
     const duration = revealClip.timeline.length / revealClip.fps;
@@ -139,18 +150,27 @@ export class TeslaPresentation {
         !reduced && (state === 'setup' || state === 'reveal') ? Math.floor(age * 24 + 1e-9) : 0;
       const signature = `${tower.level}:${state}:${frame}:${reduced}:${p.x}:${p.y}:${zoom}`;
       if (this.signatures.get(tower.id) !== signature) {
-        view.render(
-          guardRender(
+        const sampleKey = `${tower.level}:${state}:${frame}:${reduced}`;
+        let poses = this.frameSamples.get(sampleKey);
+        if (!poses) {
+          poses = guardRender(
             `Tesla level ${tower.level}`,
             () => teslaPoses(tower.level, state, age, reduced),
             [],
-          ),
-          p.x,
-          p.y,
-          p.y + (state === 'ruin' ? -2 : 0),
-        );
-        for (const object of view.objects)
-          object.setData('nativeTesla', { id: tower.id, level: tower.level, state });
+          );
+          this.frameSamples.set(sampleKey, poses);
+        }
+        view.render(poses, p.x, p.y, p.y + (state === 'ruin' ? -2 : 0));
+        for (const object of view.objects) {
+          const existing = (object.data?.list as Record<string, unknown> | undefined)
+            ?.nativeTesla as { id?: number; level?: number; state?: TeslaVisualState } | undefined;
+          if (
+            existing?.id !== tower.id ||
+            existing.level !== tower.level ||
+            existing.state !== state
+          )
+            object.setData('nativeTesla', { id: tower.id, level: tower.level, state });
+        }
         this.signatures.set(tower.id, signature);
       }
       if (battle && live)
@@ -187,12 +207,14 @@ export class TeslaPresentation {
             attacking.add(effect.key);
             let fx = this.attacks.get(effect.key);
             if (!fx) {
-              fx = new NativeSceneView(this.scene, 'tesla');
+              fx = effectSceneView(this.scene, 'tesla');
               this.attacks.set(effect.key, fx);
             }
             fx.render(effect.poses, effect.x, effect.y, 8000);
             for (const object of fx.objects) {
-              if (object.getData('nativeTeslaEffect')?.shot !== shot.index)
+              const list = object.data?.list as Record<string, unknown> | undefined;
+              const existing = list?.nativeTeslaEffect as { shot?: number } | undefined;
+              if (existing?.shot !== shot.index)
                 object.setData('nativeTeslaEffect', {
                   id: tower.id,
                   shot: shot.index,
@@ -200,9 +222,11 @@ export class TeslaPresentation {
                 });
               // The arc end follows its (moving) target: refresh the endpoints in place.
               if (effect.role === 'arc') {
-                const zap = object.getData('teslaZap');
-                if (zap) Object.assign(zap, { from, to: end });
-                else object.setData('teslaZap', { from, to: end });
+                const zap = list?.teslaZap as { from: { x: number; y: number }; to: { x: number; y: number } } | undefined;
+                if (zap) {
+                  zap.from = from;
+                  zap.to = end;
+                } else object.setData('teslaZap', { from, to: end });
               }
             }
           }
@@ -221,12 +245,12 @@ export class TeslaPresentation {
             scattering.add(effect.key);
             let grass = this.grass.get(effect.key);
             if (!grass) {
-              grass = new NativeSceneView(this.scene, 'tesla');
+              grass = effectSceneView(this.scene, 'tesla');
               this.grass.set(effect.key, grass);
             }
             grass.render(effect.poses, effect.x, effect.y, effect.depth!);
             for (const object of grass.objects)
-              if (!object.getData('nativeTeslaGrass'))
+              if (!(object.data?.list as Record<string, unknown> | undefined)?.nativeTeslaGrass)
                 object.setData('nativeTeslaGrass', { id: tower.id });
           }
         if (!reduced && age < duration) {
@@ -266,12 +290,12 @@ export class TeslaPresentation {
           scattering.add(key);
           let grass = this.grass.get(key);
           if (!grass) {
-            grass = new NativeSceneView(this.scene, 'tesla');
+            grass = effectSceneView(this.scene, 'tesla');
             this.grass.set(key, grass);
           }
           grass.render(effect.poses, effect.x, effect.y, effect.depth!);
           for (const object of grass.objects)
-            if (!object.getData('nativeTeslaGrass'))
+            if (!(object.data?.list as Record<string, unknown> | undefined)?.nativeTeslaGrass)
               object.setData('nativeTeslaGrass', { id: event.id, kind: event.kind });
         }
       }

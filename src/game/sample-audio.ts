@@ -146,6 +146,7 @@ export class SampleAudio {
   }
   /** Replay pauses and seeks only reset voices following the simulation clock. */
   stop() {
+    if (!this.active.size && !this.ended.size && !this.last) return;
     for (const { source, gain } of this.active.values()) {
       source.onended = null;
       SampleAudio.safeStop(source);

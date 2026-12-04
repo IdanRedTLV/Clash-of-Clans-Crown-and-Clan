@@ -9,7 +9,8 @@ import { nativeUnitStats } from './native-units';
 import { tiles } from './native-data';
 import { hurtUnit, unitHidden } from './native-status';
 import { distance2D } from './distance';
-import { findPath, type Battle, type FX } from './model';
+import { findUnitById } from './friendly-unit';
+import { findPath, type Battle, type FX, type Unit } from './model';
 import type { HeroDefender } from './defenders';
 export interface DefendingHeroSetup {
   kind: HeroKind;
@@ -57,20 +58,55 @@ export function stepDefendingHeroes(battle: Battle, dt: number, effect: (fx: FX)
       row = heroRow(d.hero, d.level);
     const alert = tiles(row, 'AlertRadius') || 12,
       leash = tiles(row, 'MaxSearchRadiusForDefender') || 10;
-    const eligible = battle.units.filter(
-      (u) =>
-        u.hp > 0 &&
-        !u.ejected &&
-        !unitHidden(u, battle.elapsed) &&
-        (!TROOPS[u.kind].flying || stats.airTargets) &&
-        distance2D(u.x - d.home.x, u.y - d.home.y) <= (d.alerted ? leash : alert),
-    );
-    const target =
-      eligible.find((u) => u.id === d.target) ??
-      eligible.sort(
-        (a, b) =>
-          distance2D(a.x - d.x, a.y - d.y) - distance2D(b.x - d.x, b.y - d.y) || a.id - b.id,
-      )[0];
+    const radius = d.alerted ? leash : alert;
+    const elapsed = battle.elapsed;
+    const homeX = d.home.x,
+      homeY = d.home.y;
+    const airTargets = stats.airTargets;
+    let target: Unit | undefined;
+    if (d.target !== null) {
+      const current = findUnitById(battle, d.target);
+      if (
+        current &&
+        current.hp > 0 &&
+        !current.ejected &&
+        (!TROOPS[current.kind].flying || airTargets) &&
+        !unitHidden(current, elapsed)
+      ) {
+        const hx = current.x - homeX,
+          hy = current.y - homeY;
+        if (
+          hx <= radius &&
+          hx >= -radius &&
+          hy <= radius &&
+          hy >= -radius &&
+          distance2D(hx, hy) <= radius
+        )
+          target = current;
+      }
+    }
+    if (!target) {
+      let bestDist = Infinity;
+      const dx0 = d.x,
+        dy0 = d.y;
+      const units = battle.units;
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (u.hp <= 0 || u.ejected) continue;
+        if (TROOPS[u.kind].flying && !airTargets) continue;
+        const hx = u.x - homeX;
+        if (hx > radius || hx < -radius) continue;
+        const hy = u.y - homeY;
+        if (hy > radius || hy < -radius) continue;
+        if (unitHidden(u, elapsed)) continue;
+        if (distance2D(hx, hy) > radius) continue;
+        const dist = distance2D(u.x - dx0, u.y - dy0);
+        if (target === undefined || dist < bestDist || (dist === bestDist && u.id < target.id)) {
+          target = u;
+          bestDist = dist;
+        }
+      }
+    }
     d.target = target?.id ?? null;
     d.alerted = !!target;
     const wasAvoiding = !!d.avoidingPoison;

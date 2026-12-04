@@ -5,7 +5,7 @@ interface DistanceAxes {
 
 /** Goal geometry is unchanged when a collision grid rebuilds after a building falls. */
 export class GoalDistanceAxes {
-  private entries = new Map<string, DistanceAxes>();
+  private entries = new Map<number | string, DistanceAxes>();
 
   constructor(
     private readonly cells: number,
@@ -14,7 +14,10 @@ export class GoalDistanceAxes {
   ) {}
 
   get(x: number, y: number, size: number): DistanceAxes {
-    const key = `${x},${y},${size}`;
+    const key: number | string =
+      (x | 0) === x && (y | 0) === y && (size | 0) === size && x >= 0 && x < 64 && y >= 0 && y < 64 && size >= 0 && size < 64
+        ? (x << 12) | (y << 6) | size
+        : `${x},${y},${size}`;
     const cached = this.entries.get(key);
     if (cached) {
       this.entries.delete(key);

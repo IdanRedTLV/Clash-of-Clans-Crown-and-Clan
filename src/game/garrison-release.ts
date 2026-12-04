@@ -1,7 +1,7 @@
+import { buildingsOfKind, buildingsOfNpc } from './building-lists';
 import { BUILDINGS, TROOPS } from './data';
 import { nativeMiteJump } from './native-mite-jumps';
-import { flag } from './native-data';
-import { nativeUnitRow } from './native-units';
+import { nativeUnitStats } from './native-units';
 import type { Battle, Building } from './model';
 import { spawnGarrisonDefender } from './garrison-combat';
 import {
@@ -47,50 +47,95 @@ const exits = [
 export const garrisonExitOffset = (size: number) => size / 2 - 0.25;
 
 export function stepGarrisonReleases(battle: Battle) {
-  const garrisons = battle.garrisons ?? [];
-  if (!garrisons.length) return;
-  // Nothing to do until some reserve's next search is due: previously every
-  // garrison copied every unit every tick even when the loop below never fired.
+  const garrisons = battle.garrisons;
+  if (!garrisons || !garrisons.length) return;
+  const elapsed = battle.elapsed;
+  const cutoff = elapsed + 1e-9;
+  // Nothing to do until some reserve's next search is due.
   let due = false;
-  for (const reserve of garrisons)
-    if (searchTime(reserve.nextSearch) <= battle.elapsed + 1e-9) {
+  for (let i = 0; i < garrisons.length; i++) {
+    if (searchTime(garrisons[i].nextSearch) <= cutoff) {
       due = true;
       break;
     }
+  }
   if (!due) return;
   const bunkers = new Map<number, Building>();
-  for (const b of battle.buildings) if (isGarrisonBunker(b)) bunkers.set(b.id, b);
+  const castles = buildingsOfKind(battle, 'clancastle');
+  for (let i = 0; i < castles.length; i++) {
+    const b = castles[i];
+    if (b.npc === undefined || b.npc === 'goblin-castle') bunkers.set(b.id, b);
+  }
+  const caves = buildingsOfNpc(battle, 'foreboding-cave');
+  for (let i = 0; i < caves.length; i++) {
+    const b = caves[i];
+    if (b.kind === 'camp') bunkers.set(b.id, b);
+  }
+  // Check whether any due reserve can actually release before scanning battle.units.
+  let canRelease = false;
+  for (let i = 0; i < garrisons.length; i++) {
+    const reserve = garrisons[i];
+    if (searchTime(reserve.nextSearch) > cutoff) continue;
+    const castle = bunkers.get(reserve.castleId);
+    if (!castle || reserve.mode !== 'guard' || castle.hp <= 0) continue;
+    for (let j = 0; j < reserve.troops.length; j++) {
+      if (reserve.troops[j].count > 0) {
+        canRelease = true;
+        break;
+      }
+    }
+    if (canRelease) break;
+  }
+  if (!canRelease) {
+    // Still advance nextSearch on every due reserve with an existing bunker so battle state stays identical.
+    for (let i = 0; i < garrisons.length; i++) {
+      const reserve = garrisons[i];
+      if (!bunkers.has(reserve.castleId)) continue;
+      while (searchTime(reserve.nextSearch) <= cutoff) reserve.nextSearch++;
+    }
+    return;
+  }
   // One snapshot per tick: defender spawns below never touch battle.units.
   // Boogers and source DoesNotOpenCC mite jumps fight defenders without pulling the reserve.
   const targets: GarrisonTarget[] = [];
-  for (const unit of battle.units)
+  const checkNativeRelease = !!battle.nativeGarrisonReleaseEligibility;
+  const totemImmune = !!battle.nativeTotemGarrisonImmunity;
+  const spellSummonImmune = !!battle.nativeSpellSummonGarrisonImmunity;
+  const electroMites = !!battle.nativeElectromites;
+  const units = battle.units;
+  for (let i = 0; i < units.length; i++) {
+    const unit = units[i];
+    if (unit.hp <= 0 || unit.ejected) continue;
+    const kind = unit.kind;
+    if (kind === 'booger' || kind === 'frostmite') continue;
+    if (totemImmune && kind === 'totem') continue;
     if (
-      !(
-        battle.nativeGarrisonReleaseEligibility &&
-        flag(nativeUnitRow(unit.kind, unit.level), 'DoesNotOpenCC')
-      ) &&
-      // Keep the versioned rule checks for historical recordings.
-      !(battle.nativeTotemGarrisonImmunity && unit.kind === 'totem') &&
-      !(
-        battle.nativeSpellSummonGarrisonImmunity &&
-        (unit.kind === 'spellbat' ||
-          unit.kind === 'spellskeletonshielded' ||
-          unit.kind === 'spellskeleton')
-      ) &&
-      unit.kind !== 'booger' &&
-      unit.kind !== 'frostmite' &&
-      !nativeMiteJump(battle, unit.kind) &&
-      !(battle.nativeElectromites && unit.kind === 'electromite')
+      spellSummonImmune &&
+      (kind === 'spellbat' || kind === 'spellskeletonshielded' || kind === 'spellskeleton')
     )
-      targets.push({ ...unit, flying: !!TROOPS[unit.kind].flying });
-  for (const reserve of garrisons) {
+      continue;
+    if (electroMites && kind === 'electromite') continue;
+    if (nativeMiteJump(battle, kind)) continue;
+    if (checkNativeRelease && nativeUnitStats(kind, unit.level).doesNotOpenCC) continue;
+    targets.push({
+      id: unit.id,
+      x: unit.x,
+      y: unit.y,
+      hp: unit.hp,
+      flying: !!TROOPS[kind].flying,
+      spawnedAt: unit.spawnedAt,
+      ejected: unit.ejected,
+    });
+  }
+  for (let i = 0; i < garrisons.length; i++) {
+    const reserve = garrisons[i];
     const castle = bunkers.get(reserve.castleId);
     if (!castle) continue;
     const size = BUILDINGS[castle.kind].size;
     const centerX = castle.x + size / 2,
       centerY = castle.y + size / 2,
       offset = garrisonExitOffset(size);
-    while (searchTime(reserve.nextSearch) <= battle.elapsed + 1e-9) {
+    while (searchTime(reserve.nextSearch) <= cutoff) {
       const at = searchTime(reserve.nextSearch++);
       const troop = releaseGarrisonTroop(
         reserve,

@@ -14,7 +14,7 @@ import { XBOW_PROJECTILES } from './xbow-stats';
 import { WIZARD_TOWER_PROJECTILES } from './wizard-tower-stats';
 import { flag, nativeRow, num } from './native-data';
 import { hurtUnit } from './native-status';
-import { troopHealingEligible } from './friendly-unit';
+import { findUnitById, troopHealingEligible } from './friendly-unit';
 import { nativeProjectileBouncePause } from './native-projectile-step';
 
 export type Weapon =
@@ -315,6 +315,29 @@ export function projectileEffect(p: CombatProjectile, type: 'projectile' | 'impa
 
 /** Static table property: whether a native projectile tracks its target during flight. */
 const trackableByNative = new Map<string, boolean>();
+/** Persistent building ID map per buildings array: buildings are never added/removed in battle. */
+const buildingMaps = new WeakMap<readonly Building[], Map<number, Building>>();
+function findBuildingById(buildings: readonly Building[], id: number): Building | undefined {
+  let map = buildingMaps.get(buildings);
+  if (!map || map.size !== buildings.length) {
+    map = new Map();
+    for (let i = 0; i < buildings.length; i++) map.set(buildings[i].id, buildings[i]);
+    buildingMaps.set(buildings, map);
+  }
+  return map.get(id);
+}
+function findDefenderById(
+  defenders: readonly Defender[] | undefined,
+  count: number,
+  id: number,
+): Defender | undefined {
+  if (!defenders) return undefined;
+  for (let i = 0; i < count; i++) {
+    const d = defenders[i];
+    if (d.id === id) return d;
+  }
+  return undefined;
+}
 
 /** Resolve once even if the shooter died. Direct shots never switch targets. */
 export function stepProjectiles(
@@ -374,35 +397,14 @@ export function stepProjectiles(
     ? new Map(battle.nativeBowlerFlights.map((shot) => [shot.id, shot]))
     : undefined;
   const pending: CombatProjectile[] = [];
-  // Id lookups once per sample without copying the entire unit/building arrays.
-  // Capturing the initial length retains the exact snapshot as the sample began.
-  const lazyIndex = <T extends { id: number }>(list: readonly T[] | undefined) => {
-    const count = list?.length ?? 0;
-    let map: Map<number, T> | undefined;
-    return {
-      get: (id: number) => {
-        if (!map) {
-          map = new Map();
-          if (list)
-            for (let i = 0; i < count; i++) {
-              const item = list[i];
-              map.set(item.id, item);
-            }
-        }
-        return map.get(id);
-      },
-    };
-  };
-  const unitById = lazyIndex(battle.units);
-  const buildingById = lazyIndex(battle.buildings);
-  const defenderById = lazyIndex(battle.defenders);
+  const defenderCount = battle.defenders?.length ?? 0;
   // Tracking bolts travel a bounded distance each sample. Moving a target does
   // not teleport the bolt or preserve an arrival deadline at its old position.
   for (let i = 0; i < initial; i++) {
     const p = shots![i];
     if ((p.weapon !== 'xbowbolt' && !nativeCannon(p) && !nativeArcherTower(p)) || !p.flight)
       continue;
-    const target = unitById.get(p.targetId);
+    const target = findUnitById(battle, p.targetId);
     if (target && target.hp > 0) {
       p.x = target.x;
       p.y = target.y;
@@ -429,10 +431,10 @@ export function stepProjectiles(
   for (let index = 0; index < ordered.length; index++) {
     const p = ordered[index];
     const target = p.targetDefender
-      ? defenderById.get(p.targetId)
+      ? findDefenderById(battle.defenders, defenderCount, p.targetId)
       : p.targetBuilding
-        ? buildingById.get(p.targetId)
-        : unitById.get(p.targetId);
+        ? findBuildingById(battle.buildings, p.targetId)
+        : findUnitById(battle, p.targetId);
     let trackable = true;
     if (
       (p.defense ||

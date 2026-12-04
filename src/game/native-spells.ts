@@ -12,8 +12,9 @@ import {
 import { distance2D } from './distance';
 import { BUILDINGS, TROOPS, isTrap, type BuildingKind, type UnitKind } from './data';
 import { damageDefenders, hurtDefender, isGarrisonDefender, type Defender } from './defenders';
-import { mergeBoost } from './native-boost';
+import { mergeBoost, mergeBoostValues } from './native-boost';
 import { rageModifiers } from './native-rage';
+import { findUnitById } from './friendly-unit';
 import { garrisonStats } from './garrison-kinds';
 import {
   flag,
@@ -361,19 +362,6 @@ export function stepNativeSpells(ctx: NativeSpellContext) {
   }
   const spells = battle.nativeSpells;
   if (!spells?.length) return;
-  let unitById: Map<number, Unit> | undefined;
-  let unitByIdLen = -1;
-  const findUnit = (id: number) => {
-    if (!unitById || unitByIdLen !== battle.units.length) {
-      unitById = new Map();
-      for (let i = 0; i < battle.units.length; i++) {
-        const u = battle.units[i];
-        if (!unitById.has(u.id)) unitById.set(u.id, u);
-      }
-      unitByIdLen = battle.units.length;
-    }
-    return unitById.get(id);
-  };
   let flamePulsesResolved = false;
   let anyEnded = false;
   for (let i = 0; i < spells.length; i++) {
@@ -390,7 +378,7 @@ export function stepNativeSpells(ctx: NativeSpellContext) {
       const at = cast.firstHit + cast.hits * cast.interval;
       if (at > battle.elapsed + 1e-9) break;
       if (cast.follow !== undefined) {
-        const owner = findUnit(cast.follow);
+        const owner = findUnitById(battle, cast.follow);
         if (
           !owner ||
           owner.hp <= 0 ||
@@ -431,9 +419,19 @@ function resolvePulse(ctx: NativeSpellContext, cast: NativeSpellCast, at: number
     y = p.y;
   }
   const radius = info.radius;
-  const inRange = (distance: number) => distance <= radius + 1e-9;
   if (cast.side === 'attack') {
-    harmDefense(ctx, cast, row, info, at, x, y, radius);
+    if (
+      info.damage > 0 ||
+      info.freeze > 0 ||
+      info.stun > 0 ||
+      info.quakeBuilding > 0 ||
+      info.quakeTroop > 0 ||
+      info.poison > 0 ||
+      info.invisible > 0 ||
+      info.destroyWalls ||
+      cast.name === 'Lightning'
+    )
+      harmDefense(ctx, cast, row, info, at, x, y, radius);
     supportAttackers(ctx, cast, row, info, at, x, y, radius);
     if (info.overgrowth) overgrow(ctx, row, at, x, y, radius, cast.id);
     if (info.duplicateHousing) cloneUnits(ctx, cast, row, at, radius);
@@ -442,6 +440,7 @@ function resolvePulse(ctx: NativeSpellContext, cast: NativeSpellCast, at: number
     if (info.chainSpell && cast.hits === 0)
       castNativeSpell(battle, info.chainSpell, info.chainSpellLevel, cast.side, x, y, { at });
   } else {
+    const inRange = (distance: number) => distance <= radius + 1e-9;
     if (info.tornadoForce1 > 0) tornadoPulse(battle, cast, row, at, radius);
     else harmAttackers(ctx, cast, row, at, x, y, inRange);
     supportDefense(battle, cast, row, at, x, y, radius);
@@ -516,11 +515,11 @@ function harmDefense(
       const b = buildings[i];
       if (b.hp <= 0) continue;
       const size = BUILDINGS[b.kind].size;
-      const dx = Math.max(b.x - x, 0, x - b.x - size);
+      const dx = x < b.x ? b.x - x : x > b.x + size ? x - b.x - size : 0;
       if (dx > limit) continue;
-      const dy = Math.max(b.y - y, 0, y - b.y - size);
+      const dy = y < b.y ? b.y - y : y > b.y + size ? y - b.y - size : 0;
       if (dy > limit) continue;
-      if (concealedTesla(battle, b)) continue;
+      if (b.kind === 'tesla' && concealedTesla(battle, b)) continue;
       if (distance2D(dx, dy) > limit) continue;
       // ImmunityWalls excludes the stun; the intrinsic surfacing destruction is separate.
       if (drillWalls && b.kind === 'wall') {
@@ -781,52 +780,82 @@ function supportAttackers(
   const fullHaste = battle.nativeHasteTroopSpeed && cast.name === 'Haste';
   const boostKey = boostsAttackers ? `spell:${cast.id}` : '';
   const shieldPercent = info.shieldProtectionPercent;
+  const nativeRageRules = !!battle.nativeRageRules;
+  const rageHero = boostsAttackers && nativeRageRules ? rageModifiers(row, true, false) : undefined;
+  const rageBase = boostsAttackers && nativeRageRules ? rageModifiers(row, false, false) : undefined;
+  const ragePref =
+    boostsAttackers && nativeRageRules && !fullHaste
+      ? rageModifiers(row, false, true)
+      : rageBase;
+  const legacySpeed = boostsAttackers && !nativeRageRules ? (info.speedBoost * 100) / SPELL_SPEED_SCALE : 0;
+  const legacyDamage = info.damageBoostPercent;
+  const legacyAttackSpeed = info.attackSpeedBoost;
+  const boostUntil = at + boostTime;
+  const spawnCutoff = at + 1e-9;
+  const extraCutoff = at - 1e-9;
+  const extraUntil = extraPermil > 0 ? at + (cast.interval || 0.3) + 1e-6 : 0;
+  const extraCapLimit = extraHealthCap > 0 ? extraHealthCap : Infinity;
+  const heroPassives = !!battle.nativeHeroPassives;
+  const needFlying = (damage < 0 && groundOnly) || jump > 0;
   for (let i = 0; i < units.length; i++) {
     const u = units[i];
-    if (!liveAttacker(u, at) || (isTotem(u) && !affectsTotems)) continue;
-    if (u.native?.siege && immuneSieges) continue;
-    if (excludesOwner && u.id === ownerId) continue;
+    if (u.hp <= 0) continue;
     const dx = u.x - x;
     if (dx > limit || dx < -limit) continue;
     const dy = u.y - y;
     if (dy > limit || dy < -limit) continue;
+    if (u.ejected || (u.spawnedAt ?? 0) > spawnCutoff) continue;
+    const un = u.native;
+    if (un && (un.recalled || un.phoenixWaiting)) continue;
+    if (u.kind === 'totem' && !affectsTotems) continue;
+    if (un?.siege && immuneSieges) continue;
+    if (excludesOwner && u.id === ownerId) continue;
     if (distance2D(dx, dy) > limit) continue;
-    const flying = !!TROOPS[u.kind].flying;
-    if (damage < 0 && !(groundOnly && flying) && !u.native?.noHealing)
+    const flying = needFlying ? !!TROOPS[u.kind].flying : false;
+    if (damage < 0 && !(groundOnly && flying) && !un?.noHealing)
       healUnit(battle, u, -damage * (u.hero ? heroScale : 1));
     if (boostsAttackers) {
-      const scale = u.hero ? 0.5 : 1;
-      const hero = !!u.hero || isHeroUnitKind(u.kind);
-      const stats =
-        battle.nativeRageRules && !hero ? nativeUnitStats(u.kind, u.level ?? 1) : undefined;
-      const preferred = !!(stats?.preferredClass || stats?.preferredBuilding);
-      const modifiers = battle.nativeRageRules
-        ? rageModifiers(row, hero, preferred && !fullHaste)
-        : {
-            speed: ((info.speedBoost * 100) / SPELL_SPEED_SCALE) * scale,
-            damage: info.damageBoostPercent * scale,
-            attackSpeed: info.attackSpeedBoost,
-          };
-      const speed = modifiers.speed;
-      const boostDamage = modifiers.damage;
       const e = unitEffects(u);
       const old = e.boost;
-      // Rage-like boosts never stack; each component keeps the strongest active source.
-      e.boost = battle.nativeRageRules
-        ? mergeBoost(old, boostKey, { until: at + boostTime, ...modifiers }, at)
-        : old && old.until > at + 1e-9
-          ? {
-              until: Math.max(old.until, at + boostTime),
-              speed: Math.max(old.speed ?? 0, speed),
-              damage: Math.max(old.damage, boostDamage),
-              attackSpeed: Math.max(old.attackSpeed ?? 0, info.attackSpeedBoost),
-            }
-          : {
-              until: at + boostTime,
-              speed,
-              damage: boostDamage,
-              attackSpeed: info.attackSpeedBoost,
-            };
+      if (nativeRageRules) {
+        const hero = !!u.hero || isHeroUnitKind(u.kind);
+        let mod = rageHero!;
+        if (!hero) {
+          if (fullHaste) {
+            mod = rageBase!;
+          } else {
+            const stats = nativeUnitStats(u.kind, u.level ?? 1);
+            mod = stats.preferredClass || stats.preferredBuilding ? ragePref! : rageBase!;
+          }
+        }
+        e.boost = mergeBoostValues(
+          old,
+          boostKey,
+          boostUntil,
+          mod.damage,
+          mod.speed,
+          mod.attackSpeed,
+          at,
+        );
+      } else {
+        const scale = u.hero ? 0.5 : 1;
+        const speed = legacySpeed * scale;
+        const boostDamage = legacyDamage * scale;
+        e.boost =
+          old && old.until > spawnCutoff
+            ? {
+                until: Math.max(old.until, boostUntil),
+                speed: Math.max(old.speed ?? 0, speed),
+                damage: Math.max(old.damage, boostDamage),
+                attackSpeed: Math.max(old.attackSpeed ?? 0, legacyAttackSpeed),
+              }
+            : {
+                until: boostUntil,
+                speed,
+                damage: boostDamage,
+                attackSpeed: legacyAttackSpeed,
+              };
+      }
     }
     if (jump && !flying) {
       const e = unitEffects(u);
@@ -839,46 +868,65 @@ function supportAttackers(
     if (shieldTime && !overgrowth) {
       const e = unitEffects(u);
       e.shield =
-        e.shield && e.shield.until > at + 1e-9 && e.shield.percent > shieldPercent
+        e.shield && e.shield.until > spawnCutoff && e.shield.percent > shieldPercent
           ? e.shield
           : { until: at + shieldTime, percent: shieldPercent };
     }
     if (extraPermil > 0) {
       const e = unitEffects(u);
-      const amount = Math.min(
-        extraHealthCap > 0 ? extraHealthCap : Infinity,
-        (u.maxHp * extraPermil) / 1000,
-      );
-      const until = at + (cast.interval || 0.3) + 1e-6;
-      const previous = e.extraHp && e.extraHp.until >= at - 1e-9 ? e.extraHp : undefined;
-      if (battle.nativeHeroPassives) {
+      const rawAmount = (u.maxHp * extraPermil) / 1000;
+      const amount = rawAmount < extraCapLimit ? rawAmount : extraCapLimit;
+      const previous = e.extraHp && e.extraHp.until >= extraCutoff ? e.extraHp : undefined;
+      if (heroPassives) {
         // Overlapping life auras use the strongest live source. Refreshing the
         // radius must neither replenish consumed health nor stack two auras.
-        const sources: Record<number, { until: number; capacity: number }> = {};
-        let capacity = amount;
-        let expires = until;
         const prevSources = previous?.sources;
         if (prevSources) {
+          let capacity = amount;
+          let expires = extraUntil;
+          let existing: { until: number; capacity: number } | undefined;
           for (const key in prevSources) {
             const source = prevSources[key];
-            if (source.until < at - 1e-9) continue;
+            if (source.until < extraCutoff) {
+              delete prevSources[key];
+              continue;
+            }
             const id = Number(key);
-            if (id === cast.id) continue;
-            sources[id] = source;
+            if (id === cast.id) {
+              existing = source;
+              continue;
+            }
             if (source.capacity > capacity) capacity = source.capacity;
             if (source.until > expires) expires = source.until;
           }
+          if (existing) {
+            existing.until = extraUntil;
+            existing.capacity = amount;
+          } else {
+            prevSources[cast.id] = { until: extraUntil, capacity: amount };
+          }
+          const prevCap = previous.capacity;
+          previous.capacity = capacity;
+          previous.until = expires;
+          const nextAmount = previous.amount + capacity - (prevCap ?? capacity);
+          previous.amount = nextAmount > 0 ? nextAmount : 0;
+        } else {
+          const sources: Record<number, { until: number; capacity: number }> = {};
+          sources[cast.id] = { until: extraUntil, capacity: amount };
+          e.extraHp = {
+            sources,
+            capacity: amount,
+            until: extraUntil,
+            amount: previous
+              ? Math.max(0, previous.amount + amount - (previous.capacity ?? amount))
+              : amount,
+          };
         }
-        sources[cast.id] = { until, capacity: amount };
+      } else
         e.extraHp = {
-          sources,
-          capacity,
-          until: expires,
-          amount: previous
-            ? Math.max(0, previous.amount + capacity - (previous.capacity ?? capacity))
-            : capacity,
+          until: extraUntil,
+          amount: previous ? Math.max(previous.amount, amount) : amount,
         };
-      } else e.extraHp = { until, amount: previous ? Math.max(previous.amount, amount) : amount };
     }
     if (immortal) {
       const e = unitEffects(u);

@@ -21,6 +21,8 @@ import {
 } from './native-scene-flatten';
 import {
   includeNativeVertices,
+  isSharedPoses,
+  markSharedPoses,
   nativeMatrix,
   type NativeGroupPose,
   type NativeMatrix,
@@ -115,11 +117,31 @@ export function nativeSceneBounds(
 }
 
 function transformed(poses: readonly NativeScenePose[], matrix: NativeMatrix): NativeScenePose[] {
-  return poses.map((pose) =>
-    'group' in pose
-      ? { ...pose, group: transformed(pose.group, matrix) }
-      : { ...pose, matrix: nativeMatrix(matrix, pose.matrix) },
-  );
+  const n = poses.length;
+  const out = new Array<NativeScenePose>(n);
+  for (let i = 0; i < n; i++) {
+    const pose = poses[i];
+    out[i] =
+      'group' in pose
+        ? {
+            key: pose.key,
+            group: transformed(pose.group, matrix),
+            multiply: pose.multiply,
+            add: pose.add,
+            blend: pose.blend,
+          }
+        : {
+            key: pose.key,
+            texture: pose.texture,
+            vertices: pose.vertices,
+            matrix: nativeMatrix(matrix, pose.matrix),
+            multiply: pose.multiply,
+            add: pose.add,
+            blend: pose.blend,
+            folded: pose.folded,
+          };
+  }
+  return out;
 }
 
 const IDENTITY_COLOR = [1, 1, 1, 1],
@@ -156,13 +178,48 @@ function setGroupColor(image: Phaser.GameObjects.Image, tint: number, tint2: num
  * samples are immutable, so the result is cached by list identity (like
  * flattenDisjointGroups), which also keeps the pose objects stable for the mesh fast path.
  */
-const preparedCache = new WeakMap<readonly NativeScenePose[], readonly NativeScenePose[]>();
-function prepared(poses: readonly NativeScenePose[]) {
+interface PreparedPoses {
+  poses: readonly NativeScenePose[];
+  hasGroup: boolean;
+}
+const preparedCache = new WeakMap<readonly NativeScenePose[], PreparedPoses>();
+const transientPrep: PreparedPoses = { poses: [], hasGroup: false };
+function prepareTransient(poses: readonly NativeScenePose[], allocate: boolean): PreparedPoses {
+  let needsWork = false;
+  for (let i = 0; i < poses.length; i++) {
+    const p = poses[i];
+    if ('group' in p || p.blend === 3) {
+      needsWork = true;
+      break;
+    }
+  }
+  if (!needsWork) {
+    if (allocate) return { poses, hasGroup: false };
+    transientPrep.poses = poses;
+    transientPrep.hasGroup = false;
+    return transientPrep;
+  }
+  const out = isolateMultiplyLeaves(flattenSingleLeafGroups(poses));
+  let hasGroup = false;
+  for (let i = 0; i < out.length; i++) {
+    if ('group' in out[i]) {
+      hasGroup = true;
+      break;
+    }
+  }
+  if (allocate) return { poses: out, hasGroup };
+  transientPrep.poses = out;
+  transientPrep.hasGroup = hasGroup;
+  return transientPrep;
+}
+function prepared(poses: readonly NativeScenePose[]): PreparedPoses {
+  if (!isSharedPoses(poses)) return prepareTransient(poses, false);
   const cached = preparedCache.get(poses);
   if (cached) return cached;
-  const out = isolateMultiplyLeaves(flattenSingleLeafGroups(poses));
-  preparedCache.set(poses, out);
-  return out;
+  const result = prepareTransient(poses, true);
+  if (result.poses !== poses) markSharedPoses(result.poses);
+  preparedCache.set(poses, result);
+  return result;
 }
 /** Direct multiply leaves also need isolation before the two destination passes. */
 function isolateMultiplyLeaves(poses: readonly NativeScenePose[]): readonly NativeScenePose[] {
@@ -358,6 +415,11 @@ export class NativeSceneView {
   }
   /** The quad shader carries group colors, so colored groups need no filter pass. */
   private gpuColor: boolean;
+  private maxTextureSize: number;
+  private lastRawPoses?: readonly NativeScenePose[];
+  private lastFlatten = false;
+  private lastPreparedPoses?: readonly NativeScenePose[];
+  private lastHasGroups = false;
   constructor(
     private scene: Phaser.Scene,
     private prefix: string,
@@ -365,6 +427,7 @@ export class NativeSceneView {
   ) {
     this.renderer = scene.game.renderer as Renderer;
     this.gpuColor = configureNativeQuadColor(this.renderer);
+    this.maxTextureSize = this.renderer.getMaxTextureSize();
     this.leaves = new NativeMeshView(scene, prefix, detached);
     if (!detached) {
       track(this.renderer, this);
@@ -389,19 +452,66 @@ export class NativeSceneView {
     return this.leaves.meshes;
   }
   render(
-    poses: readonly NativeScenePose[],
+    rawPoses: readonly NativeScenePose[],
     x: number,
     y: number,
     depth: number,
     alpha = 1,
-    density = Math.max(1, this.scene.cameras.main.zoomX, this.scene.cameras.main.zoomY),
+    density?: number,
   ) {
-    density = quantizedDensity(density);
-    // Views drawing shared samples (flattenDisjoint) keep the flattened list per sample, so
-    // the pose objects stay stable for the mesh fast path. Other callers build fresh poses
-    // per frame: caching by those would only feed the collector a weak key per render.
-    if (this.flattenDisjoint) poses = prepared(flattenDisjointGroups(poses));
-    else poses = isolateMultiplyLeaves(flattenSingleLeafGroups(poses));
+    // Leaf-only views rendering the exact same input pose list keep identical prepared poses
+    // and identical mesh objects: bypass flattenDisjointGroups, prepared(), and WeakMap lookups.
+    if (
+      rawPoses === this.lastRawPoses &&
+      this.flattenDisjoint === this.lastFlatten &&
+      this.groups.size === 0 &&
+      !this.lastHasGroups &&
+      this.lastPreparedPoses !== undefined &&
+      this.leaves.matchesFastPath(this.lastPreparedPoses)
+    ) {
+      nativeSceneStats.renders++;
+      this.leaves.render(this.lastPreparedPoses, x, y, depth, alpha, true);
+      return;
+    }
+    // Keep the prepared list cached by input identity so shared samples (troops, buildings,
+    // defenses) skip repeated single-leaf flattening / multiply isolation and hit the mesh
+    // view's identical-pose-list fast path.
+    const input = this.flattenDisjoint ? flattenDisjointGroups(rawPoses) : rawPoses;
+    const prep = prepared(input);
+    const poses = prep.poses;
+    const prepHasGroup = prep.hasGroup;
+    // Leaf-only views whose prepared list matches the previous render keep identical objects.
+    if (
+      poses === this.lastPreparedPoses &&
+      this.groups.size === 0 &&
+      !this.lastHasGroups &&
+      this.leaves.matchesFastPath(poses)
+    ) {
+      nativeSceneStats.renders++;
+      this.leaves.render(poses, x, y, depth, alpha, true);
+      this.lastRawPoses = rawPoses;
+      this.lastFlatten = this.flattenDisjoint;
+      return;
+    }
+    // Leaf-only fast path: when no active groups exist and the incoming poses have no groups,
+    // let NativeMeshView assign final depths directly and copy its active run meshes in O(runs).
+    if (!prepHasGroup && this.groups.size === 0) {
+      nativeSceneStats.renders++;
+      this.leaves.render(poses, x, y, depth, alpha, true);
+      const runs = this.leaves.lastRunMeshes;
+      const objects = this.objects;
+      const len = runs.length;
+      objects.length = len;
+      for (let i = 0; i < len; i++) objects[i] = runs[i];
+      this.lastRawPoses = rawPoses;
+      this.lastFlatten = this.flattenDisjoint;
+      this.lastPreparedPoses = poses;
+      this.lastHasGroups = false;
+      return;
+    }
+    const resolvedDensity = quantizedDensity(
+      density ?? Math.max(1, this.scene.cameras.main.zoomX, this.scene.cameras.main.zoomY),
+    );
     // Final depths are assigned below in full pose order (leaves interleaved
     // with blend groups), not in leaf-list order.
     this.leaves.render(poses, x, y, depth, alpha, false);
@@ -435,15 +545,17 @@ export class NativeSceneView {
             }
           }
     }
+    let hasGroups = false;
     for (let order = 0; order < poses.length; order++) {
       const pose = poses[order];
       const wantDepth = depth + order * PART_DEPTH_STEP;
       let object: NativeObject;
       let entry: GroupEntry | undefined;
       if ('group' in pose) {
+        hasGroups = true;
         nativeSceneStats.groups++;
         if (nativeSceneStats.skipGroups) continue;
-        entry = this.renderGroup(pose, x, y, alpha, density, stamp);
+        entry = this.renderGroup(pose, x, y, alpha, resolvedDensity, stamp);
         if (!entry) {
           // Nothing to draw (no vertices): give its buffer back.
           const empty = this.groups.get(pose.key);
@@ -472,6 +584,10 @@ export class NativeSceneView {
         objects.push(second);
       }
     }
+    this.lastRawPoses = rawPoses;
+    this.lastFlatten = this.flattenDisjoint;
+    this.lastPreparedPoses = poses;
+    this.lastHasGroups = hasGroups;
   }
   private renderGroup(
     pose: NativeGroupPose,
@@ -501,7 +617,7 @@ export class NativeSceneView {
       if (bounds[0] === Infinity) return undefined;
       // Keep the buffer within the GPU's texture limit: an oversized framebuffer fails its
       // completeness check and Phaser throws out of the game loop.
-      const limit = this.renderer.getMaxTextureSize() - 8;
+      const limit = this.maxTextureSize - 8;
       const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1], 1e-6);
       const d = Math.min(density, limit / span);
       // Pixel-aligned edges and a transparent guard texel avoid clipping the
@@ -593,7 +709,7 @@ export class NativeSceneView {
     const wantAlpha = alpha * pose.multiply[3];
     if (image.x !== wantX || image.y !== wantY) image.setPosition(wantX, wantY);
     if (image.scaleX !== wantScale || image.scaleY !== wantScale) image.setScale(wantScale);
-    if (image.alpha !== wantAlpha) image.setAlpha(wantAlpha);
+    if ((image as unknown as { _alpha: number })._alpha !== wantAlpha) image.setAlpha(wantAlpha);
     if (pose.blend === 3) {
       let second = entry.multiplyImage;
       if (!second) {
@@ -619,7 +735,8 @@ export class NativeSceneView {
       setGroupColor(second, tint, tint2, NATIVE_COLOR_TINT_MODE);
       if (second.x !== wantX || second.y !== wantY) second.setPosition(wantX, wantY);
       if (second.scaleX !== wantScale || second.scaleY !== wantScale) second.setScale(wantScale);
-      if (second.alpha !== wantAlpha) second.setAlpha(wantAlpha);
+      if ((second as unknown as { _alpha: number })._alpha !== wantAlpha)
+        second.setAlpha(wantAlpha);
     } else if (entry.multiplyImage) {
       entry.multiplyImage.destroy();
       entry.multiplyImage = undefined;
@@ -701,6 +818,9 @@ export class NativeSceneView {
     for (const entry of this.groups.values()) this.release(entry);
     this.groups.clear();
     this.objects.length = 0;
+    this.lastRawPoses = undefined;
+    this.lastPreparedPoses = undefined;
+    this.lastHasGroups = false;
   }
   destroy() {
     if (this.tracked) {
@@ -723,5 +843,8 @@ export class NativeSceneView {
     for (const entry of this.groups.values()) this.release(entry);
     this.groups.clear();
     this.objects.length = 0;
+    this.lastRawPoses = undefined;
+    this.lastPreparedPoses = undefined;
+    this.lastHasGroups = false;
   }
 }

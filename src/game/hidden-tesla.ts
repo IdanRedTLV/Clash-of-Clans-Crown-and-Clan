@@ -55,22 +55,39 @@ export function revealTeslas(
    */
   diverts?: (u: Unit) => boolean,
 ) {
+  const teslas = buildingsOfKind(battle, 'tesla');
+  if (!teslas.length) return false;
   let changed = false;
-  const revealed: Building[] = [];
-  for (const tower of buildingsOfKind(battle, 'tesla')) {
+  let revealed: Building[] | undefined;
+  const half = BUILDINGS.tesla.size / 2;
+  const forceReveal = battle.destruction > TESLA_REVEAL_PERCENT;
+  const units = battle.units;
+  for (let ti = 0; ti < teslas.length; ti++) {
+    const tower = teslas[ti];
     if (tower.hp <= 0 || !concealedTesla(battle, tower)) continue;
-    const x = tower.x + BUILDINGS.tesla.size / 2,
-      y = tower.y + BUILDINGS.tesla.size / 2;
-    if (
-      battle.destruction <= TESLA_REVEAL_PERCENT &&
-      !battle.units.some((u) => u.hp > 0 && distance2D(u.x - x, u.y - y) <= TESLA_TRIGGER)
-    )
-      continue;
+    if (!forceReveal) {
+      const x = tower.x + half,
+        y = tower.y + half;
+      let triggered = false;
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (u.hp <= 0) continue;
+        const dx = u.x - x;
+        if (dx > TESLA_TRIGGER || dx < -TESLA_TRIGGER) continue;
+        const dy = u.y - y;
+        if (dy > TESLA_TRIGGER || dy < -TESLA_TRIGGER) continue;
+        if (distance2D(dx, dy) <= TESLA_TRIGGER) {
+          triggered = true;
+          break;
+        }
+      }
+      if (!triggered) continue;
+    }
     revealTesla(battle, tower, battle.elapsed, effect);
-    revealed.push(tower);
+    (revealed ??= []).push(tower);
     changed = true;
   }
-  if (changed)
+  if (changed && revealed)
     for (const unit of battle.units) {
       if (unit.hp <= 0 || TROOPS[unit.kind].healer) continue;
       const targeted =

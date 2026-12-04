@@ -16,6 +16,35 @@ import type { Building } from './model';
  */
 export const SUBTILES = 2;
 const CELLS = (FULL_MAP_SIZE * SUBTILES) ** 2;
+const PADDED_SIDE = FULL_MAP_SIZE * SUBTILES + 2;
+const PADDED_CELLS = PADDED_SIDE * PADDED_SIDE;
+
+/**
+ * Step-scoped validity lock: during a single `GameModel.step`, building identities, kinds,
+ * coordinates and array membership never change, and alive state only flips when `damage()`
+ * destroys a building (`notifySubtileBuildingsChanged`). Outside `step()`, full verification
+ * always runs so unit tests mutating building arrays directly never see stale grids.
+ */
+let stepLockDepth = 0;
+let stepBuildingEpoch = 1;
+let stepStructureCounter = 1;
+export function beginSubtileStep() {
+  stepLockDepth++;
+  stepBuildingEpoch++;
+  stepStructureCounter++;
+}
+export function notifySubtileBuildingsChanged() {
+  stepBuildingEpoch++;
+}
+export function endSubtileStep() {
+  if (stepLockDepth > 0) stepLockDepth--;
+  stepBuildingEpoch++;
+  stepStructureCounter++;
+}
+/** Positive monotonic token while inside `GameModel.step`, or `-1` outside. */
+export function subtileStructureEpoch() {
+  return stepLockDepth > 0 ? stepStructureCounter : -1;
+}
 
 /** `LogicBuilding.PassableSubtilesAtEdge`; every native campaign building except the cave uses 1. */
 export function passableSubtilesAtEdge(b: Pick<Building, 'kind' | 'npc'>) {
@@ -39,6 +68,10 @@ export class BuildingListSnapshot {
   private npcs: (string | undefined)[];
   private coords: Float64Array;
   private alive: Uint8Array;
+  /** The last two array objects fully verified against this snapshot. */
+  private verifiedA: readonly Building[] | null;
+  private verifiedB: readonly Building[] | null = null;
+  private verifiedEpoch: number;
   constructor(buildings: readonly Building[]) {
     const n = buildings.length;
     this.refs = buildings.slice();
@@ -54,20 +87,22 @@ export class BuildingListSnapshot {
       this.coords[i * 2 + 1] = b.y;
       this.alive[i] = b.hp > 0 ? 1 : 0;
     }
+    this.verifiedA = buildings;
+    this.verifiedEpoch = stepLockDepth > 0 ? stepBuildingEpoch : -1;
   }
-  /** The last two array objects fully verified against this snapshot. */
-  private verifiedA: readonly Building[] | null = null;
-  private verifiedB: readonly Building[] | null = null;
   matches(buildings: readonly Building[]) {
     const n = buildings.length;
     if (n !== this.refs.length) return false;
-    const { refs, kinds, npcs, coords, alive } = this;
     if (buildings === this.verifiedA || buildings === this.verifiedB) {
+      if (stepLockDepth > 0 && this.verifiedEpoch === stepBuildingEpoch) return true;
       // Same array, same length: the simulation never reassigns list slots or moves a
       // footprint, so only standing/fallen can have changed since it was verified.
+      const alive = this.alive;
       for (let i = 0; i < n; i++) if (alive[i] !== (buildings[i].hp > 0 ? 1 : 0)) return false;
+      if (stepLockDepth > 0) this.verifiedEpoch = stepBuildingEpoch;
       return true;
     }
+    const { refs, kinds, npcs, coords, alive } = this;
     for (let i = 0; i < n; i++) {
       const b = buildings[i];
       if (
@@ -82,6 +117,7 @@ export class BuildingListSnapshot {
     }
     this.verifiedB = this.verifiedA;
     this.verifiedA = buildings;
+    if (stepLockDepth > 0) this.verifiedEpoch = stepBuildingEpoch;
     return true;
   }
 }
@@ -92,13 +128,19 @@ export const PATH_MEMO_LIMIT = 8192;
 /** One collision grid built for an exact building list, with the routes searched on it. */
 interface SubtileGrid {
   size: number;
+  stride: number;
   key: BuildingListSnapshot;
   blocked: Uint8Array;
   wall: Uint8Array;
   /** Bit 0 = wall, bit 1 = blocked: single-byte collision read for A* and line-of-sight. */
   cell: Uint8Array;
-  /** Exact search results by (start cell, goal, range): A* is a pure function of these. */
+  /** 1-cell blocked border around `cell` so A* neighbor checks need zero bounds branches. */
+  paddedCell: Uint8Array;
+  /** Static building routes keyed by range bucket -> 31-bit SMI (zero string allocation). */
+  staticPaths: Map<number, Map<number, readonly number[]>>;
+  /** Fallback routes for moving/fractional targets. */
   paths: Map<string, readonly number[]>;
+  pathCount: number;
   /** Lazy wall-blocked connected components for non-attacking rubble seekers. */
   regions?: Int32Array;
 }
@@ -133,9 +175,19 @@ function gridFor(buildings: readonly Building[], mapSize: BattleMapSize): Subtil
     return grid;
   }
   const total = SIZE * SIZE;
+  const stride = SIZE + 2;
   const blocked = new Uint8Array(total),
     wall = new Uint8Array(total),
-    cell = new Uint8Array(total);
+    cell = new Uint8Array(total),
+    paddedCell = new Uint8Array(stride * stride);
+  // 1-cell sentinel border marked blocked (bit 1) on all four sides.
+  paddedCell.fill(2, 0, stride);
+  paddedCell.fill(2, (stride - 1) * stride);
+  for (let y = 1; y <= SIZE; y++) {
+    const row = y * stride;
+    paddedCell[row] = 2;
+    paddedCell[row + SIZE + 1] = 2;
+  }
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     if (b.hp <= 0 || isTrap(b.kind)) continue;
@@ -150,28 +202,34 @@ function gridFor(buildings: readonly Building[], mapSize: BattleMapSize): Subtil
       x1 = b.x * SUBTILES + size - edge;
     for (let y = y0; y < y1; y++) {
       const row = y * SIZE;
+      const pRow = (y + 1) * stride + 1;
       for (let x = x0; x < x1; x++) {
         const idx = row + x;
         target[idx] = 1;
         cell[idx] |= bit;
+        paddedCell[pRow + x] |= bit;
       }
     }
   }
   const grid: SubtileGrid = {
     size: SIZE,
+    stride,
     key: new BuildingListSnapshot(buildings),
     blocked,
     wall,
     cell,
+    paddedCell,
+    staticPaths: new Map(),
     paths: new Map(),
+    pathCount: 0,
   };
   grids.unshift(grid);
   if (grids.length > GRID_SLOTS) grids.pop();
   return grid;
 }
 /** The grid the current search reads (set at the start of every search). */
-let blocked: Uint8Array = new Uint8Array(CELLS),
-  cellState: Uint8Array = new Uint8Array(CELLS);
+let cellState: Uint8Array = new Uint8Array(CELLS),
+  paddedCellState: Uint8Array = new Uint8Array(PADDED_CELLS);
 
 /** Shared BFS queue for lazy region maps (synchronous, no reentrancy). */
 const reachQueue = new Int32Array(CELLS);
@@ -301,30 +359,42 @@ export function subtileCellGrid(buildings: readonly Building[], mapSize: BattleM
 }
 
 // Reused search buffers: pathfinding is synchronous and each call resets what it reads.
-// Search state uses a generation stamp instead of clearing every array for each search.
-// Path costs are exact half-tile multiples (step = 0.5, wall = 3.5), so storing 2*cost
-// in Uint16Array is IEEE 754 bit-identical while quartering the cache footprint.
-const cost2 = new Uint16Array(CELLS),
-  prev = new Int16Array(CELLS),
-  heuristic = new Float64Array(CELLS),
-  // Heap slot when queued; -2 after the node is closed.
-  position = new Int16Array(CELLS),
-  stamp = new Uint16Array(CELLS);
+// Packed 8-byte per-node state in one Int32Array keeps stamp, cost2, firstOrd, closed bit
+// and prev pointer in a single cache line:
+//   ns[p << 1]       = (generation << 16) | cost2
+//   ns[(p << 1) | 1] = (closedBit) | (firstOrd << 14) | prev
+// Lazy deletion on decrease-key (<0.05% of pushes) eliminates the random-write position[] array.
+const nodeState = new Int32Array(PADDED_CELLS * 2);
 let epoch = 0;
 
-/** 4-ary heap stored in parallel arrays so sift comparisons hit contiguous L1 cache lines. */
-const heapNode = new Int16Array(CELLS);
-const heapPri = new Float64Array(CELLS);
-const heapOrd = new Uint32Array(CELLS);
+/**
+ * Hot/cold bucketed priority queue (radix calendar queue + tiny binary hot min-heap):
+ * - Cold buckets partition `score` into exact 1/64-tile strips above `baseF` using O(1)
+ *   intrusive linked lists and a 64-word (256-byte) bitmask, so high-f nodes (like walls at
+ *   +3.5) never touch the heap at all.
+ * - Because multiplying by 64 is an exact IEEE-754 exponent shift, `floor((score - baseF) * 64)`
+ *   is strictly monotonic in `score`: every hot entry has `score < every cold entry`, preserving
+ *   exact IEEE-754 `(score, order)` tie-breaking with zero floating-point boundary checks.
+ */
+const BUCKET_COUNT = 2048;
+const BUCKET_WORDS = BUCKET_COUNT >> 5;
+const BUCKET_SCALE = 64;
+const heapPri = new Float64Array(PADDED_CELLS * 4);
+const heapMeta = new Int32Array(PADDED_CELLS * 4);
+const bucketMask = new Uint32Array(BUCKET_WORDS);
+const bucketHead = new Int32Array(BUCKET_COUNT);
+const poolPri = new Float64Array(PADDED_CELLS * 4);
+const poolMeta = new Int32Array(PADDED_CELLS * 4);
+const poolNext = new Int32Array(PADDED_CELLS * 4);
 
-/** Board coordinates depend only on the stride, never on the current collision grid. */
+/** Board coordinates indexed by padded cell index `(row + 1) * (size + 2) + (col + 1)`. */
 function searchGeometry(size: number) {
-  // The largest board has 104 sub-tiles per side and 10,816 total cells.
-  const x = new Uint8Array(size * size);
-  const y = new Uint8Array(size * size);
+  const stride = size + 2;
+  const x = new Uint8Array(stride * stride);
+  const y = new Uint8Array(stride * stride);
   for (let row = 0; row < size; row++)
     for (let col = 0; col < size; col++) {
-      const cell = row * size + col;
+      const cell = (row + 1) * stride + (col + 1);
       x[cell] = col;
       y[cell] = row;
     }
@@ -332,11 +402,6 @@ function searchGeometry(size: number) {
 }
 const homeSearchGeometry = searchGeometry(MAP_SIZE * SUBTILES);
 const fullSearchGeometry = searchGeometry(FULL_MAP_SIZE * SUBTILES);
-
-const distanceTo = (u: { x: number; y: number }, b: Building | { x: number; y: number }) => {
-  const s = 'kind' in b && b.kind in BUILDINGS ? BUILDINGS[(b as Building).kind].size : 0;
-  return distance2D(Math.max(b.x - u.x, 0, u.x - b.x - s), Math.max(b.y - u.y, 0, u.y - b.y - s));
-};
 
 /** `LogicPathFinderNew.IsLineOfSightClearImpl`: a 4-connected sub-tile walk; walls collide. */
 function sightLine(xA: number, yA: number, xB: number, yB: number, SIZE: number) {
@@ -386,20 +451,61 @@ export function findSubtilePath(
 ): { x: number; y: number }[] {
   const grid = gridFor(buildings, mapSize);
   const SIZE = grid.size;
-  blocked = grid.blocked;
   cellState = grid.cell;
+  paddedCellState = grid.paddedCell;
   const sx = Math.max(0, Math.min(SIZE - 1, Math.floor(start.x * SUBTILES))),
     sy = Math.max(0, Math.min(SIZE - 1, Math.floor(start.y * SUBTILES))),
     first = sy * SIZE + sx;
   const goalSize = 'kind' in target && target.kind in BUILDINGS ? BUILDINGS[target.kind].size : 0;
+  const tx = target.x,
+    ty = target.y;
   // The start point matters only through its cell and whether it is already in range.
-  const far = distanceTo(start, target) > range;
-  const key = `${first},${target.x},${target.y},${goalSize},${range},${far ? 1 : 0}${blockWalls ? ',solid' : ''}`;
+  const far =
+    distance2D(Math.max(tx - start.x, 0, start.x - tx - goalSize), Math.max(ty - start.y, 0, start.y - ty - goalSize)) >
+    range;
+  if (
+    goalSize > 0 &&
+    goalSize < 8 &&
+    (tx | 0) === tx &&
+    (ty | 0) === ty &&
+    tx >= 0 &&
+    tx < 64 &&
+    ty >= 0 &&
+    ty < 64
+  ) {
+    const rangeKey = blockWalls ? -range - 1 : range;
+    let bucket = grid.staticPaths.get(rangeKey);
+    const smiKey = (first << 16) | (tx << 10) | (ty << 4) | (goalSize << 1) | (far ? 1 : 0);
+    if (bucket) {
+      const known = bucket.get(smiKey);
+      if (known) return unpackPath(known);
+    }
+    const path = searchSubtilePath(sx, sy, tx, ty, goalSize, range, far, blockWalls, mapSize);
+    if (grid.pathCount >= PATH_MEMO_LIMIT) {
+      grid.staticPaths.clear();
+      grid.paths.clear();
+      grid.pathCount = 0;
+      bucket = undefined;
+    }
+    if (!bucket) {
+      bucket = new Map();
+      grid.staticPaths.set(rangeKey, bucket);
+    }
+    bucket.set(smiKey, packPath(path));
+    grid.pathCount++;
+    return path;
+  }
+  const key = `${first},${tx},${ty},${goalSize},${range},${far ? 1 : 0}${blockWalls ? ',solid' : ''}`;
   const known = grid.paths.get(key);
   if (known) return unpackPath(known);
-  const path = searchSubtilePath(first, sx, sy, target, goalSize, range, far, blockWalls, mapSize);
-  if (grid.paths.size >= PATH_MEMO_LIMIT) grid.paths.clear();
+  const path = searchSubtilePath(sx, sy, tx, ty, goalSize, range, far, blockWalls, mapSize);
+  if (grid.pathCount >= PATH_MEMO_LIMIT) {
+    grid.staticPaths.clear();
+    grid.paths.clear();
+    grid.pathCount = 0;
+  }
   grid.paths.set(key, packPath(path));
+  grid.pathCount++;
   return path;
 }
 const EMPTY_PACKED_PATH: readonly number[] = [];
@@ -422,10 +528,10 @@ function unpackPath(path: readonly number[]) {
   return copy;
 }
 function searchSubtilePath(
-  first: number,
   sx: number,
   sy: number,
-  target: Building | { x: number; y: number },
+  targetX: number,
+  targetY: number,
   goalSize: number,
   range: number,
   far: boolean,
@@ -433,203 +539,590 @@ function searchSubtilePath(
   mapSize: BattleMapSize,
 ): { x: number; y: number }[] {
   const SIZE = mapSize * SUBTILES;
+  const stride = SIZE + 2;
   const step = 1 / SUBTILES;
-  const targetX = target.x,
-    targetY = target.y;
-  const startHx = (sx + 0.5) / SUBTILES,
-    startHy = (sy + 0.5) / SUBTILES;
-  const startH = distance2D(
-    Math.max(targetX - startHx, 0, startHx - targetX - goalSize),
-    Math.max(targetY - startHy, 0, startHy - targetY - goalSize),
-  );
+  const axes = goalSize ? goalAxes.get(mapSize)!.get(targetX, targetY, goalSize) : undefined;
+  const startHx = (sx + 0.5) * 0.5,
+    startHy = (sy + 0.5) * 0.5;
+  const startH = axes
+    ? Math.sqrt(axes.x[sx] + axes.y[sy])
+    : distance2D(
+        Math.max(targetX - startHx, 0, startHx - targetX - goalSize),
+        Math.max(targetY - startHy, 0, startHy - targetY - goalSize),
+      );
   if (startH <= range) return far ? [{ x: startHx, y: startHy }] : [];
 
   const { x: columns, y: rows } = mapSize === MAP_SIZE ? homeSearchGeometry : fullSearchGeometry;
-  if (epoch === 0xffff) {
-    stamp.fill(0);
+  if (epoch === 0x7ffe) {
+    nodeState.fill(0);
     epoch = 0;
   }
-  const generation = ++epoch;
-  const hNode = heapNode,
-    hPri = heapPri,
-    hOrd = heapOrd;
-  let size = 0;
-  let sequence = 0;
-  // Moving point targets retain the direct calculation; static building goals reuse axes.
-  const axes = goalSize ? goalAxes.get(mapSize)!.get(targetX, targetY, goalSize) : undefined;
-  const axesX = axes?.x;
-  const axesY = axes?.y;
+  const genHi = ++epoch << 16;
+  const ns = nodeState;
+  const hPri = heapPri,
+    hMeta = heapMeta;
+  const bMask = bucketMask,
+    bHead = bucketHead;
+  const pPri = poolPri,
+    pMeta = poolMeta,
+    pNext = poolNext;
+  bMask.fill(0);
+  let poolTop = 0;
+  const baseF = startH;
+  let curBucket = 0;
+  let hotBound = 1;
+  const cells = paddedCellState;
   const blockMask = blockWalls ? 3 : 2;
-  const cells = cellState;
-  const sizeMinus1 = SIZE - 1;
   // An approach point inside this cell is less than one step from its center and at
   // most max(0, range) from the goal. Farther centers cannot contain that endpoint.
   // Use a whole step rather than the half-diagonal to leave room at cell boundaries.
   const approachLimit = Math.max(0, range) + step;
-  stamp[first] = generation;
-  prev[first] = -1;
-  cost2[first] = 0;
-  heuristic[first] = startH;
-  hNode[0] = first;
+  const rangeSqLow = Math.max(0, range - 1e-12) ** 2;
+  const rangeSqHigh = (range + 1e-12) ** 2;
+  const checkSq = range < 0.5 ? (approachLimit + 1e-12) ** 2 : rangeSqHigh;
+  const pFirst = (sy + 1) * stride + (sx + 1);
+  ns[pFirst << 1] = genHi;
+  ns[(pFirst << 1) | 1] = pFirst;
   hPri[0] = startH;
-  hOrd[0] = sequence++;
-  size = 1;
-  position[first] = 0;
+  hMeta[0] = pFirst;
+  let size = 1;
+  let sequence = 1;
   let goal = -1;
   let approach: { x: number; y: number } | undefined;
-  while (size) {
-    // take(): pop the root from the 4-ary heap, sift the last entry down.
-    const current = hNode[0];
-    size--;
-    position[current] = -2;
-    if (size) {
-      const lastNode = hNode[size],
-        lastPri = hPri[size],
-        lastOrd = hOrd[size];
-      let at = 0;
-      for (;;) {
-        const c0 = (at << 2) + 1;
-        if (c0 >= size) break;
-        let best = c0;
-        let bestPri = hPri[c0];
-        let bestOrd = hOrd[c0];
-        const end = c0 + 4 < size ? c0 + 4 : size;
-        for (let c = c0 + 1; c < end; c++) {
-          const cp = hPri[c];
-          if (cp < bestPri || (cp === bestPri && hOrd[c] < bestOrd)) {
-            best = c;
-            bestPri = cp;
-            bestOrd = hOrd[c];
+
+  if (axes) {
+    const axesX = axes.x;
+    const axesY = axes.y;
+    for (;;) {
+      let curMeta: number;
+      if (size === 0) {
+        let w = (curBucket + 1) >> 5;
+        let bits = w < BUCKET_WORDS ? bMask[w] & (-1 << ((curBucket + 1) & 31)) : 0;
+        while (bits === 0) {
+          w++;
+          if (w >= BUCKET_WORDS) break;
+          bits = bMask[w];
+        }
+        if (bits === 0) break;
+        const lowBit = bits & -bits;
+        bMask[w] ^= lowBit;
+        curBucket = (w << 5) + (31 - Math.clz32(lowBit));
+        hotBound = curBucket < BUCKET_COUNT - 1 ? curBucket + 1 : Infinity;
+        let idx = bHead[curBucket];
+        const nextIdx = pNext[idx];
+        if (nextIdx === -1) {
+          // Single-entry bucket: pop directly without touching the hot heap.
+          curMeta = pMeta[idx];
+        } else if (pNext[nextIdx] === -1) {
+          // Two-entry bucket: single compare avoids heap sift altogether.
+          const p0 = pPri[idx],
+            m0 = pMeta[idx];
+          const p1 = pPri[nextIdx],
+            m1 = pMeta[nextIdx];
+          if (p0 < p1 || (p0 === p1 && m0 < m1)) {
+            curMeta = m0;
+            hPri[0] = p1;
+            hMeta[0] = m1;
+          } else {
+            curMeta = m1;
+            hPri[0] = p0;
+            hMeta[0] = m0;
+          }
+          size = 1;
+        } else {
+          // Drain cold bucket into the hot binary min-heap.
+          hPri[0] = pPri[idx];
+          hMeta[0] = pMeta[idx];
+          size = 1;
+          idx = nextIdx;
+          do {
+            const sp = pPri[idx];
+            const sm = pMeta[idx];
+            let at = size++;
+            while (at > 0) {
+              const parent = (at - 1) >> 1;
+              const aboveP = hPri[parent];
+              if (sp > aboveP || (sp === aboveP && sm >= hMeta[parent])) break;
+              hPri[at] = aboveP;
+              hMeta[at] = hMeta[parent];
+              at = parent;
+            }
+            hPri[at] = sp;
+            hMeta[at] = sm;
+            idx = pNext[idx];
+          } while (idx !== -1);
+          curMeta = hMeta[0];
+          size--;
+          if (size) {
+            const lastPri = hPri[size],
+              lastMeta = hMeta[size];
+            let at = 0;
+            for (;;) {
+              let child = (at << 1) + 1;
+              if (child >= size) break;
+              let bestPri = hPri[child],
+                bestMeta = hMeta[child];
+              const right = child + 1;
+              if (right < size) {
+                const rp = hPri[right];
+                if (rp < bestPri || (rp === bestPri && hMeta[right] < bestMeta)) {
+                  child = right;
+                  bestPri = rp;
+                  bestMeta = hMeta[right];
+                }
+              }
+              if (bestPri > lastPri || (bestPri === lastPri && bestMeta >= lastMeta)) break;
+              hPri[at] = bestPri;
+              hMeta[at] = bestMeta;
+              at = child;
+            }
+            hPri[at] = lastPri;
+            hMeta[at] = lastMeta;
           }
         }
-        if (bestPri > lastPri || (bestPri === lastPri && bestOrd >= lastOrd)) break;
-        const moved = hNode[best];
-        hNode[at] = moved;
-        hPri[at] = bestPri;
-        hOrd[at] = bestOrd;
-        position[moved] = at;
-        at = best;
-      }
-      hNode[at] = lastNode;
-      hPri[at] = lastPri;
-      hOrd[at] = lastOrd;
-      position[lastNode] = at;
-    }
-    const curH = heuristic[current];
-    // heuristic[current] is distGoal(hx, hy), computed when the node was queued.
-    if (curH <= range) {
-      goal = current;
-      break;
-    }
-    const cx = columns[current],
-      cy = rows[current];
-    if (range < 0.5 && curH <= approachLimit && !blocked[current]) {
-      const hx = (cx + 0.5) / SUBTILES,
-        hy = (cy + 0.5) / SUBTILES;
-      const s = goalSize;
-      const tx = Math.max(targetX, Math.min(hx, targetX + s));
-      const ty = Math.max(targetY, Math.min(hy, targetY + s));
-      const dx = hx - tx,
-        dy = hy - ty,
-        distance = distance2D(dx, dy);
-      if (distance <= 1e-9) {
-        goal = current;
-        break;
-      }
-      const reach = Math.max(0, range - 1e-6);
-      const point = { x: tx + (dx * reach) / distance, y: ty + (dy * reach) / distance };
-      if (Math.floor(point.x * SUBTILES) === cx && Math.floor(point.y * SUBTILES) === cy) {
-        approach = point;
-        goal = current;
-        break;
-      }
-    }
-    const base2 = cost2[current];
-    const axCur = axesX ? axesX[cx] : 0;
-    const ayCur = axesY ? axesY[cy] : 0;
-    // Neighbours in the original DIRS order: +x, -x, +y, -y.
-    for (let d = 0; d < 4; d++) {
-      let n: number, nx: number, ny: number;
-      if (d === 0) {
-        if (cx === sizeMinus1) continue;
-        n = current + 1;
-        nx = cx + 1;
-        ny = cy;
-      } else if (d === 1) {
-        if (cx === 0) continue;
-        n = current - 1;
-        nx = cx - 1;
-        ny = cy;
-      } else if (d === 2) {
-        if (cy === sizeMinus1) continue;
-        n = current + SIZE;
-        nx = cx;
-        ny = cy + 1;
       } else {
-        if (cy === 0) continue;
-        n = current - SIZE;
-        nx = cx;
-        ny = cy - 1;
+        curMeta = hMeta[0];
+        size--;
+        if (size) {
+          const lastPri = hPri[size],
+            lastMeta = hMeta[size];
+          let at = 0;
+          for (;;) {
+            let child = (at << 1) + 1;
+            if (child >= size) break;
+            let bestPri = hPri[child],
+              bestMeta = hMeta[child];
+            const right = child + 1;
+            if (right < size) {
+              const rp = hPri[right];
+              if (rp < bestPri || (rp === bestPri && hMeta[right] < bestMeta)) {
+                child = right;
+                bestPri = rp;
+                bestMeta = hMeta[right];
+              }
+            }
+            if (bestPri > lastPri || (bestPri === lastPri && bestMeta >= lastMeta)) break;
+            hPri[at] = bestPri;
+            hMeta[at] = bestMeta;
+            at = child;
+          }
+          hPri[at] = lastPri;
+          hMeta[at] = lastMeta;
+        }
       }
-      const state = cells[n];
-      if (state & blockMask) continue;
-      const next2 = base2 + (state & 1 ? 7 : 1);
-      if (stamp[n] !== generation) {
-        stamp[n] = generation;
-        cost2[n] = next2;
-        prev[n] = current;
-        let h: number;
-        if (axesX) h = Math.sqrt(d < 2 ? axesX[nx] + ayCur : axCur + axesY![ny]);
-        else {
-          const px = (nx + 0.5) / SUBTILES,
-            py = (ny + 0.5) / SUBTILES;
+      const current = curMeta & 0x3fff;
+      const ci = current << 1;
+      const cw1 = ns[ci | 1];
+      if (cw1 < 0) continue;
+      ns[ci | 1] = cw1 | -0x80000000;
+      const base2 = ns[ci] & 0xffff;
+      const cx = columns[current],
+        cy = rows[current];
+      const axCur = axesX[cx],
+        ayCur = axesY[cy];
+      const curH2 = axCur + ayCur;
+      if (curH2 <= checkSq) {
+        if (curH2 <= rangeSqLow || (curH2 <= rangeSqHigh && Math.sqrt(curH2) <= range)) {
+          goal = current;
+          break;
+        }
+        if (range < 0.5 && (cells[current] & 2) === 0 && Math.sqrt(curH2) <= approachLimit) {
+          const hx = (cx + 0.5) * 0.5,
+            hy = (cy + 0.5) * 0.5;
+          const s = goalSize;
+          const tx = Math.max(targetX, Math.min(hx, targetX + s));
+          const ty = Math.max(targetY, Math.min(hy, targetY + s));
+          const dx = hx - tx,
+            dy = hy - ty,
+            distance = distance2D(dx, dy);
+          if (distance <= 1e-9) {
+            goal = current;
+            break;
+          }
+          const reach = Math.max(0, range - 1e-6);
+          const point = { x: tx + (dx * reach) / distance, y: ty + (dy * reach) / distance };
+          if (Math.floor(point.x * SUBTILES) === cx && Math.floor(point.y * SUBTILES) === cy) {
+            approach = point;
+            goal = current;
+            break;
+          }
+        }
+      }
+
+      // Unrolled neighbours in the exact original DIRS order: +x, -x, +y, -y.
+      let n = current + 1;
+      let st = cells[n];
+      if ((st & blockMask) === 0) {
+        const next2 = base2 + (st & 1 ? 7 : 1);
+        const ni = n << 1;
+        const w0 = ns[ni];
+        let meta = -1;
+        if ((w0 & 0x7fff0000) !== genHi) {
+          ns[ni] = genHi | next2;
+          const ordShift = sequence++ << 14;
+          ns[ni | 1] = ordShift | current;
+          meta = ordShift | n;
+        } else {
+          const w1 = ns[ni | 1];
+          if (w1 >= 0 && next2 < (w0 & 0xffff)) {
+            ns[ni] = genHi | next2;
+            const ordShift = w1 & 0x0fffc000;
+            ns[ni | 1] = ordShift | current;
+            meta = ordShift | n;
+          }
+        }
+        if (meta >= 0) {
+          const score = next2 * 0.5 + Math.sqrt(axesX[cx + 1] + ayCur);
+          const scaled = (score - baseF) * BUCKET_SCALE;
+          if (scaled < hotBound) {
+            let at = size++;
+            while (at > 0) {
+              const parent = (at - 1) >> 1;
+              const aboveP = hPri[parent];
+              if (score > aboveP || (score === aboveP && meta >= hMeta[parent])) break;
+              hPri[at] = aboveP;
+              hMeta[at] = hMeta[parent];
+              at = parent;
+            }
+            hPri[at] = score;
+            hMeta[at] = meta;
+          } else {
+            const b = scaled >= BUCKET_COUNT ? BUCKET_COUNT - 1 : scaled | 0;
+            const idx = poolTop++;
+            pPri[idx] = score;
+            pMeta[idx] = meta;
+            const bw = b >> 5;
+            const bit = 1 << (b & 31);
+            if (bMask[bw] & bit) pNext[idx] = bHead[b];
+            else {
+              bMask[bw] |= bit;
+              pNext[idx] = -1;
+            }
+            bHead[b] = idx;
+          }
+        }
+      }
+
+      n = current - 1;
+      st = cells[n];
+      if ((st & blockMask) === 0) {
+        const next2 = base2 + (st & 1 ? 7 : 1);
+        const ni = n << 1;
+        const w0 = ns[ni];
+        let meta = -1;
+        if ((w0 & 0x7fff0000) !== genHi) {
+          ns[ni] = genHi | next2;
+          const ordShift = sequence++ << 14;
+          ns[ni | 1] = ordShift | current;
+          meta = ordShift | n;
+        } else {
+          const w1 = ns[ni | 1];
+          if (w1 >= 0 && next2 < (w0 & 0xffff)) {
+            ns[ni] = genHi | next2;
+            const ordShift = w1 & 0x0fffc000;
+            ns[ni | 1] = ordShift | current;
+            meta = ordShift | n;
+          }
+        }
+        if (meta >= 0) {
+          const score = next2 * 0.5 + Math.sqrt(axesX[cx - 1] + ayCur);
+          const scaled = (score - baseF) * BUCKET_SCALE;
+          if (scaled < hotBound) {
+            let at = size++;
+            while (at > 0) {
+              const parent = (at - 1) >> 1;
+              const aboveP = hPri[parent];
+              if (score > aboveP || (score === aboveP && meta >= hMeta[parent])) break;
+              hPri[at] = aboveP;
+              hMeta[at] = hMeta[parent];
+              at = parent;
+            }
+            hPri[at] = score;
+            hMeta[at] = meta;
+          } else {
+            const b = scaled >= BUCKET_COUNT ? BUCKET_COUNT - 1 : scaled | 0;
+            const idx = poolTop++;
+            pPri[idx] = score;
+            pMeta[idx] = meta;
+            const bw = b >> 5;
+            const bit = 1 << (b & 31);
+            if (bMask[bw] & bit) pNext[idx] = bHead[b];
+            else {
+              bMask[bw] |= bit;
+              pNext[idx] = -1;
+            }
+            bHead[b] = idx;
+          }
+        }
+      }
+
+      n = current + stride;
+      st = cells[n];
+      if ((st & blockMask) === 0) {
+        const next2 = base2 + (st & 1 ? 7 : 1);
+        const ni = n << 1;
+        const w0 = ns[ni];
+        let meta = -1;
+        if ((w0 & 0x7fff0000) !== genHi) {
+          ns[ni] = genHi | next2;
+          const ordShift = sequence++ << 14;
+          ns[ni | 1] = ordShift | current;
+          meta = ordShift | n;
+        } else {
+          const w1 = ns[ni | 1];
+          if (w1 >= 0 && next2 < (w0 & 0xffff)) {
+            ns[ni] = genHi | next2;
+            const ordShift = w1 & 0x0fffc000;
+            ns[ni | 1] = ordShift | current;
+            meta = ordShift | n;
+          }
+        }
+        if (meta >= 0) {
+          const score = next2 * 0.5 + Math.sqrt(axCur + axesY[cy + 1]);
+          const scaled = (score - baseF) * BUCKET_SCALE;
+          if (scaled < hotBound) {
+            let at = size++;
+            while (at > 0) {
+              const parent = (at - 1) >> 1;
+              const aboveP = hPri[parent];
+              if (score > aboveP || (score === aboveP && meta >= hMeta[parent])) break;
+              hPri[at] = aboveP;
+              hMeta[at] = hMeta[parent];
+              at = parent;
+            }
+            hPri[at] = score;
+            hMeta[at] = meta;
+          } else {
+            const b = scaled >= BUCKET_COUNT ? BUCKET_COUNT - 1 : scaled | 0;
+            const idx = poolTop++;
+            pPri[idx] = score;
+            pMeta[idx] = meta;
+            const bw = b >> 5;
+            const bit = 1 << (b & 31);
+            if (bMask[bw] & bit) pNext[idx] = bHead[b];
+            else {
+              bMask[bw] |= bit;
+              pNext[idx] = -1;
+            }
+            bHead[b] = idx;
+          }
+        }
+      }
+
+      n = current - stride;
+      st = cells[n];
+      if ((st & blockMask) === 0) {
+        const next2 = base2 + (st & 1 ? 7 : 1);
+        const ni = n << 1;
+        const w0 = ns[ni];
+        let meta = -1;
+        if ((w0 & 0x7fff0000) !== genHi) {
+          ns[ni] = genHi | next2;
+          const ordShift = sequence++ << 14;
+          ns[ni | 1] = ordShift | current;
+          meta = ordShift | n;
+        } else {
+          const w1 = ns[ni | 1];
+          if (w1 >= 0 && next2 < (w0 & 0xffff)) {
+            ns[ni] = genHi | next2;
+            const ordShift = w1 & 0x0fffc000;
+            ns[ni | 1] = ordShift | current;
+            meta = ordShift | n;
+          }
+        }
+        if (meta >= 0) {
+          const score = next2 * 0.5 + Math.sqrt(axCur + axesY[cy - 1]);
+          const scaled = (score - baseF) * BUCKET_SCALE;
+          if (scaled < hotBound) {
+            let at = size++;
+            while (at > 0) {
+              const parent = (at - 1) >> 1;
+              const aboveP = hPri[parent];
+              if (score > aboveP || (score === aboveP && meta >= hMeta[parent])) break;
+              hPri[at] = aboveP;
+              hMeta[at] = hMeta[parent];
+              at = parent;
+            }
+            hPri[at] = score;
+            hMeta[at] = meta;
+          } else {
+            const b = scaled >= BUCKET_COUNT ? BUCKET_COUNT - 1 : scaled | 0;
+            const idx = poolTop++;
+            pPri[idx] = score;
+            pMeta[idx] = meta;
+            const bw = b >> 5;
+            const bit = 1 << (b & 31);
+            if (bMask[bw] & bit) pNext[idx] = bHead[b];
+            else {
+              bMask[bw] |= bit;
+              pNext[idx] = -1;
+            }
+            bHead[b] = idx;
+          }
+        }
+      }
+    }
+  } else {
+    const checkBound = approachLimit + 1e-9;
+    while (size) {
+      const curMeta = hMeta[0];
+      const curF = hPri[0];
+      size--;
+      if (size) {
+        const lastPri = hPri[size],
+          lastMeta = hMeta[size];
+        let at = 0;
+        for (;;) {
+          const c0 = (at << 2) + 1;
+          if (c0 >= size) break;
+          let best = c0;
+          let bestPri = hPri[c0];
+          let bestMeta = hMeta[c0];
+          if (c0 + 3 < size) {
+            const p1 = hPri[c0 + 1];
+            if (p1 < bestPri || (p1 === bestPri && hMeta[c0 + 1] < bestMeta)) {
+              best = c0 + 1;
+              bestPri = p1;
+              bestMeta = hMeta[c0 + 1];
+            }
+            const p2 = hPri[c0 + 2];
+            if (p2 < bestPri || (p2 === bestPri && hMeta[c0 + 2] < bestMeta)) {
+              best = c0 + 2;
+              bestPri = p2;
+              bestMeta = hMeta[c0 + 2];
+            }
+            const p3 = hPri[c0 + 3];
+            if (p3 < bestPri || (p3 === bestPri && hMeta[c0 + 3] < bestMeta)) {
+              best = c0 + 3;
+              bestPri = p3;
+              bestMeta = hMeta[c0 + 3];
+            }
+          } else {
+            for (let c = c0 + 1; c < size; c++) {
+              const cp = hPri[c];
+              if (cp < bestPri || (cp === bestPri && hMeta[c] < bestMeta)) {
+                best = c;
+                bestPri = cp;
+                bestMeta = hMeta[c];
+              }
+            }
+          }
+          if (bestPri > lastPri || (bestPri === lastPri && bestMeta >= lastMeta)) break;
+          hPri[at] = bestPri;
+          hMeta[at] = bestMeta;
+          at = best;
+        }
+        hPri[at] = lastPri;
+        hMeta[at] = lastMeta;
+      }
+      const current = curMeta & 0x3fff;
+      const ci = current << 1;
+      const cw1 = ns[ci | 1];
+      if (cw1 < 0) continue;
+      ns[ci | 1] = cw1 | -0x80000000;
+      const base2 = ns[ci] & 0xffff;
+      const cx = columns[current],
+        cy = rows[current];
+      if (curF - base2 * 0.5 <= checkBound) {
+        const hx = (cx + 0.5) * 0.5,
+          hy = (cy + 0.5) * 0.5;
+        const curH = distance2D(
+          Math.max(targetX - hx, 0, hx - targetX - goalSize),
+          Math.max(targetY - hy, 0, hy - targetY - goalSize),
+        );
+        if (curH <= range) {
+          goal = current;
+          break;
+        }
+        if (range < 0.5 && curH <= approachLimit && (cells[current] & 2) === 0) {
+          const s = goalSize;
+          const tx = Math.max(targetX, Math.min(hx, targetX + s));
+          const ty = Math.max(targetY, Math.min(hy, targetY + s));
+          const dx = hx - tx,
+            dy = hy - ty,
+            distance = distance2D(dx, dy);
+          if (distance <= 1e-9) {
+            goal = current;
+            break;
+          }
+          const reach = Math.max(0, range - 1e-6);
+          const point = { x: tx + (dx * reach) / distance, y: ty + (dy * reach) / distance };
+          if (Math.floor(point.x * SUBTILES) === cx && Math.floor(point.y * SUBTILES) === cy) {
+            approach = point;
+            goal = current;
+            break;
+          }
+        }
+      }
+      for (let d = 0; d < 4; d++) {
+        let n: number, nx: number, ny: number;
+        if (d === 0) {
+          n = current + 1;
+          nx = cx + 1;
+          ny = cy;
+        } else if (d === 1) {
+          n = current - 1;
+          nx = cx - 1;
+          ny = cy;
+        } else if (d === 2) {
+          n = current + stride;
+          nx = cx;
+          ny = cy + 1;
+        } else {
+          n = current - stride;
+          nx = cx;
+          ny = cy - 1;
+        }
+        const st = cells[n];
+        if (st & blockMask) continue;
+        const next2 = base2 + (st & 1 ? 7 : 1);
+        const ni = n << 1;
+        const w0 = ns[ni];
+        if ((w0 & 0x7fff0000) !== genHi) {
+          ns[ni] = genHi | next2;
+          const ordShift = sequence++ << 14;
+          ns[ni | 1] = ordShift | current;
+          const px = (nx + 0.5) * 0.5,
+            py = (ny + 0.5) * 0.5;
           const dx = Math.max(targetX - px, 0, px - targetX - goalSize);
           const dy = Math.max(targetY - py, 0, py - targetY - goalSize);
-          h = Math.sqrt(dx * dx + dy * dy);
-        }
-        heuristic[n] = h;
-        const score = next2 * 0.5 + h;
-        const nodeOrder = sequence++;
-        let at = size++;
-        while (at > 0) {
-          const parent = (at - 1) >> 2;
-          const aboveP = hPri[parent];
-          const aboveO = hOrd[parent];
-          if (score > aboveP || (score === aboveP && nodeOrder >= aboveO)) break;
-          const aboveN = hNode[parent];
-          hNode[at] = aboveN;
-          hPri[at] = aboveP;
-          hOrd[at] = aboveO;
-          position[aboveN] = at;
-          at = parent;
-        }
-        hNode[at] = n;
-        hPri[at] = score;
-        hOrd[at] = nodeOrder;
-        position[n] = at;
-      } else {
-        let at = position[n];
-        if (at >= 0 && next2 < cost2[n]) {
-          cost2[n] = next2;
-          prev[n] = current;
-          const score = next2 * 0.5 + heuristic[n];
-          const nodeOrder = hOrd[at];
+          const score = next2 * 0.5 + Math.sqrt(dx * dx + dy * dy);
+          const meta = ordShift | n;
+          let at = size++;
           while (at > 0) {
             const parent = (at - 1) >> 2;
             const aboveP = hPri[parent];
-            const aboveO = hOrd[parent];
-            if (score > aboveP || (score === aboveP && nodeOrder >= aboveO)) break;
-            const aboveN = hNode[parent];
-            hNode[at] = aboveN;
+            if (score > aboveP || (score === aboveP && meta >= hMeta[parent])) break;
             hPri[at] = aboveP;
-            hOrd[at] = aboveO;
-            position[aboveN] = at;
+            hMeta[at] = hMeta[parent];
             at = parent;
           }
-          hNode[at] = n;
           hPri[at] = score;
-          hOrd[at] = nodeOrder;
-          position[n] = at;
+          hMeta[at] = meta;
+        } else {
+          const w1 = ns[ni | 1];
+          if (w1 >= 0 && next2 < (w0 & 0xffff)) {
+            ns[ni] = genHi | next2;
+            const ordShift = w1 & 0x0fffc000;
+            ns[ni | 1] = ordShift | current;
+            const px = (nx + 0.5) * 0.5,
+              py = (ny + 0.5) * 0.5;
+            const dx = Math.max(targetX - px, 0, px - targetX - goalSize);
+            const dy = Math.max(targetY - py, 0, py - targetY - goalSize);
+            const score = next2 * 0.5 + Math.sqrt(dx * dx + dy * dy);
+            const meta = ordShift | n;
+            let at = size++;
+            while (at > 0) {
+              const parent = (at - 1) >> 2;
+              const aboveP = hPri[parent];
+              if (score > aboveP || (score === aboveP && meta >= hMeta[parent])) break;
+              hPri[at] = aboveP;
+              hMeta[at] = hMeta[parent];
+              at = parent;
+            }
+            hPri[at] = score;
+            hMeta[at] = meta;
+          }
         }
       }
     }
@@ -639,12 +1132,12 @@ function searchSubtilePath(
   // straight walk to its end point, so open ground is crossed directly rather than in steps.
   const gx = columns[goal],
     gy = rows[goal];
-  const goalPoint = { x: (gx + 0.5) / SUBTILES, y: (gy + 0.5) / SUBTILES };
-  if (goal !== first && lineOfSight(sx, sy, gx, gy, SIZE)) return [approach ?? goalPoint];
+  const goalPoint = { x: (gx + 0.5) * 0.5, y: (gy + 0.5) * 0.5 };
+  if (goal !== pFirst && lineOfSight(sx, sy, gx, gy, SIZE)) return [approach ?? goalPoint];
   const path = [];
-  while (goal !== first && goal >= 0) {
-    path.push({ x: (columns[goal] + 0.5) / SUBTILES, y: (rows[goal] + 0.5) / SUBTILES });
-    goal = prev[goal];
+  while (goal !== pFirst) {
+    path.push({ x: (columns[goal] + 0.5) * 0.5, y: (rows[goal] + 0.5) * 0.5 });
+    goal = ns[(goal << 1) | 1] & 0x3fff;
   }
   path.reverse();
   if (approach) path.push(approach);

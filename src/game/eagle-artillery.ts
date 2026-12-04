@@ -1,4 +1,5 @@
 import { buildingsOfKind } from './building-lists';
+import { findUnitById } from './friendly-unit';
 import { groundCollision, type GroundCollision } from './subtile-path';
 import type { LateCombatContext } from './late-campaign';
 import type { Battle, Building, Unit } from './model';
@@ -115,18 +116,19 @@ export interface EagleArtilleryUnitState {
 }
 
 const isArtillery = (b: Building) => b.kind === 'eagleartillery';
-/** Attackers are only ever appended, so an incrementally extended id index stays exact. */
-const indexes = new WeakMap<Unit[], Map<number, Unit>>();
-function unitById(battle: Battle, id: number | null) {
-  if (id === null) return undefined;
-  let index = indexes.get(battle.units);
-  if (!index) indexes.set(battle.units, (index = new Map()));
-  if (index.size !== battle.units.length) {
-    index.clear();
-    for (const u of battle.units) index.set(u.id, u);
-  }
-  return index.get(id);
+const unitById = (battle: Battle, id: number | null) =>
+  id === null ? undefined : findUnitById(battle, id);
+/** Active eagle pushback counter per Battle so `stepPushes` skips scanning units when idle. */
+const activePushCounts = new WeakMap<Battle, number>();
+function countActivePushes(battle: Battle): number {
+  let count = 0;
+  const units = battle.units;
+  for (let i = 0; i < units.length; i++) if (units[i].late?.eagleArtillery?.push) count++;
+  activePushCounts.set(battle, count);
+  return count;
 }
+const eagleWeightsScratch = new Int32Array(256 * 256); // resized lazily if GROUP_COUNT^2 exceeds
+const eagleCandidatesScratch: Unit[] = [];
 const native = (tiles: number) => Math.floor((tiles + NATIVE_OFFSET) * NATIVE_TILE);
 const tiles = (units: number) => units / NATIVE_TILE - NATIVE_OFFSET;
 const center = (b: Building) => {
@@ -214,20 +216,32 @@ const SQRT_20000 = isqrt(20000);
 /** Weighted target-group search of the retained engine (`RefreshTargetGroups`). */
 function refreshGroup(battle: Battle, tower: Building, s: EagleArtilleryTowerState, at: number) {
   s.group = [];
-  const weights = new Array<number>(GROUP_COUNT * GROUP_COUNT).fill(0);
-  const candidates = battle.units.filter(
-    (u) => available(u, at) && !untargetable(battle, u) && inRange(tower, u),
-  );
+  const totalCells = GROUP_COUNT * GROUP_COUNT;
+  const weights =
+    eagleWeightsScratch.length >= totalCells ? eagleWeightsScratch : new Int32Array(totalCells);
+  weights.fill(0, 0, totalCells);
+  eagleCandidatesScratch.length = 0;
+  const units = battle.units;
   let max = 0;
-  for (const u of candidates) {
-    const gx = Math.trunc(native(u.x) / GROUP_CELL),
-      gy = Math.trunc(native(u.y) / GROUP_CELL);
-    if (native(u.x) < 0 || native(u.y) < 0 || gx >= GROUP_COUNT || gy >= GROUP_COUNT) continue;
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    if (!available(u, at) || untargetable(battle, u) || !inRange(tower, u)) continue;
+    eagleCandidatesScratch.push(u);
+    const nx = native(u.x),
+      ny = native(u.y);
+    if (nx < 0 || ny < 0) continue;
+    const gx = Math.trunc(nx / GROUP_CELL),
+      gy = Math.trunc(ny / GROUP_CELL);
+    if (gx >= GROUP_COUNT || gy >= GROUP_COUNT) continue;
     const offset = gx + GROUP_COUNT * gy;
-    weights[offset] += eagleArtilleryGroupWeight(u.kind, !!u.hero);
-    max = Math.max(max, weights[offset]);
+    const w = weights[offset] + eagleArtilleryGroupWeight(u.kind, !!u.hero);
+    weights[offset] = w;
+    if (w > max) max = w;
   }
-  if (max === 0) return;
+  if (max === 0) {
+    eagleCandidatesScratch.length = 0;
+    return;
+  }
   const c = center(tower),
     tmp1 = Math.trunc((GROUP_WINDOW * GROUP_CELL) / -2),
     count = GROUP_COUNT - GROUP_WINDOW;
@@ -238,10 +252,12 @@ function refreshGroup(battle: Battle, tower: Building, s: EagleArtilleryTowerSta
     const offset = tmp1 - i * GROUP_CELL;
     for (let j = 0; j <= count; j++) {
       let weighted = 0;
-      for (let k = 0; k < GROUP_WINDOW; k++)
+      for (let k = 0; k < GROUP_WINDOW; k++) {
+        const rowBase = j + (i + k) * GROUP_COUNT;
+        const multBase = k * GROUP_WINDOW;
         for (let l = 0; l < GROUP_WINDOW; l++)
-          weighted +=
-            weights[j + (i + k) * GROUP_COUNT + l] * GROUP_MULTIPLIERS[k * GROUP_WINDOW + l];
+          weighted += weights[rowBase + l] * GROUP_MULTIPLIERS[multBase + l];
+      }
       if (best < weighted * 1000) {
         const offset2 = tmp1 - j * GROUP_CELL;
         const d = isqrt((offset2 + c.x) ** 2 + (offset + c.y) ** 2) >> 8;
@@ -260,11 +276,13 @@ function refreshGroup(battle: Battle, tower: Building, s: EagleArtilleryTowerSta
     maxX = minX + GROUP_WINDOW * GROUP_CELL,
     minY = bestY * GROUP_CELL,
     maxY = minY + GROUP_WINDOW * GROUP_CELL;
-  for (const u of candidates) {
+  for (let i = 0; i < eagleCandidatesScratch.length; i++) {
+    const u = eagleCandidatesScratch[i];
     const x = native(u.x),
       y = native(u.y);
     if (x >= minX && x <= maxX && y >= minY && y <= maxY) s.group.push(u.id);
   }
+  eagleCandidatesScratch.length = 0;
   selectTarget(battle, tower, s);
 }
 
@@ -504,6 +522,8 @@ function areaDamage(
       initMs: duration,
       remainingMs: duration,
     };
+    const prevCount = activePushCounts.get(battle);
+    if (prevCount !== undefined) activePushCounts.set(battle, prevCount + 1);
     // Local path model: displaced ground troops plan again from their pushed position.
     u.path = [];
     u.pathAt = 0;
@@ -513,7 +533,13 @@ function areaDamage(
 
 /** Retained `UpdatePushBack`: quadratic ease; ground pushes stop at solid tiles. */
 function stepPushes(battle: Battle, solid: () => GroundCollision) {
-  for (const u of battle.units) {
+  let remaining = activePushCounts.get(battle);
+  if (remaining === undefined) remaining = countActivePushes(battle);
+  if (remaining === 0) return;
+  const units = battle.units;
+  let active = 0;
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
     const push = u.late?.eagleArtillery?.push;
     if (!push) continue;
     if (u.hp <= 0) {
@@ -533,7 +559,9 @@ function stepPushes(battle: Battle, solid: () => GroundCollision) {
     }
     push.remainingMs = Math.max(push.remainingMs - SUBTICK_MS, 0);
     if (push.remainingMs === 0) delete u.late!.eagleArtillery!.push;
+    else active++;
   }
+  activePushCounts.set(battle, active);
 }
 
 function stepShells(battle: Battle, state: EagleArtilleryBattleState, at: number) {

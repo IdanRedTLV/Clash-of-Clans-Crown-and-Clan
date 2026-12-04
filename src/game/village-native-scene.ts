@@ -4,12 +4,15 @@ import type { Building, Battle } from './model';
 import { NativeSceneView, quantizedDensity } from './native-scene-view';
 import { nativeMeshTexture } from './native-mesh-scene';
 import {
+  markSharedPoses,
   nativeScenePoses,
+  nativeScenePosesShared,
   nativeResourceFrames,
   type NativeMeshGraph,
   type NativeScenePose,
   type NativeMatrix,
 } from './native-mesh';
+import { nativeSharedFrame } from './native-loop-period';
 import { hasNativeDefenseBody, nativeDefenseBody } from './native-defense-poses';
 import { nativeClipDuration } from './native-effects';
 import { nativeTrapValues } from './native-traps';
@@ -213,13 +216,62 @@ const graphId = (graph: NativeMeshGraph) => {
   return id;
 };
 
+interface RefMeta {
+  gId: number;
+  clipId: number | undefined;
+  fps: number;
+  isStatic: boolean;
+  resource: number;
+}
+const refMetas = new WeakMap<Reference, RefMeta>();
+function getRefMeta(ref: Reference, graph: NativeMeshGraph): RefMeta {
+  let meta = refMetas.get(ref);
+  if (meta) return meta;
+  const clipId = graph.exports[ref.export];
+  const fps = clipId !== undefined ? (graph.clips[clipId]?.fps ?? 1) : 1;
+  meta = {
+    gId: graphId(graph),
+    clipId,
+    fps,
+    isStatic: nativeStaticExport(graph, ref.export),
+    resource: nativeResourceFrames(graph, ref.export),
+  };
+  refMetas.set(ref, meta);
+  return meta;
+}
+
+const VILLAGE_ROOTS: Record<number, NativeMatrix> = Object.create(null);
+function villageRoot(size: number): NativeMatrix {
+  let root = VILLAGE_ROOTS[size];
+  if (!root) VILLAGE_ROOTS[size] = root = [1.2, 0, 0, 0, 1.2, -32 * size];
+  return root;
+}
+
 interface ViewEntry {
   view: NativeSceneView;
-  /** Everything the last render depended on; an unchanged signature skips the render. */
+  /** Group pose signature from the last render (also inspected by tests); numeric inputs live beside it to avoid per-frame string formatting. */
   signature?: string;
+  x?: number;
+  y?: number;
+  depth?: number;
+  alpha?: number;
+  density?: number;
   /** Object list tagged with the building id (first and last object, and count). */
   tagged?: { first: unknown; last: unknown; count: number };
 }
+
+interface ScratchPart {
+  graph: NativeMeshGraph;
+  name: string;
+  clock: number;
+  controls: Readonly<Record<string, number | false>>;
+}
+interface ScratchGroup {
+  prefix: string;
+  parts: ScratchPart[];
+  signature: string;
+}
+const EMPTY_CONTROLS: Readonly<Record<string, number | false>> = Object.freeze({});
 
 /** Source timelines are fetched only for families actually visible in the village or battle. */
 export class VillageNativePresentation {
@@ -283,6 +335,8 @@ export class VillageNativePresentation {
   private seen = new Set<number>();
   private used = new Set<string>();
   private point: Point = { x: 0, y: 0 };
+  private scratchGroups = new Map<string, ScratchGroup>();
+  private scratchGroupPool: ScratchGroup[] = [];
   /** Identical building samples share poses only for this pass; never retain a timeline cache. */
   private frameSamples = new Map<string, readonly NativeScenePose[]>();
   preview(building?: Building, valid = true) {
@@ -438,6 +492,35 @@ export class VillageNativePresentation {
         }
     }
   }
+  private resolveSource(
+    kind: BuildingKind,
+    bLevel: number,
+    pack: Pack,
+    level: Pack['levels'][number],
+    sk: string,
+    field: string,
+    variant?: string,
+  ) {
+    if (!variant) {
+      const ref = level.refs[field];
+      const graph = ref ? pack.scenes[ref.scene] : undefined;
+      return ref && graph ? { ref, graph, variant: undefined } : undefined;
+    }
+    const vKey = `${sk}/${variant}`;
+    const from = this.packs.get(vKey);
+    if (!from) {
+      void this.load(kind, variant);
+      return undefined;
+    }
+    const row = levelRow(from, bLevel) ?? from.levels[0];
+    if (row && !this.ready(vKey, row.level)) {
+      void this.loadLevel(kind, variant, row.level);
+      return undefined;
+    }
+    const ref = row?.refs[field];
+    const graph = ref ? from.scenes[ref.scene] : undefined;
+    return ref && graph ? { ref, graph, variant } : undefined;
+  }
   destroy() {
     this.alive = false;
     if (typeof window !== 'undefined') window.removeEventListener('online', this.online);
@@ -462,7 +545,6 @@ export class VillageNativePresentation {
       goblinMap(NATIVE_CAMPAIGN[battle.index])
         ? battle
         : null;
-    this.frameSamples.clear();
     this.wantedPacks.clear();
     this.wantedLevels.clear();
     const seen = this.seen;
@@ -498,14 +580,19 @@ export class VillageNativePresentation {
     // Home saves track reservations, not the identity of the worker. Use completed
     // huts in village order, before viewport culling, so panning cannot move a sign.
     let remainingBusyHuts = homeBusy;
+    const groups = this.scratchGroups;
+    const groupPool = this.scratchGroupPool;
     for (let i = 0; i < count; i++) {
       const b = i < buildings.length ? buildings[i] : this.placement!.building;
-      if (!hasVillageNativeArt(b.kind) || b.npc) continue;
+      if (b.npc) continue;
+      const sk = sourceKind(b.kind);
+      const packMeta = packs[sk];
+      if (!packMeta) continue;
       const homeHut = !battle && b.kind === 'builder';
       const builderOut = homeHut && b.id !== -1 && !b.constructing && remainingBusyHuts > 0;
       if (builderOut) remainingBusyHuts--;
       const size = BUILDINGS[b.kind].size;
-      const pack = this.packs.get(packKey(b.kind));
+      const pack = this.packs.get(sk);
       const level = pack ? levelRow(pack, b.level) : undefined;
       // Viewport cull before pose sampling; retain hidden views so scrolling
       // back never reallocates their RenderTextures.
@@ -518,9 +605,7 @@ export class VillageNativePresentation {
         // Mode variants may supply another graph. Keep the existing broad margin until
         // their complete geometry is known; ordinary packs include every field/state.
         const bounds =
-          settled && pack && level && !packs[sourceKind(b.kind)]?.variants
-            ? levelExtent(pack, level)
-            : undefined;
+          settled && pack && level && !packMeta.variants ? levelExtent(pack, level) : undefined;
         const margin = 450;
         const outside = bounds
           ? earlyPoint.x + bounds[2] * 1.2 < cx - hw - padding ||
@@ -553,7 +638,7 @@ export class VillageNativePresentation {
         continue;
       }
       if (!level) continue;
-      if (!this.ready(packKey(b.kind), b.level)) {
+      if (!this.ready(sk, b.level)) {
         void this.loadLevel(b.kind, undefined, b.level);
         continue;
       }
@@ -584,10 +669,11 @@ export class VillageNativePresentation {
                 : b.upgradeEnd
                   ? UPGRADING
                   : IDLE;
+      const isDefenseBody = !b.constructing && b.hp > 0 && !trap && hasNativeDefenseBody(b.kind);
       if (
         b.id !== -1 &&
         !trap &&
-        !hasNativeDefenseBody(b.kind) &&
+        !isDefenseBody &&
         stillFields(pack, level, fields)
       ) {
         const last = this.still.get(b.id);
@@ -618,55 +704,52 @@ export class VillageNativePresentation {
         });
       }
       // Battle bodies (turret aim, attack, activation and mode) of the Town Hall 11-18 defenses.
-      const source = (field: string, variant?: string) => {
-        const from = variant ? this.packs.get(packKey(b.kind, variant)) : pack;
-        if (!from) {
-          if (variant) void this.load(b.kind, variant);
-          return undefined;
-        }
-        const row = from.levels.find((r) => r.level === b.level) ?? from.levels[0];
-        if (variant && row && !this.ready(packKey(b.kind, variant), row.level)) {
-          void this.loadLevel(b.kind, variant, row.level);
-          return undefined;
-        }
-        const ref = row?.refs[field];
-        const graph = ref ? from.scenes[ref.scene] : undefined;
-        return ref && graph ? { ref, graph, variant } : undefined;
-      };
-      const body =
-        !b.constructing && b.hp > 0 && !trap && hasNativeDefenseBody(b.kind)
-          ? nativeDefenseBody(
-              b,
-              battle ?? null,
-              seconds,
-              (field, variant) => {
-                const found = source(field, variant);
-                return found ? { graph: found.graph, export: found.ref.export } : undefined;
-              },
-              { actionFrame: (level as { action?: number }).action, lastAim: this.aims.get(b.id) },
-            )
-          : undefined;
+      const body = isDefenseBody
+        ? nativeDefenseBody(
+            b,
+            battle ?? null,
+            seconds,
+            (field, variant) => {
+              const found = this.resolveSource(b.kind, b.level, pack, level, sk, field, variant);
+              return found ? { graph: found.graph, export: found.ref.export } : undefined;
+            },
+            { actionFrame: (level as { action?: number }).action, lastAim: this.aims.get(b.id) },
+          )
+        : undefined;
       if (body?.aim && b.id !== -1) this.aims.set(b.id, body.aim);
       const tintedPreview = b.id === -1 && !this.placement?.valid;
       // Resolve fields to scene groups and their render signatures before sampling any pose.
-      const groups = new Map<
-        string,
-        {
-          prefix: string;
-          parts: {
-            graph: NativeMeshGraph;
-            name: string;
-            clock: number;
-            controls: Record<string, number | false>;
-          }[];
-          signature: string;
+      for (const group of groups.values()) {
+        group.parts.length = 0;
+        group.signature = '';
+        groupPool.push(group);
+      }
+      groups.clear();
+      for (let fi = 0; fi < fields.length; fi++) {
+        const field = fields[fi];
+        let ref: Reference | undefined;
+        let graph: NativeMeshGraph | undefined;
+        let variant: string | undefined;
+        if (field === 'ExportName' && body?.field) {
+          const selected = this.resolveSource(
+            b.kind,
+            b.level,
+            pack,
+            level,
+            sk,
+            body.field,
+            body.variant,
+          );
+          if (!selected) continue;
+          ref = selected.ref;
+          graph = selected.graph;
+          variant = selected.variant;
+        } else {
+          ref = level.refs[field];
+          graph = ref ? pack.scenes[ref.scene] : undefined;
+          if (!ref || !graph) continue;
         }
-      >();
-      for (const field of fields) {
-        const selected =
-          field === 'ExportName' && body?.field ? source(body.field, body.variant) : source(field);
-        if (!selected) continue;
-        const { ref, graph, variant } = selected;
+        const meta = getRefMeta(ref, graph);
         const clock =
           field === 'ExportNameBase' ||
           field === 'ExportNameDamaged' ||
@@ -678,45 +761,50 @@ export class VillageNativePresentation {
               : trap
                 ? Math.max(0, seconds - trap.activatedAt)
                 : seconds;
-        const controls: Record<string, number | false> =
-          field === 'ExportName' && body ? { ...body.controls } : {};
-        if (field === 'ExportName' && homeHut) controls.builder_out = builderOut ? 0 : false;
-        const resource = nativeResourceFrames(graph, ref.export);
-        if (resource) {
-          const storage =
-            b.kind === 'goldstorage' ? 'gold' : b.kind === 'elixirstorage' ? 'elixir' : null;
-          const fraction = storage
-            ? goblinBattle
-              ? campaignStorageFill(b, goblinBattle, storage)
-              : this.storageFill(storage)
-            : b.stored /
-              Math.max(
-                1,
-                progression.buildings[b.kind].levels[b.level - 1]?.productionCapacity ?? 1,
-              );
-          controls.resource = Math.round(Math.max(0, Math.min(1, fraction)) * (resource - 1));
+        const resource = meta.resource;
+        const needControls =
+          (field === 'ExportName' && (!!body || homeHut)) || !!resource;
+        let controls: Readonly<Record<string, number | false>> = EMPTY_CONTROLS;
+        if (needControls) {
+          const mutable: Record<string, number | false> =
+            field === 'ExportName' && body ? { ...body.controls } : {};
+          if (field === 'ExportName' && homeHut) mutable.builder_out = builderOut ? 0 : false;
+          if (resource) {
+            const storage =
+              b.kind === 'goldstorage' ? 'gold' : b.kind === 'elixirstorage' ? 'elixir' : null;
+            const fraction = storage
+              ? goblinBattle
+                ? campaignStorageFill(b, goblinBattle, storage)
+                : this.storageFill(storage)
+              : b.stored /
+                Math.max(
+                  1,
+                  progression.buildings[b.kind].levels[b.level - 1]?.productionCapacity ?? 1,
+                );
+            mutable.resource = Math.round(Math.max(0, Math.min(1, fraction)) * (resource - 1));
+          }
+          controls = mutable;
         }
-        const key = `${packKey(b.kind, variant)}:${ref.scene}`;
+        const pk = variant ? `${sk}/${variant}` : sk;
+        const key = `${pk}:${ref.scene}`;
         let group = groups.get(key);
-        if (!group)
-          groups.set(
-            key,
-            (group = {
-              prefix: `village:${packKey(b.kind, variant)}:${ref.scene}`,
-              parts: [],
-              signature: '',
-            }),
-          );
+        if (!group) {
+          group = groupPool.pop() ?? { prefix: '', parts: [], signature: '' };
+          group.prefix = `village:${key}`;
+          groups.set(key, group);
+        }
         group.parts.push({ graph, name: ref.export, clock, controls });
-        // Poses depend only on the integer root frame (see sampleNativeScene) and controls;
+        // Poses depend only on the looped shared clip frame (see sharedPoses) and controls;
         // single-frame exports look the same at every clock.
-        const fps = graph.clips[graph.exports[ref.export]]?.fps ?? 1;
-        const frame = nativeStaticExport(graph, ref.export)
+        const rawFrame = meta.isStatic
           ? 0
-          : Math.floor((Number.isFinite(clock) ? Math.max(0, clock) : 0) * fps + 1e-9);
+          : Math.floor((Number.isFinite(clock) ? Math.max(0, clock) : 0) * meta.fps + 1e-9);
+        const frame =
+          meta.clipId !== undefined ? nativeSharedFrame(graph, meta.clipId, rawFrame) : rawFrame;
         let controlKey = '';
-        for (const name in controls) controlKey += `${name}=${controls[name]},`;
-        group.signature += `${graphId(graph)}/${ref.export}/${frame}/${controlKey};`;
+        if (controls !== EMPTY_CONTROLS)
+          for (const name in controls) controlKey += `${name}=${controls[name]},`;
+        group.signature += `${meta.gId}/${ref.export}/${frame}/${controlKey};`;
       }
       if (!groups.size) continue;
       seen.add(b.id);
@@ -733,41 +821,78 @@ export class VillageNativePresentation {
         const key = `${b.kind}:${name}`;
         used.add(key);
         let entry = entries.get(key);
-        if (!entry)
-          entries.set(key, (entry = { view: new NativeSceneView(this.scene, group.prefix) }));
+        if (!entry) {
+          const view = new NativeSceneView(this.scene, group.prefix);
+          // Consecutive leaves sharing draw state concatenate in exact draw order: fewer Mesh2D
+          // objects on the display list for walls and buildings with identical pixel output.
+          view.mergeLeaves = true;
+          entries.set(key, (entry = { view }));
+        }
         const depth = b.id === -1 ? 6600 + order++ * 0.01 : point.y + order++ * 0.01;
         const alpha = b.id === -1 ? 0.72 : b.constructing ? 0.8 : 1;
-        const signature = `${group.signature}|${point.x},${point.y},${depth},${alpha},${density}`;
         // Static walls and idle buildings: nothing baked into the view changed, skip the
         // resample, retessellation and object updates entirely. The placement preview (tinted
         // per validity) always renders.
-        if (b.id !== -1 && entry.signature === signature) continue;
+        if (
+          b.id !== -1 &&
+          entry.signature === group.signature &&
+          entry.x === point.x &&
+          entry.y === point.y &&
+          entry.depth === depth &&
+          entry.alpha === alpha &&
+          entry.density === density
+        )
+          continue;
         const sampleKey = `${group.prefix}|${group.signature}|${size}`;
         let poses = tintedPreview ? undefined : this.frameSamples.get(sampleKey);
         if (!poses) {
-          const root: NativeMatrix = [1.2, 0, 0, 0, 1.2, -32 * size];
-          const sampledPoses: NativeScenePose[] = [];
-          for (const part of group.parts) {
-            const sampled = nativeScenePoses(
+          const root = villageRoot(size);
+          if (!tintedPreview && group.parts.length === 1) {
+            const part = group.parts[0];
+            // Memoized immutable pose array: reused across every identical building and across
+            // animation loop cycles, letting NativeMeshView hit its CompiledPlan cache.
+            poses = nativeScenePosesShared(
               part.graph,
               part.name,
               part.clock,
               part.controls,
               root,
-            );
-            if (tintedPreview)
-              for (const pose of sampled)
-                pose.multiply = pose.multiply.map((v, channel) =>
-                  channel === 1 || channel === 2 ? v * 0.45 : v,
-                );
-            for (const pose of sampled) sampledPoses.push(pose);
+            ) as NativeScenePose[];
+          } else {
+            const sampledPoses: NativeScenePose[] = [];
+            for (let pi = 0; pi < group.parts.length; pi++) {
+              const part = group.parts[pi];
+              const sampled = tintedPreview
+                ? nativeScenePoses(part.graph, part.name, part.clock, part.controls, root)
+                : nativeScenePosesShared(part.graph, part.name, part.clock, part.controls, root);
+              if (tintedPreview)
+                for (let si = 0; si < sampled.length; si++) {
+                  const m = sampled[si].multiply;
+                  sampled[si].multiply = [m[0], m[1] * 0.45, m[2] * 0.45, m[3]];
+                }
+              for (let si = 0; si < sampled.length; si++) sampledPoses.push(sampled[si]);
+            }
+            poses = tintedPreview ? sampledPoses : markSharedPoses(sampledPoses);
           }
-          poses = sampledPoses;
-          // Invalid previews mutate their tint. Shared building samples stay read-only.
-          if (!tintedPreview) this.frameSamples.set(sampleKey, poses);
+          // Invalid previews mutate their tint. Shared building samples stay read-only across frames
+          // so multi-part buildings (base + body) hit NativeSceneView's preparedCache & CompiledPlan.
+          if (!tintedPreview) {
+            if (this.frameSamples.size >= 2048)
+              this.frameSamples.delete(this.frameSamples.keys().next().value!);
+            this.frameSamples.set(sampleKey, poses);
+          }
         }
         entry.view.render(poses, point.x, point.y, depth, alpha);
-        entry.signature = b.id === -1 ? undefined : signature;
+        if (b.id === -1) {
+          entry.signature = undefined;
+        } else {
+          entry.signature = group.signature;
+          entry.x = point.x;
+          entry.y = point.y;
+          entry.depth = depth;
+          entry.alpha = alpha;
+          entry.density = density;
+        }
         // Tag objects with the building id when the drawn object list changes.
         const objects = entry.view.objects;
         const tagged = entry.tagged;
@@ -777,8 +902,15 @@ export class VillageNativePresentation {
           tagged.first !== objects[0] ||
           tagged.last !== objects[objects.length - 1]
         ) {
-          for (const object of objects)
-            if (object.getData('nativeVillage') !== b.id) object.setData('nativeVillage', b.id);
+          for (let oi = 0; oi < objects.length; oi++) {
+            const object = objects[oi];
+            const list = object.data?.list as Record<string, unknown> | undefined;
+            if (list) {
+              if (list['nativeVillage'] !== b.id) list['nativeVillage'] = b.id;
+            } else {
+              object.setData('nativeVillage', b.id);
+            }
+          }
           entry.tagged = {
             first: objects[0],
             last: objects[objects.length - 1],

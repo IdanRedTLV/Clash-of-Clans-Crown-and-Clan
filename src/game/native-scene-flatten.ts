@@ -1,5 +1,7 @@
 import {
   includeNativeVertices,
+  isSharedPoses,
+  markSharedPoses,
   type NativeGroupPose,
   type NativeMeshPose,
   type NativeScenePose,
@@ -144,6 +146,7 @@ export function flattenDisjointGroups(
     for (const leaf of lifted) result.push(leaf);
   }
   const out = result ?? poses;
+  if (out !== poses && isSharedPoses(poses)) markSharedPoses(out);
   disjointCache.set(poses, out);
   return out;
 }

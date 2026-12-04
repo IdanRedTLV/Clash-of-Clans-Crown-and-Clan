@@ -77,10 +77,30 @@ export function inSweeperRange(tower: Building, u: Pick<Unit, 'x' | 'y'>) {
   );
 }
 
+const livingFlyersScratch: Unit[] = [];
+const visibleFlyersScratch: Unit[] = [];
+
 /** One traveling front can affect a flyer only once, including after replay seeking. */
 export function stepSweepers(b: Battle, dt: number, effect: (fx: FX) => void) {
   const gusts = (b.gusts ??= []);
+  const sweepers = buildingsOfKind(b, 'airsweeper');
+  if (!gusts.length && !sweepers.length) return;
+  let flyersCollected = false;
+  let visibleCollected = false;
+  const collectLivingFlyers = () => {
+    if (!flyersCollected) {
+      livingFlyersScratch.length = 0;
+      const units = b.units;
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (u.hp > 0 && TROOPS[u.kind].flying) livingFlyersScratch.push(u);
+      }
+      flyersCollected = true;
+    }
+    return livingFlyersScratch;
+  };
   if (gusts.length) {
+    const flyers = collectLivingFlyers();
     let anyExpired = false;
     for (let gi = 0; gi < gusts.length; gi++) {
       const gust = gusts[gi];
@@ -93,9 +113,8 @@ export function stepSweepers(b: Battle, dt: number, effect: (fx: FX) => void) {
         gy = gust.y,
         dirX = gust.directionX,
         dirY = gust.directionY;
-      for (let i = 0; i < b.units.length; i++) {
-        const u = b.units[i];
-        if (u.hp <= 0 || !TROOPS[u.kind].flying) continue;
+      for (let i = 0; i < flyers.length; i++) {
+        const u = flyers[i];
         const x = u.x - gx;
         if (x > maxR || x < -maxR) continue;
         const y = u.y - gy;
@@ -125,20 +144,22 @@ export function stepSweepers(b: Battle, dt: number, effect: (fx: FX) => void) {
     }
     if (anyExpired) b.gusts = gusts.filter((g) => g.radius < SWEEPER.range);
   }
-  const sweepers = buildingsOfKind(b, 'airsweeper');
-  if (!sweepers.length) return;
-  // Collect living, visible air units once per tick for all sweepers on the map.
-  let flyers: Unit[] | undefined;
+  if (!sweepers.length) {
+    livingFlyersScratch.length = 0;
+    return;
+  }
   const elapsed = b.elapsed;
   const getFlyers = () => {
-    if (!flyers) {
-      flyers = [];
-      for (let i = 0; i < b.units.length; i++) {
-        const u = b.units[i];
-        if (u.hp > 0 && TROOPS[u.kind].flying && !unitHidden(u, elapsed)) flyers.push(u);
+    if (!visibleCollected) {
+      const all = collectLivingFlyers();
+      visibleFlyersScratch.length = 0;
+      for (let i = 0; i < all.length; i++) {
+        const u = all[i];
+        if (!unitHidden(u, elapsed)) visibleFlyersScratch.push(u);
       }
+      visibleCollected = true;
     }
-    return flyers;
+    return visibleFlyersScratch;
   };
   for (let si = 0; si < sweepers.length; si++) {
     const tower = sweepers[si];
@@ -156,6 +177,7 @@ export function stepSweepers(b: Battle, dt: number, effect: (fx: FX) => void) {
     const preparationDt = Math.max(0, activeDt - tower.cooldown);
     tower.cooldown = Math.max(0, tower.cooldown - activeDt);
     let state: SweeperState | undefined = states[tower.id];
+    if (!state && tower.cooldown > 0) continue;
     const airUnits = getFlyers();
     const tx = tower.x + 1,
       ty = tower.y + 1;
@@ -265,6 +287,8 @@ export function stepSweepers(b: Battle, dt: number, effect: (fx: FX) => void) {
       toY: y + state.directionY,
     });
   }
+  livingFlyersScratch.length = 0;
+  visibleFlyersScratch.length = 0;
 }
 
 /** Displacement is independent of Rage and cancels attacks until the push ends. */

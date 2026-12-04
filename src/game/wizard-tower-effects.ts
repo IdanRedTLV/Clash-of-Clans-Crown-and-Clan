@@ -5,7 +5,6 @@ import { WIZARD_TOWER_ART } from './wizard-tower-art';
 import {
   wizardTowerGraph,
   wizardEffectGraph,
-  wizardFlightPoint,
   wizardProjectileRow,
 } from './wizard-tower-poses';
 import { wizardTowerStats } from './wizard-tower-stats';
@@ -79,6 +78,58 @@ function sample(
     ? { ...pose, graph: swf === 'sc/buildings.sc' ? 'wizardtower' : 'wizardtower-effects' }
     : undefined;
 }
+interface ParsedWizardEffectRow {
+  emitter: string;
+  emitterRows: Row[];
+  count: number;
+  delaySec: number;
+  emissionSec: number;
+  maxAgeSec: number;
+  offsetZ: number;
+  isoLayer: string;
+}
+const parsedEffectsCache = new Map<string, ParsedWizardEffectRow[]>();
+function parsedEffectRows(effect: string): ParsedWizardEffectRow[] {
+  let cached = parsedEffectsCache.get(effect);
+  if (cached) return cached;
+  const effectRows = WIZARD_TOWER_EFFECTS[effect];
+  const baseOffsetZ = Number(effectRows[0]?.OffsetZ ?? 0);
+  const baseLayer = effectRows[0]?.IsoLayer ?? '';
+  cached = [];
+  for (let i = 0; i < effectRows.length; i++) {
+    const effectRow = effectRows[i];
+    const name = effectRow.ParticleEmitter;
+    if (!name) continue;
+    const emitterRows = WIZARD_TOWER_EMITTERS[name];
+    const row = emitterRows[0];
+    const emissionSec = n(row, 'EmissionTime') / 1000;
+    const maxLifeSec = n(row, 'MaxLife') / 1000;
+    cached.push({
+      emitter: name,
+      emitterRows,
+      count: n(row, 'ParticleCount'),
+      delaySec: n(effectRow, 'EmitterDelayMs') / 1000,
+      emissionSec,
+      maxAgeSec: emissionSec + maxLifeSec,
+      offsetZ: Number(effectRow.OffsetZ ?? baseOffsetZ) * WIZARD_TOWER_ART.altitudeScale,
+      isoLayer: baseLayer,
+    });
+  }
+  parsedEffectsCache.set(effect, cached);
+  return cached;
+}
+
+/** Max visual lifetime of an effect (seconds), used by scene renderers to skip expired events early. */
+export function wizardTowerEffectDuration(effect: string): number {
+  const rows = parsedEffectRows(effect);
+  let max = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const end = rows[i].delaySec + rows[i].maxAgeSec;
+    if (end > max) max = end;
+  }
+  return max;
+}
+
 export function wizardTowerEffectPoses(
   id: number,
   event: string,
@@ -89,35 +140,37 @@ export function wizardTowerEffectPoses(
   ground: Point,
   reduced: boolean,
 ): WizardTowerEffectPose[] {
-  const result: WizardTowerEffectPose[] = [],
-    effectRows = WIZARD_TOWER_EFFECTS[effect];
-  for (const [emitterIndex, effectRow] of effectRows.entries()) {
-    const name = effectRow.ParticleEmitter;
-    if (!name) continue;
-    const row = WIZARD_TOWER_EMITTERS[name][0],
-      count = n(row, 'ParticleCount');
-    const age = elapsed - at - n(effectRow, 'EmitterDelayMs') / 1000;
-    if (age < 0 || age >= (n(row, 'EmissionTime') + n(row, 'MaxLife')) / 1000) continue;
-    const offsetZ =
-      Number(effectRow.OffsetZ ?? effectRows[0].OffsetZ ?? 0) * WIZARD_TOWER_ART.altitudeScale;
-    const point = { x: ground.x, y: ground.y - offsetZ };
+  const effectRows = WIZARD_TOWER_EFFECTS[effect];
+  const parsed = parsedEffectRows(effect);
+  let result: WizardTowerEffectPose[] | undefined;
+  let ri = 0;
+  for (let emitterIndex = 0; emitterIndex < effectRows.length; emitterIndex++) {
+    const effectRow = effectRows[emitterIndex];
+    if (!effectRow.ParticleEmitter) continue;
+    const pr = parsed[ri++];
+    const age = elapsed - at - pr.delaySec;
+    if (age < 0 || age >= pr.maxAgeSec) continue;
+    const point = { x: ground.x, y: ground.y - pr.offsetZ };
+    const count = pr.count;
+    const step = pr.emissionSec / count;
     for (let i = 0; i < count; i++) {
+      const seedBase = 1000000 + emitterIndex * 1000 + i * 16;
       const pose = sample(
         `${id}:${event}:${index}:${emitterIndex}:${i}`,
-        name,
-        age - ((n(row, 'EmissionTime') / 1000) * i) / count,
+        pr.emitter,
+        age - step * i,
         point,
-        (slot) => visualRandom(id, index, 1000000 + emitterIndex * 1000 + i * 16 + slot),
-        effectRows[0].IsoLayer,
+        (slot) => visualRandom(id, index, seedBase + slot),
+        pr.isoLayer,
         reduced,
       );
       if (pose) {
-        pose.depth += offsetZ;
-        result.push(pose);
+        pose.depth += pr.offsetZ;
+        (result ??= []).push(pose);
       }
     }
   }
-  return result;
+  return result ?? [];
 }
 export const wizardTowerHandlingCues = (
   id: number,
@@ -145,6 +198,37 @@ export const wizardTowerHandlingPoses = (
     reduced,
   );
 
+interface ParsedTrailSpec {
+  name: string;
+  life: number;
+  interval: number;
+  startOffset: number;
+  startHeightPx: number;
+}
+const trailSpecCache = new Map<number, ParsedTrailSpec>();
+function trailSpec(level: number): ParsedTrailSpec {
+  let spec = trailSpecCache.get(level);
+  if (!spec) {
+    const proj = wizardProjectileRow(level);
+    const name = proj.ParticleEmitter;
+    const row = WIZARD_TOWER_EMITTERS[name][0];
+    spec = {
+      name,
+      life: n(row, 'MaxLife') / 1000,
+      interval: n(row, 'EmissionTime') / 1000 / n(row, 'ParticleCount'),
+      startOffset: Number(proj.StartOffset) / 100,
+      startHeightPx: Number(proj.StartHeight) * WIZARD_TOWER_ART.altitudeScale,
+    };
+    trailSpecCache.set(level, spec);
+  }
+  return spec;
+}
+
+/** Max lifetime (seconds) of trail particles emitted for a wizard tower level. */
+export function wizardTowerTrailLife(level: number): number {
+  return trailSpec(level).life;
+}
+
 /** Only sample births still alive; each stays at its original point after impact. */
 export function wizardTowerTrailPoses(
   id: number,
@@ -154,26 +238,40 @@ export function wizardTowerTrailPoses(
   iso: (x: number, y: number) => Point,
   airLift: number,
 ): WizardTowerEffectPose[] {
-  const name = wizardProjectileRow(level).ParticleEmitter,
-    row = WIZARD_TOWER_EMITTERS[name][0];
-  const life = n(row, 'MaxLife') / 1000;
+  const spec = trailSpec(level);
+  const { name, life, interval } = spec;
   if (elapsed < shot.at || elapsed >= shot.impact + life) return [];
-  const interval = n(row, 'EmissionTime') / 1000 / n(row, 'ParticleCount');
-  const projectile = { ...shot, launched: shot.at },
-    result: WizardTowerEffectPose[] = [];
-  for (
-    let i = Math.max(0, Math.ceil((elapsed - life - shot.at) / interval));
-    shot.at + i * interval < Math.min(elapsed + 1e-9, shot.impact);
-    i++
-  ) {
-    const at = shot.at + i * interval,
-      point = wizardFlightPoint(level, projectile, at, iso, airLift);
+  const startI = Math.max(0, Math.ceil((elapsed - life - shot.at) / interval));
+  const limit = Math.min(elapsed + 1e-9, shot.impact);
+  if (shot.at + startI * interval >= limit) return [];
+  // Hoist endpoints once per shot instead of calling wizardFlightPoint / Math.hypot / iso per particle.
+  const dx = shot.x - shot.fromX,
+    dy = shot.y - shot.fromY,
+    length = Math.hypot(dx, dy) || 1;
+  const origin = iso(
+    shot.fromX + (dx / length) * spec.startOffset,
+    shot.fromY + (dy / length) * spec.startOffset,
+  );
+  const fromX = origin.x,
+    fromY = origin.y - spec.startHeightPx;
+  const ground = iso(shot.x, shot.y);
+  const toX = ground.x,
+    toY = ground.y - (shot.toAir ? airLift : 0) - 16;
+  const invSpan = 1 / Math.max(0.01, shot.impact - shot.at);
+  const result: WizardTowerEffectPose[] = [];
+  const point = { x: 0, y: 0 };
+  for (let i = startI; shot.at + i * interval < limit; i++) {
+    const at = shot.at + i * interval;
+    const t = Math.max(0, Math.min(1, (at - shot.at) * invSpan));
+    point.x = fromX + (toX - fromX) * t;
+    point.y = fromY + (toY - fromY) * t;
+    const seedBase = 200000 + i * 16;
     const pose = sample(
       `${id}:trail:${shot.index}:${i}`,
       name,
       elapsed - at,
       point,
-      (slot) => visualRandom(id, shot.index, 200000 + i * 16 + slot),
+      (slot) => visualRandom(id, shot.index, seedBase + slot),
       'Top',
       false,
     );

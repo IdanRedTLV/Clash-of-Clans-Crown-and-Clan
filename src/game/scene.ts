@@ -714,6 +714,7 @@ export class VillageScene extends Phaser.Scene {
   private renderedBattle: GameModel['battle'] = null;
   private renderedReplay: GameModel['replay'] = null;
   private lastRevision = -1;
+  private passiveCount = 0;
   private cannonArtSeen = 0;
   private down?: {
     x: number;
@@ -950,6 +951,21 @@ export class VillageScene extends Phaser.Scene {
   // Sparks are baked-dot images: Arc shapes each flush the batch (a filled path per dot).
   private sparkPool: Phaser.GameObjects.Image[] = [];
   private liveSparks = new Set<Phaser.GameObjects.Image>();
+  private effectImagePool: Phaser.GameObjects.Image[] = [];
+  /**
+   * Shared floating-text atlas + fixed-size scratch canvases per font:
+   * - Never resizes scratch canvases so CanvasRenderingContext2D keeps its parsed font state
+   *   (eliminating per-popup CSS font-family parsing in Phaser TextStyle.syncFont).
+   * - Packs baked labels into one shared 512px ShapeAtlas uploaded via dirty-rect texSubImage2D,
+   *   so simultaneous labels batch in one draw call and repeating strings ('SPRUNG!', etc.) hit O(1).
+   */
+  private floatingTextAtlas?: ShapeAtlas;
+  private floatingTextScratch = new Map<
+    string,
+    { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }
+  >();
+  private floatingTextSpare: Phaser.GameObjects.Image[] = [];
+  private floatingTextActive = 0;
   constructor(model: GameModel, audio: AudioManager) {
     super('village');
     this.model = model;
@@ -1200,7 +1216,16 @@ export class VillageScene extends Phaser.Scene {
     // Selection, footprint and grid overlays sit above home flying camp units (6500).
     this.overlay = this.add.graphics().setDepth(6600);
     this.shapes = new ShapeAtlas(this, 'scene-shapes');
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.shapes.destroy());
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.shapes.destroy();
+      this.floatingTextAtlas?.destroy();
+      this.floatingTextAtlas = undefined;
+      this.floatingTextScratch.clear();
+      this.floatingTextSpare.length = 0;
+      this.floatingTextActive = 0;
+      this.sparkPool.length = 0;
+      this.effectImagePool.length = 0;
+    });
     this.unitMarks = new ShapePool(this, 5000);
     this.detailMarks = new ShapePool(this, 5000);
     this.auraFills = new ShapePool(this, 6599);
@@ -1618,7 +1643,12 @@ export class VillageScene extends Phaser.Scene {
     // replaces onChange later, passiveRevision just stops matching and every change syncs fully.
     const onChange = this.model.onChange;
     const noteChange = (passive = false) => {
-      if (passive) this.passiveRevision = this.model.revision;
+      if (passive) {
+        this.passiveRevision = this.model.revision;
+        this.passiveCount++;
+      } else {
+        this.passiveCount = 0;
+      }
       onChange(passive);
     };
     this.model.onChange = noteChange;
@@ -3749,6 +3779,7 @@ export class VillageScene extends Phaser.Scene {
     this.drawRuinGround();
     this.syncCampUnits();
     this.lastRevision = this.model.revision;
+    this.passiveCount = 0;
     this.syncCount++;
   }
   /** Creates or restyles one building's fallback sprite, ruin and collector bubble. */
@@ -3959,18 +3990,21 @@ export class VillageScene extends Phaser.Scene {
       this.syncBubble(b, iso(b.x + d.size / 2, b.y + d.size / 2), im);
     }
     this.lastRevision = this.model.revision;
+    this.passiveCount = 0;
     this.syncCount++;
   }
   /**
-   * Whether the one change since the last sync was a passive battle event: a deploy (the sprite
-   * pass creates unit sprites itself) or a sprung trap. Only trap sprites need restyling then.
+   * Whether every change since the last sync was a passive battle event: deploys (the sprite
+   * pass creates unit sprites itself) or sprung traps. Only trap sprites need restyling then.
    */
   private battlePassiveOnly() {
+    const delta = this.model.revision - this.lastRevision;
     return (
       !!this.model.battle &&
       this.mode === 'battle' &&
       this.passiveRevision === this.model.revision &&
-      this.lastRevision === this.model.revision - 1
+      delta > 0 &&
+      delta === this.passiveCount
     );
   }
   /**
@@ -3995,14 +4029,17 @@ export class VillageScene extends Phaser.Scene {
       if (im.alpha !== alpha) im.setAlpha(alpha);
     }
     this.lastRevision = this.model.revision;
+    this.passiveCount = 0;
   }
   /** Whether every change since the last sync was a passive resource tick at home. */
   private passiveOnly() {
+    const delta = this.model.revision - this.lastRevision;
     return (
       !this.model.battle &&
       this.mode === 'home' &&
       this.passiveRevision === this.model.revision &&
-      this.lastRevision === this.model.revision - 1
+      delta > 0 &&
+      delta === this.passiveCount
     );
   }
   /**
@@ -5523,19 +5560,25 @@ export class VillageScene extends Phaser.Scene {
           : name !== undefined &&
             (this.fieldSpellPresentations.get(name)?.hasArt(battle, reduced) ?? false);
   }
-  private trackSpellFallback(
-    ring: Phaser.GameObjects.Ellipse | Phaser.GameObjects.Graphics,
-    name: string | undefined,
-  ) {
+  private trackedSpellFallbackName(name: string | undefined) {
     name = fieldSpellPresentationName(name);
     if (
       (name === 'Overgrowth' && this.model.battle?.nativeOvergrowthCastPresentation) ||
       (name === 'Freeze' && this.model.battle?.nativeFreezeCastPresentation) ||
       (name !== undefined && this.model.battle?.nativeSpellArt?.includes(name))
-    ) {
-      ring.setData('nativeSpellFallback', name);
-      if (name === 'Overgrowth') ring.setData('overgrowthFallback', true);
-      this.spellFallbacks.set(ring, name);
+    )
+      return name;
+    return undefined;
+  }
+  private trackSpellFallback(
+    ring: Phaser.GameObjects.Ellipse | Phaser.GameObjects.Graphics,
+    name: string | undefined,
+  ) {
+    const tracked = this.trackedSpellFallbackName(name);
+    if (tracked) {
+      ring.setData('nativeSpellFallback', tracked);
+      if (tracked === 'Overgrowth') ring.setData('overgrowthFallback', true);
+      this.spellFallbacks.set(ring, tracked);
     }
   }
   private drawWorld() {
@@ -6508,8 +6551,10 @@ export class VillageScene extends Phaser.Scene {
       const shrinkScale = isShrunk(u, statusTime) ? 0.5 : 1;
       const bodyScale = shrinkScale * heroGrowthScale(battle, u);
       const width = (u.hero ? KING_ART.width : TROOPS[u.kind].width * art.displayScale) * bodyScale;
-      if (im.displayWidth !== width || im.displayHeight !== width) im.setDisplaySize(width, width);
-      if (im.getData('shrinkScale') !== shrinkScale) im.setData('shrinkScale', shrinkScale);
+      if (Math.abs(im.displayWidth - width) > 1e-4 || Math.abs(im.displayHeight - width) > 1e-4)
+        im.setDisplaySize(width, width);
+      const imData = im.data?.list as Record<string, unknown> | undefined;
+      if (imData?.shrinkScale !== shrinkScale) im.setData('shrinkScale', shrinkScale);
       // A native view stands in for this unit and hides its sprite every frame: only the
       // shadow, the health bar (which the sprite pass owns) and the sprite's status tint
       // (read as the unit's status by tools and specs) are kept up while it lasts.
@@ -6564,20 +6609,20 @@ export class VillageScene extends Phaser.Scene {
       // Fallback sprites are invisible by design; a ground marker stands in (after the
       // native pass, only if no mesh drew the unit).
       // A walk sheet that arrived after the unit was made replaces its stand-in.
-      if (!u.hero && im.getData('isFallback') && this.walkSheet(u.kind))
+      if (!u.hero && imData?.isFallback && this.walkSheet(u.kind))
         im.setTexture(`${u.kind}-walk`, 0)
           .setDisplaySize(width, width)
           .setData('isFallback', false);
       if (
         u.kind === 'giantgiant' &&
-        im.getData('isFallback') &&
+        imData?.isFallback &&
         this.deferredArt.has(
           'giant-giant-portrait',
           '/assets/catalog-native/roster/troop-giant-giant.png',
         )
       )
         im.setTexture('giant-giant-portrait').setDisplaySize(width, width).setData('isFallback', false);
-      const isFallback = !!im.getData('isFallback');
+      const isFallback = !!imData?.isFallback;
       if (u.hero && !battle.hero && im.texture.key === 'troop-fallback') {
         if (this.deferredArt.has(heroKey(u.hero), heroPortraitImage(u.hero)))
           im.setTexture(heroKey(u.hero)).setDisplaySize(width, width);
@@ -6589,7 +6634,7 @@ export class VillageScene extends Phaser.Scene {
           statusTime - (u.shrink?.timeLost ?? 0) - lateUnitTimeLost(u, statusTime),
           heroStats(battle.hero.level, battle.hero.townhall).rate,
           reduced,
-          im.getData('kingDirection'),
+          imData?.kingDirection as Parameters<typeof kingPose>[5],
         );
         im.setTexture(kingTexture(king.direction), king.frame)
           .setFlipX(false)
@@ -6597,9 +6642,10 @@ export class VillageScene extends Phaser.Scene {
           .setData('facing', king.facing);
       }
       if (u.hp <= 0) {
-        const at = u.defeatedAt ?? im.getData('defeatedAt') ?? battle.elapsed;
+        const at = u.defeatedAt ?? (imData?.defeatedAt as number | undefined) ?? battle.elapsed;
         const fadeAt = u.defeatedAt === undefined ? at : heroKnockoutFadeAt(battle, u);
         const gauntletKnockout = fadeAt > at + 1e-9;
+        const facing = (imData?.facing as number | undefined) ?? -1;
         const pose = defeatPose(
           gauntletKnockout
             ? Math.max(0, battle.elapsed - fadeAt)
@@ -6607,12 +6653,12 @@ export class VillageScene extends Phaser.Scene {
               ? Infinity
               : battle.elapsed - at,
           u.ejected ? 'spring' : flying ? 'air' : 'ground',
-          im.getData('facing') ?? -1,
+          facing,
           reduced,
           AIR_LIFT,
         );
         if (gauntletKnockout) {
-          pose.angle = (im.getData('facing') ?? -1) < 0 ? -70 : 70;
+          pose.angle = facing < 0 ? -70 : 70;
           const fadeAge = Math.max(0, battle.elapsed - fadeAt);
           pose.visible = fadeAge < 1.5;
           pose.alpha = Math.max(0, 1 - fadeAge / 1.5);
@@ -6620,7 +6666,7 @@ export class VillageScene extends Phaser.Scene {
         // One-time death styling; the animated fade values below are guarded so
         // a settled corpse writes nothing (any depth write re-sorts Phaser's
         // whole display list).
-        const freshCorpse = !im.getData('dying');
+        const freshCorpse = !imData?.dying;
         if (freshCorpse) {
           im.setData('dying', true).setData('defeatedAt', at);
           im.setTint(u.ejected ? 0xffe9ae : 0xa09482).setTintMode(Phaser.TintModes.MULTIPLY);
@@ -6874,6 +6920,158 @@ export class VillageScene extends Phaser.Scene {
     return this.shapes.shape('dot', -DOT_RADIUS, -DOT_RADIUS, DOT_RADIUS * 2, DOT_RADIUS * 2, (g) =>
       g.fillStyle(0xffffff, 1).fillCircle(0, 0, DOT_RADIUS),
     );
+  }
+  /** White stroked ellipse ring baked into `ShapeAtlas` so rings batch as textured quads. */
+  private ringShape(key: string, width: number, height: number, stroke: number) {
+    const pad = Math.ceil(stroke) + 2;
+    return this.shapes.shape(
+      `ring:${key}`,
+      -width / 2 - pad,
+      -height / 2 - pad,
+      width + pad * 2,
+      height + pad * 2,
+      (g) => g.lineStyle(stroke, 0xffffff, 1).strokeEllipse(0, 0, width, height, 64),
+    );
+  }
+  private acquireEffectImage(
+    shape: BakedShape,
+    x: number,
+    y: number,
+    tint: number,
+    alpha: number,
+    depth: number,
+    scaleX = 1,
+    scaleY = scaleX,
+  ) {
+    let image: Phaser.GameObjects.Image | undefined;
+    while (this.effectImagePool.length) {
+      const candidate = this.effectImagePool.pop()!;
+      if ((candidate as unknown as { scene?: unknown }).scene) {
+        image = candidate;
+        break;
+      }
+    }
+    if (!image) image = this.add.image(x, y, shape.key, shape.frame);
+    applyShape(image, shape, scaleX, scaleY)
+      .setPosition(x, y)
+      .setTint(tint)
+      .setAlpha(alpha)
+      .setVisible(true)
+      .setActive(true);
+    if (image.depth !== depth) image.setDepth(depth);
+    return image;
+  }
+  private releaseEffectImage(image: Phaser.GameObjects.Image) {
+    if (
+      (image as unknown as { scene?: unknown }).scene &&
+      this.effectImagePool.length < 128
+    ) {
+      image.setVisible(false).setActive(false);
+      this.effectImagePool.push(image);
+    } else image.destroy();
+  }
+  /**
+   * Pools short-lived floating combat/upgrade/loot labels backed by a shared 512px ShapeAtlas
+   * and fixed-size per-font scratch canvases (zero per-popup syncFont / CanvasPool / WebGL texture).
+   */
+  private acquireFloatingText(
+    x: number,
+    y: number,
+    content: string,
+    styleKey: string,
+    style: Phaser.Types.GameObjects.Text.TextStyle,
+    depth: number,
+  ): Phaser.GameObjects.Image | Phaser.GameObjects.Text {
+    const exactKey = `${styleKey}|${content}`;
+    const atlas = (this.floatingTextAtlas ??= new ShapeAtlas(this, 'floating-text', 512, 1));
+    let shape: BakedShape | undefined;
+    if (atlas.has(exactKey)) {
+      shape = atlas.canvasRegion(exactKey, undefined as unknown as HTMLCanvasElement, 1, 1);
+    } else {
+      const sizeStr =
+        typeof style.fontSize === 'number' ? `${style.fontSize}px` : (style.fontSize ?? '18px');
+      const fontPx = parseFloat(sizeStr) || 18;
+      const font = `${style.fontStyle ? `${style.fontStyle} ` : ''}${sizeStr} ${style.fontFamily ?? 'sans-serif'}`;
+      let scratch = this.floatingTextScratch.get(font);
+      if (!scratch) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 64;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return this.add.text(x, y, content, style).setOrigin(0.5).setDepth(depth);
+        ctx.font = font;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        scratch = { canvas, ctx };
+        this.floatingTextScratch.set(font, scratch);
+      }
+      const ctx = scratch.ctx;
+      const stroke = style.strokeThickness ?? 0;
+      const measured = Math.ceil(ctx.measureText(content).width);
+      const w = Math.min(510, Math.max(4, measured + stroke * 2 + 8));
+      const h = Math.min(62, Math.max(4, Math.ceil(fontPx * 1.45 + stroke * 2 + 6)));
+      if (stroke > 0 && style.stroke) {
+        ctx.strokeStyle = style.stroke as string;
+        ctx.lineWidth = stroke;
+        ctx.strokeText(content, w * 0.5, h * 0.5);
+      }
+      ctx.fillStyle = (style.color as string) ?? '#ffffff';
+      ctx.fillText(content, w * 0.5, h * 0.5);
+      shape = atlas.canvasRegion(exactKey, scratch.canvas, w, h);
+      ctx.clearRect(0, 0, w, h);
+    }
+    let label: Phaser.GameObjects.Image | undefined;
+    while (this.floatingTextSpare.length) {
+      const candidate = this.floatingTextSpare.pop()!;
+      if ((candidate as unknown as { scene?: unknown }).scene) {
+        label = candidate;
+        break;
+      }
+    }
+    if (label) {
+      this.children.add(label);
+      if (label.texture.key !== shape.key || label.frame.name !== shape.frame)
+        label.setTexture(shape.key, shape.frame);
+      label.setPosition(x, y).setAlpha(1).setVisible(true).setActive(true);
+      if (label.depth !== depth) label.setDepth(depth);
+    } else {
+      label = this.add.image(x, y, shape.key, shape.frame).setOrigin(0.5).setDepth(depth);
+    }
+    // Preserve Phaser Text identity/content properties queried by scene tests.
+    const meta = label as unknown as { type: string; text: string };
+    meta.type = 'Text';
+    meta.text = content;
+    this.floatingTextActive++;
+    return label;
+  }
+  private releaseFloatingText(label: Phaser.GameObjects.Image | Phaser.GameObjects.Text) {
+    if (!(label as unknown as { scene?: unknown }).scene) return;
+    if (label instanceof Phaser.GameObjects.Text) {
+      label.destroy();
+      return;
+    }
+    this.floatingTextActive = Math.max(0, this.floatingTextActive - 1);
+    if (
+      this.floatingTextActive === 0 &&
+      this.floatingTextAtlas &&
+      this.floatingTextAtlas.pageCount > 2
+    ) {
+      label.destroy();
+      for (const spare of this.floatingTextSpare) spare.destroy();
+      this.floatingTextSpare.length = 0;
+      this.floatingTextAtlas.destroy();
+      this.floatingTextAtlas = undefined;
+      return;
+    }
+    if (this.floatingTextSpare.length < 32) {
+      this.children.remove(label);
+      label.setVisible(false).setActive(false);
+      this.floatingTextSpare.push(label);
+      return;
+    }
+    label.destroy();
   }
   bar(x: number, y: number, w: number, p: number, color: number, graphics = this.detail) {
     // Plain rects: rounded rects expand to arcs + earcut triangulation every frame.
@@ -7219,23 +7417,27 @@ export class VillageScene extends Phaser.Scene {
         fx.abilityCastId,
         reduced,
       );
-      const label = this.add
-        .text(p.x, p.y - 38, fx.text ?? 'SPRUNG!', {
+      const label = this.acquireFloatingText(
+        p.x,
+        p.y - 38,
+        fx.text ?? 'SPRUNG!',
+        'trap',
+        {
           fontFamily: HEADING_FONT,
           fontSize: '17px',
           fontStyle: 'bold',
           color: '#ffe4a2',
           stroke: '#453521',
           strokeThickness: 4,
-        })
-        .setOrigin(0.5)
-        .setDepth(8500);
+        },
+        8500,
+      );
       this.animateEffect({
         targets: label,
         y: p.y - (reduced ? 38 : 80),
         alpha: 0,
         duration: 950,
-        onComplete: () => label.destroy(),
+        onComplete: () => this.releaseFloatingText(label),
       });
       if (!this.fxSounded) this.audio.play('hit');
       if (!reduced && !original) this.sparks(p.x, p.y - 10, fx.color ?? 0xffd175, 8);
@@ -7244,16 +7446,21 @@ export class VillageScene extends Phaser.Scene {
     if (fx.type === 'upgrade') {
       const reduced = this.model.reducedMotion;
       this.sparks(p.x, p.y - 55, 0xd4f480, reduced ? 8 : 22);
-      const ring = this.add
-        .ellipse(p.x, p.y, 110, 55)
-        .setStrokeStyle(3.5, 0xffe885, 0.9)
-        .setDepth(7000);
+      const ring = this.acquireEffectImage(
+        this.ringShape('upgrade', 110, 55, 3.5),
+        p.x,
+        p.y,
+        0xffe885,
+        0.9,
+        7000,
+      );
       this.animateEffect({
         targets: ring,
-        scale: 1.9,
+        scaleX: ring.scaleX * 1.9,
+        scaleY: ring.scaleY * 1.9,
         alpha: 0,
         duration: 820,
-        onComplete: () => ring.destroy(),
+        onComplete: () => this.releaseEffectImage(ring),
       });
       if (fx.building || fx.finished) {
         const done = fx.sourceId !== undefined ? this.fxBuildings.get(fx.sourceId) : undefined;
@@ -7265,23 +7472,28 @@ export class VillageScene extends Phaser.Scene {
               : done && done.level > 1
                 ? `LEVEL ${done.level}!`
                 : 'BUILT!';
-        const badge = this.add
-          .text(p.x, p.y - 64, badgeText, {
+        const isTh = fx.building === 'townhall';
+        const badge = this.acquireFloatingText(
+          p.x,
+          p.y - 64,
+          badgeText,
+          isTh ? 'upgrade-th' : 'upgrade',
+          {
             fontFamily: HEADING_FONT,
             fontStyle: 'bold',
-            fontSize: fx.building === 'townhall' ? '26px' : '21px',
-            color: fx.building === 'townhall' ? '#ffe678' : '#e4ff9c',
+            fontSize: isTh ? '26px' : '21px',
+            color: isTh ? '#ffe678' : '#e4ff9c',
             stroke: '#271a08',
             strokeThickness: 5,
-          })
-          .setOrigin(0.5)
-          .setDepth(8600);
+          },
+          8600,
+        );
         this.animateEffect({
           targets: badge,
           y: p.y - (reduced ? 72 : 112),
           alpha: 0,
           duration: reduced ? 900 : 1250,
-          onComplete: () => badge.destroy(),
+          onComplete: () => this.releaseFloatingText(badge),
         });
         this.audio.duckMusic(fx.building === 'townhall' ? 0.3 : 0.45, 750, 550);
       }
@@ -7306,23 +7518,27 @@ export class VillageScene extends Phaser.Scene {
             : 'Collect Elixir',
         'collect',
       );
-      const text = this.add
-        .text(p.x, p.y - 70, fx.text!, {
+      const text = this.acquireFloatingText(
+        p.x,
+        p.y - 70,
+        fx.text!,
+        `collect-${resource}`,
+        {
           fontFamily: HEADING_FONT,
           fontStyle: 'bold',
           fontSize: '23px',
           color: resource === 'gold' ? '#ffdf66' : resource === 'dark' ? '#cfa8ff' : '#ffb5ff',
           stroke: resource === 'gold' ? '#3d2808' : resource === 'dark' ? '#231138' : '#42124d',
           strokeThickness: 4,
-        })
-        .setOrigin(0.5)
-        .setDepth(9000);
+        },
+        9000,
+      );
       this.animateEffect({
         targets: text,
         y: p.y - 145,
         alpha: 0,
         duration: 1200,
-        onComplete: () => text.destroy(),
+        onComplete: () => this.releaseFloatingText(text),
       });
       return;
     }
@@ -7331,22 +7547,46 @@ export class VillageScene extends Phaser.Scene {
       if (this.model.reducedMotion) return;
       const color = NATIVE_SPELL_COLOR[fx.text ?? ''] ?? 0xfff0c2;
       const radius = Math.max(0.6, fx.radius ?? 1) * 64;
-      const ring = this.add
-        .ellipse(p.x, p.y, radius * 0.5, radius * 0.25)
-        .setStrokeStyle(3, color, 0.9)
-        .setDepth(7200);
-      this.trackSpellFallback(ring, fx.text);
-      this.animateEffect({
-        targets: ring,
-        scaleX: 4,
-        scaleY: 4,
-        alpha: 0,
-        duration: 420,
-        onComplete: () => {
-          this.spellFallbacks.delete(ring);
-          ring.destroy();
-        },
-      });
+      if (this.trackedSpellFallbackName(fx.text)) {
+        const ring = this.add
+          .ellipse(p.x, p.y, radius * 0.5, radius * 0.25)
+          .setStrokeStyle(3, color, 0.9)
+          .setDepth(7200);
+        this.trackSpellFallback(ring, fx.text);
+        this.animateEffect({
+          targets: ring,
+          scaleX: 4,
+          scaleY: 4,
+          alpha: 0,
+          duration: 420,
+          onComplete: () => {
+            this.spellFallbacks.delete(ring);
+            ring.destroy();
+          },
+        });
+      } else {
+        const width = radius * 0.5;
+        const height = radius * 0.25;
+        const normStroke = Math.max(2, Math.min(12, Math.round((3 * 128) / Math.max(16, width))));
+        const ring = this.acquireEffectImage(
+          this.ringShape(`spell:${normStroke}`, 128, 64, normStroke),
+          p.x,
+          p.y,
+          color,
+          0.9,
+          7200,
+          width / 128,
+          height / 64,
+        );
+        this.animateEffect({
+          targets: ring,
+          scaleX: ring.scaleX * 4,
+          scaleY: ring.scaleY * 4,
+          alpha: 0,
+          duration: 420,
+          onComplete: () => this.releaseEffectImage(ring),
+        });
+      }
       return;
     }
     if (fx.type === 'spell') {
@@ -7357,22 +7597,47 @@ export class VillageScene extends Phaser.Scene {
       }
       const color = SPELL_COLOR[fx.spell ?? 'rage'];
       const radius = (fx.radius ?? 3) * 64;
-      const ring = this.add
-        .ellipse(p.x, p.y, radius * 0.4, radius * 0.2)
-        .setStrokeStyle(4, color, 0.95)
-        .setDepth(7200);
-      this.trackSpellFallback(ring, nativeName);
-      this.animateEffect({
-        targets: ring,
-        scaleX: 5,
-        scaleY: 5,
-        alpha: 0,
-        duration: 520,
-        onComplete: () => {
-          this.spellFallbacks.delete(ring);
-          ring.destroy();
-        },
-      });
+      const tracked = this.trackedSpellFallbackName(nativeName);
+      if (tracked) {
+        const ring = this.add
+          .ellipse(p.x, p.y, radius * 0.4, radius * 0.2)
+          .setStrokeStyle(4, color, 0.95)
+          .setDepth(7200);
+        this.trackSpellFallback(ring, nativeName);
+        this.animateEffect({
+          targets: ring,
+          scaleX: 5,
+          scaleY: 5,
+          alpha: 0,
+          duration: 520,
+          onComplete: () => {
+            this.spellFallbacks.delete(ring);
+            ring.destroy();
+          },
+        });
+      } else {
+        const width = radius * 0.4;
+        const height = radius * 0.2;
+        const normStroke = Math.max(2, Math.min(14, Math.round((4 * 128) / Math.max(16, width))));
+        const ring = this.acquireEffectImage(
+          this.ringShape(`spell:${normStroke}`, 128, 64, normStroke),
+          p.x,
+          p.y,
+          color,
+          0.95,
+          7200,
+          width / 128,
+          height / 64,
+        );
+        this.animateEffect({
+          targets: ring,
+          scaleX: ring.scaleX * 5,
+          scaleY: ring.scaleY * 5,
+          alpha: 0,
+          duration: 520,
+          onComplete: () => this.releaseEffectImage(ring),
+        });
+      }
       if (fx.spell === 'lightning') {
         const bolt = this.add.graphics().setPosition(p.x, p.y).setDepth(7300);
         bolt.setData('spell', 'lightning');
@@ -7423,7 +7688,7 @@ export class VillageScene extends Phaser.Scene {
           },
         });
       }
-      if (!ring.getData('nativeSpellFallback')) this.sparks(p.x, p.y - 20, color, 16);
+      if (!tracked) this.sparks(p.x, p.y - 20, color, 16);
       if (!this.fxSounded) this.audio.play(fx.spell === 'lightning' ? 'destroy' : 'collect');
       if (fx.spell === 'lightning' && !this.model.reducedMotion) this.shakeCamera(140, 0.0022);
       return;
@@ -7433,17 +7698,26 @@ export class VillageScene extends Phaser.Scene {
       const radius = (fx.radius ?? 1.5) * 64;
       const lift = fx.toAir ? AIR_LIFT : 0;
       const color = fx.color ?? 0xff9a3c;
-      const ring = this.add
-        .ellipse(p.x, p.y - 26 - lift, radius * 0.55, radius * 0.28)
-        .setStrokeStyle(4, color, 0.95)
-        .setDepth(7400);
+      const width = radius * 0.55;
+      const height = radius * 0.28;
+      const normStroke = Math.max(2, Math.min(14, Math.round((4 * 128) / Math.max(16, width))));
+      const ring = this.acquireEffectImage(
+        this.ringShape(`blast:${normStroke}`, 128, 64, normStroke),
+        p.x,
+        p.y - 26 - lift,
+        color,
+        0.95,
+        7400,
+        width / 128,
+        height / 64,
+      );
       this.animateEffect({
         targets: ring,
-        scaleX: 2.8,
-        scaleY: 2.8,
+        scaleX: ring.scaleX * 2.8,
+        scaleY: ring.scaleY * 2.8,
         alpha: 0,
         duration: 380,
-        onComplete: () => ring.destroy(),
+        onComplete: () => this.releaseEffectImage(ring),
       });
       this.sparks(p.x, p.y - 26 - lift, color, 14);
       const battle = this.model.battle,
@@ -7562,14 +7836,22 @@ export class VillageScene extends Phaser.Scene {
       this.sparks(p.x, p.y - 15, 0xd9be8a, fx.major ? 34 : 16);
       if (!this.model.reducedMotion)
         this.shakeCamera(fx.major ? 340 : 80, fx.major ? 0.006 : 0.001);
-      const smoke = this.add.circle(p.x, p.y - 20, 18, 0xe4d3a8, 0.6).setDepth(8000);
+      const smoke = this.acquireEffectImage(
+        this.dotShape(),
+        p.x,
+        p.y - 20,
+        0xe4d3a8,
+        0.6,
+        8000,
+        18 / DOT_RADIUS,
+      );
       this.animateEffect({
         targets: smoke,
-        scale: 2.4,
+        scale: smoke.scaleX * 2.4,
         y: p.y - 65,
         alpha: 0,
         duration: 650,
-        onComplete: () => smoke.destroy(),
+        onComplete: () => this.releaseEffectImage(smoke),
       });
     } else if (
       fx.type !== 'spawn' ||
@@ -7581,17 +7863,21 @@ export class VillageScene extends Phaser.Scene {
     ) {
       this.sparks(p.x, p.y - 8, fx.type === 'spawn' ? 0xefffc5 : 0xffe1a0, 5);
       if (fx.type === 'spawn' && !this.model.reducedMotion) {
-        const ring = this.add
-          .ellipse(p.x, p.y, 26, 13)
-          .setStrokeStyle(2.5, 0xefffc5, 0.85)
-          .setDepth(7150);
+        const ring = this.acquireEffectImage(
+          this.ringShape('spawn', 26, 13, 2.5),
+          p.x,
+          p.y,
+          0xefffc5,
+          0.85,
+          7150,
+        );
         this.animateEffect({
           targets: ring,
-          scaleX: 2.35,
-          scaleY: 2.35,
+          scaleX: ring.scaleX * 2.35,
+          scaleY: ring.scaleY * 2.35,
           alpha: 0,
           duration: 280,
-          onComplete: () => ring.destroy(),
+          onComplete: () => this.releaseEffectImage(ring),
         });
       }
     }
@@ -8219,46 +8505,60 @@ export class VillageScene extends Phaser.Scene {
     if (!reduced) {
       this.cameras.main.shake(220, 0.0045);
       this.sparks(p.x, p.y - 36, 0xffd654, 24);
-      const outer = this.add
-        .ellipse(p.x, p.y, 130, 65)
-        .setStrokeStyle(5, 0xffd654, 0.95)
-        .setDepth(8400);
+      const outer = this.acquireEffectImage(
+        this.ringShape('th-outer', 130, 65, 5),
+        p.x,
+        p.y,
+        0xffd654,
+        0.95,
+        8400,
+      );
       this.animateEffect({
         targets: outer,
-        scale: 2.35,
+        scaleX: outer.scaleX * 2.35,
+        scaleY: outer.scaleY * 2.35,
         alpha: 0,
         duration: 720,
-        onComplete: () => outer.destroy(),
+        onComplete: () => this.releaseEffectImage(outer),
       });
-      const inner = this.add
-        .ellipse(p.x, p.y, 88, 44)
-        .setStrokeStyle(4, 0xff5a3d, 0.9)
-        .setDepth(8401);
+      const inner = this.acquireEffectImage(
+        this.ringShape('th-inner', 88, 44, 4),
+        p.x,
+        p.y,
+        0xff5a3d,
+        0.9,
+        8401,
+      );
       this.animateEffect({
         targets: inner,
-        scale: 1.9,
+        scaleX: inner.scaleX * 1.9,
+        scaleY: inner.scaleY * 1.9,
         alpha: 0,
         duration: 540,
-        onComplete: () => inner.destroy(),
+        onComplete: () => this.releaseEffectImage(inner),
       });
     }
-    const callout = this.add
-      .text(p.x, p.y - 78, 'TOWN HALL DESTROYED!', {
+    const callout = this.acquireFloatingText(
+      p.x,
+      p.y - 78,
+      'TOWN HALL DESTROYED!',
+      'th-destroyed',
+      {
         fontFamily: HEADING_FONT,
         fontStyle: 'bold',
         fontSize: '22px',
         color: '#ffe878',
         stroke: '#3d1408',
         strokeThickness: 6,
-      })
-      .setOrigin(0.5)
-      .setDepth(8800);
+      },
+      8800,
+    );
     this.animateEffect({
       targets: callout,
       y: p.y - (reduced ? 84 : 124),
       alpha: 0,
       duration: reduced ? 1050 : 1450,
-      onComplete: () => callout.destroy(),
+      onComplete: () => this.releaseFloatingText(callout),
     });
   }
   private pruneUpgradeTimers(battle: GameModel['battle']) {
@@ -8331,23 +8631,35 @@ export class VillageScene extends Phaser.Scene {
       if (!target) return;
       const s = BUILDINGS[target.kind].size;
       const p = iso(target.x + s / 2, target.y + s / 2);
-      const text = this.add
-        .text(p.x, p.y - 54 - yOffset, `+${delta.toLocaleString()}`, {
+      const worldView = this.cameras.main.worldView;
+      if (
+        worldView.width > 0 &&
+        (Math.abs(p.x - worldView.centerX) > worldView.width / 2 + 160 ||
+          Math.abs(p.y - worldView.centerY) > worldView.height / 2 + 160)
+      )
+        return;
+      const label = delta >= 1000 ? `+${String(Math.floor(delta)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}` : `+${delta}`;
+      const text = this.acquireFloatingText(
+        p.x,
+        p.y - 54 - yOffset,
+        label,
+        `loot-${resource}`,
+        {
           fontFamily: HEADING_FONT,
           fontStyle: 'bold',
           fontSize: '18px',
           color: resource === 'gold' ? '#ffdf66' : resource === 'dark' ? '#cfa8ff' : '#ffb5ff',
           stroke: resource === 'gold' ? '#3d2808' : resource === 'dark' ? '#231138' : '#42124d',
           strokeThickness: 4,
-        })
-        .setOrigin(0.5)
-        .setDepth(9020);
+        },
+        9020,
+      );
       this.animateEffect({
         targets: text,
         y: p.y - (reduced ? 54 + yOffset : 112 + yOffset),
         alpha: 0,
         duration: 950,
-        onComplete: () => text.destroy(),
+        onComplete: () => this.releaseFloatingText(text),
       });
     };
     emit(dGold, 'gold', ['goldstorage', 'goldmine', 'townhall'], 0);

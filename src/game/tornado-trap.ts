@@ -44,10 +44,6 @@ export interface TornadoTrapUnitState {
 
 const EPSILON = 1e-9;
 const eligible = (u: Unit, at: number) => u.hp > 0 && !u.ejected && (u.spawnedAt ?? 0) <= at;
-const center = (trap: Building) => ({
-  x: trap.x + BUILDINGS[trap.kind].size / 2,
-  y: trap.y + BUILDINGS[trap.kind].size / 2,
-});
 
 export function stepTornadoTrap(context: LateCombatContext) {
   const { battle, phase } = context;
@@ -58,37 +54,55 @@ export function stepTornadoTrap(context: LateCombatContext) {
 
 /** Trigger after attacker movement, exactly like ordinary traps sample their radius. */
 function triggerTornadoTraps(battle: Battle) {
-  for (const trap of buildingsOfKind(battle, 'tornadotrap')) {
+  const traps = buildingsOfKind(battle, 'tornadotrap');
+  if (!traps.length) return;
+  const elapsed = battle.elapsed;
+  const units = battle.units;
+  for (let ti = 0; ti < traps.length; ti++) {
+    const trap = traps[ti];
     if (trap.constructing || trap.upgradeEnd) continue;
     if (nativeOwned(battle, trap)) continue;
     if (battle.traps[trap.id]) continue;
-    const stats = tornadoTrapStats(trap.level),
-      c = center(trap);
-    const nearby = battle.units.filter(
-      (u) =>
-        eligible(u, battle.elapsed) &&
-        (u.hero ? 25 : TROOPS[u.kind].space) >= stats.minHousing &&
-        (TROOPS[u.kind].flying ? stats.air : stats.ground) &&
-        distance2D(u.x - c.x, u.y - c.y) <= stats.trigger,
-    );
-    if (!nearby.length) continue;
-    nearby.sort(
-      (a, b) => distance2D(a.x - c.x, a.y - c.y) - distance2D(b.x - c.x, b.y - c.y) || a.id - b.id,
-    );
+    const stats = tornadoTrapStats(trap.level);
+    const half = BUILDINGS[trap.kind].size / 2;
+    const cx = trap.x + half,
+      cy = trap.y + half;
+    const trigger = stats.trigger;
+    let best: Unit | undefined;
+    let bestDist = Infinity;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!eligible(u, elapsed)) continue;
+      if ((u.hero ? 25 : TROOPS[u.kind].space) < stats.minHousing) continue;
+      if (!(TROOPS[u.kind].flying ? stats.air : stats.ground)) continue;
+      const dx = u.x - cx;
+      if (dx > trigger || dx < -trigger) continue;
+      const dy = u.y - cy;
+      if (dy > trigger || dy < -trigger) continue;
+      const dist = distance2D(dx, dy);
+      if (dist > trigger) continue;
+      if (best === undefined || dist < bestDist || (dist === bestDist && u.id < best.id)) {
+        best = u;
+        bestDist = dist;
+      }
+    }
+    if (!best) continue;
     battle.traps[trap.id] = {
-      activatedAt: battle.elapsed,
+      activatedAt: elapsed,
       resolved: false,
-      targetId: nearby[0].id,
-      ...c,
+      targetId: best.id,
+      x: cx,
+      y: cy,
     };
-    const castAt = battle.elapsed + stats.delay,
+    const castAt = elapsed + stats.delay,
       firstHitAt = castAt + stats.hitTime;
     const state = (battle.late!.tornadoTrap ??= { vortices: {} });
     state.vortices[trap.id] = {
       trapId: trap.id,
       level: trap.level,
-      ...c,
-      activatedAt: battle.elapsed,
+      x: cx,
+      y: cy,
+      activatedAt: elapsed,
       castAt,
       firstHitAt,
       endAt: firstHitAt + stats.hits * stats.interval,

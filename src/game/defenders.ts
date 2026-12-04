@@ -5,6 +5,9 @@ import type { DefenderHitPoison } from './defender-hit-poison';
 import { defenderFrostScales, type DefenderFrost } from './defender-frost';
 import type { HeroKind } from './native-hero-data';
 import { battleMapSize } from './grid';
+import { nonWallBuildings } from './building-lists';
+import { findUnitById } from './friendly-unit';
+import { subtileStructureEpoch } from './subtile-path';
 import { hurtUnit } from './native-status';
 import { distance2D } from './distance';
 import { stepGarrisonDefender, type GarrisonAttack, type GarrisonShot } from './garrison-combat';
@@ -248,9 +251,7 @@ function moveAlong(
   }
 }
 export function stepDefenders(battle: Battle, dt: number, effect: (fx: FX) => void) {
-  // Home defenders jump their own walls. Built on first route search, from the list as it
-  // stood at the start of the phase.
-  const buildingsAtStart = battle.buildings;
+  // Home defenders jump their own walls. Shared cached non-wall list matches grid snapshots by identity.
   let structures: Building[] | undefined;
   for (const defender of battle.defenders ?? []) {
     if (defender.kind === 'guardian' || defender.kind === 'repairer' || defender.kind === 'hero')
@@ -276,34 +277,50 @@ export function stepDefenders(battle: Battle, dt: number, effect: (fx: FX) => vo
     );
     if (activeDt <= 0) continue;
     const stats = defenderRageStats(
-        battle,
-        defender,
-        skeletonStats(defender.mode, defender.spawnLevel),
-      ),
-      eligible = (u: Unit) =>
-        u.hp > 0 && !untargetable(battle, u) && !!TROOPS[u.kind].flying === stats.flying;
-    // The current target if still eligible, else the nearest (then lowest id): the winner of
-    // the old filter + full sort, found in one scan.
+      battle,
+      defender,
+      skeletonStats(defender.mode, defender.spawnLevel),
+    );
+    const wantFlying = stats.flying;
+    const defTarget = defender.target;
+    const dx0 = defender.x,
+      dy0 = defender.y;
+    // O(1) sticky target check via unit index, else nearest (then lowest id) with bbox reject.
     let target: Unit | undefined;
-    let nearest: Unit | undefined;
-    let nearestDist = Infinity;
-    for (const u of battle.units) {
-      if (!eligible(u)) continue;
-      if (u.id === defender.target) {
-        target = u;
-        break;
-      }
-      const dist = distance2D(u.x - defender.x, u.y - defender.y);
+    if (defTarget !== null) {
+      const held = findUnitById(battle, defTarget);
       if (
-        nearest === undefined ||
-        dist < nearestDist ||
-        (dist === nearestDist && u.id < nearest.id)
-      ) {
-        nearest = u;
-        nearestDist = dist;
-      }
+        held &&
+        held.hp > 0 &&
+        !!TROOPS[held.kind].flying === wantFlying &&
+        !untargetable(battle, held)
+      )
+        target = held;
     }
-    target ??= nearest;
+    if (!target) {
+      let nearest: Unit | undefined;
+      let nearestDist = Infinity;
+      const units = battle.units;
+      for (let ui = 0; ui < units.length; ui++) {
+        const u = units[ui];
+        if (u.hp <= 0 || !!TROOPS[u.kind].flying !== wantFlying) continue;
+        const ddx = u.x - dx0;
+        if (ddx > nearestDist || ddx < -nearestDist) continue;
+        const ddy = u.y - dy0;
+        if (ddy > nearestDist || ddy < -nearestDist) continue;
+        if (untargetable(battle, u)) continue;
+        const dist = distance2D(ddx, ddy);
+        if (
+          nearest === undefined ||
+          dist < nearestDist ||
+          (dist === nearestDist && u.id < nearest.id)
+        ) {
+          nearest = u;
+          nearestDist = dist;
+        }
+      }
+      target = nearest;
+    }
     const wasAvoiding = !!defender.avoidingPoison;
     delete defender.avoidingPoison;
     const poison = defenderPoisonScales(battle, defender);
@@ -322,7 +339,7 @@ export function stepDefenders(battle: Battle, dt: number, effect: (fx: FX) => vo
           defender.path = findPath(
             defender,
             escape,
-            (structures ??= buildingsAtStart.filter((building) => building.kind !== 'wall')),
+            (structures ??= nonWallBuildings(battle)),
             0.1,
             !!battle.nativeSubtiles,
             [],
@@ -379,7 +396,7 @@ export function stepDefenders(battle: Battle, dt: number, effect: (fx: FX) => vo
         defender.path = findPath(
           defender,
           target,
-          (structures ??= buildingsAtStart.filter((b) => b.kind !== 'wall')),
+          (structures ??= nonWallBuildings(battle)),
           stats.range,
           !!battle.nativeSubtiles,
           [],
@@ -491,26 +508,78 @@ export function preferredHeroTarget(battle: Battle, unit: Unit, troop: DefenderF
 }
 /** Min-scan: identical winner to the old filter+sort (distance, then larger id). */
 export function nearestAlertedDefender(battle: Battle, unit: Unit, troop: DefenderFightTraits) {
+  const defenders = battle.defenders;
+  if (!defenders || !defenders.length) return undefined;
+  const elapsed = battle.elapsed;
+  const alertRadius = SKELETON_TRAP.alertRadius;
+  const seekUnalerted = !!troop.seekUnalerted;
+  const ux = unit.x,
+    uy = unit.y;
   let bestDist = Infinity;
   let best: Defender | undefined;
-  for (const d of battle.defenders ?? []) {
+  for (let i = 0; i < defenders.length; i++) {
+    const d = defenders[i];
     if (
       d.hp <= 0 ||
-      ((d.kind !== 'skeleton' || troop.seekUnalerted) && d.spawnedAt > battle.elapsed) ||
-      (!d.alerted && !troop.seekUnalerted) ||
+      (!d.alerted && !seekUnalerted) ||
+      ((d.kind !== 'skeleton' || seekUnalerted) && d.spawnedAt > elapsed)
+    )
+      continue;
+    const dx = d.x - ux;
+    if (dx > alertRadius || dx < -alertRadius) continue;
+    const dy = d.y - uy;
+    if (dy > alertRadius || dy < -alertRadius) continue;
+    if (
       !canFight(unit, d, troop) ||
       defenderHidden(battle, d) ||
       !garrisonDefenderTargetable(battle, d)
     )
       continue;
-    const dist = distance2D(d.x - unit.x, d.y - unit.y);
-    if (dist > SKELETON_TRAP.alertRadius) continue;
+    const dist = distance2D(dx, dy);
+    if (dist > alertRadius) continue;
     if (best === undefined || dist < bestDist || (dist === bestDist && d.id > best.id)) {
       best = d;
       bestDist = dist;
     }
   }
   return best;
+}
+/**
+ * Fast zero-allocation pre-check matching `nearestAlertedDefender` for standard attackers
+ * (non-healer, non-wallBreaker, not seeking unalerted defenders, no hero preference).
+ */
+export function hasAlertedDefenderInReach(
+  battle: Battle,
+  unit: Unit,
+  airTargets: boolean,
+): boolean {
+  const defenders = battle.defenders;
+  if (!defenders || !defenders.length) return false;
+  const elapsed = battle.elapsed;
+  const alertRadius = SKELETON_TRAP.alertRadius;
+  const ux = unit.x,
+    uy = unit.y;
+  for (let i = 0; i < defenders.length; i++) {
+    const d = defenders[i];
+    if (
+      d.hp <= 0 ||
+      !d.alerted ||
+      (d.kind !== 'skeleton' && d.spawnedAt > elapsed) ||
+      (d.mode !== 'ground' && !airTargets)
+    )
+      continue;
+    const dx = d.x - ux;
+    if (dx > alertRadius || dx < -alertRadius) continue;
+    const dy = d.y - uy;
+    if (dy > alertRadius || dy < -alertRadius) continue;
+    if (
+      !defenderHidden(battle, d) &&
+      garrisonDefenderTargetable(battle, d) &&
+      distance2D(dx, dy) <= alertRadius
+    )
+      return true;
+  }
+  return false;
 }
 /**
  * Per-list index for the preferred-building exits: the buildings that can ever match each
@@ -521,6 +590,7 @@ export function nearestAlertedDefender(battle: Battle, unit: Unit, troop: Defend
 interface PreferenceIndex {
   battle: Battle;
   length: number;
+  verifiedEpoch: number;
   refs: Building[];
   kinds: string[];
   defenses: Building[];
@@ -530,7 +600,9 @@ interface PreferenceIndex {
 const preferenceIndexes = new WeakMap<readonly Building[], PreferenceIndex>();
 function preferenceIndex(battle: Battle, buildings: Building[]): PreferenceIndex {
   const known = preferenceIndexes.get(buildings);
+  const epoch = subtileStructureEpoch();
   if (known && known.battle === battle && known.length === buildings.length) {
+    if (epoch >= 0 && known.verifiedEpoch === epoch) return known;
     let same = true;
     const refs = known.refs,
       kinds = known.kinds;
@@ -541,7 +613,10 @@ function preferenceIndex(battle: Battle, buildings: Building[]): PreferenceIndex
         break;
       }
     }
-    if (same) return known;
+    if (same) {
+      known.verifiedEpoch = epoch;
+      return known;
+    }
   }
   const defenses: Building[] = [],
     resources: Building[] = [],
@@ -571,6 +646,7 @@ function preferenceIndex(battle: Battle, buildings: Building[]): PreferenceIndex
   const index: PreferenceIndex = {
     battle,
     length: buildings.length,
+    verifiedEpoch: epoch,
     refs,
     kinds,
     defenses,
@@ -628,9 +704,14 @@ export function preferredOrCommitted(
 }
 /** Skeleton traps retain their historical pre-spawn eligibility; other defenders wait. */
 export function hasDefenderCandidates(battle: Pick<Battle, 'defenders' | 'elapsed'>) {
-  return !!battle.defenders?.some(
-    (d) => d.hp > 0 && (d.kind === 'skeleton' || d.spawnedAt <= battle.elapsed),
-  );
+  const defs = battle.defenders;
+  if (!defs || !defs.length) return false;
+  const elapsed = battle.elapsed;
+  for (let i = 0; i < defs.length; i++) {
+    const d = defs[i];
+    if (d.hp > 0 && (d.kind === 'skeleton' || d.spawnedAt <= elapsed)) return true;
+  }
+  return false;
 }
 
 export function stepAttackerVsDefenders(

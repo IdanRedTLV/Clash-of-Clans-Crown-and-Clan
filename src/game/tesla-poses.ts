@@ -95,11 +95,11 @@ export function teslaBodyBounds(
   return cached;
 }
 
-const muzzleCache = new Map<string, number>();
+const muzzleCache = new Map<number, number>();
 /** Follow the actual reveal geometry instead of an unrelated easing curve. */
 export function teslaMuzzleY(level: number, revealAge = Infinity, reduced = false) {
   const frame = reduced ? 17 : Math.min(17, Math.max(0, Math.floor(revealAge * 24 + 1e-9)));
-  const key = `${level}:${frame}`;
+  const key = level * 18 + frame;
   let y = muzzleCache.get(key);
   if (y !== undefined) return y;
   const poses = nativeScenePoses(

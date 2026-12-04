@@ -1,5 +1,11 @@
 import type { Battle, Building, Unit } from './model';
-import { activeBoost, mergeBoost, type NativeBoost } from './native-boost';
+import {
+  activeBoostAttackSpeed,
+  activeBoostDamage,
+  activeBoostSpeed,
+  mergeBoost,
+  type NativeBoost,
+} from './native-boost';
 import { healingEligible } from './friendly-unit';
 import { nativeRow, num, seconds, tiles } from './native-data';
 import { nativeUnitStats } from './native-units';
@@ -145,19 +151,22 @@ export function unitSpeedScale(unit: Unit, at: number) {
   return scale;
 }
 /** Extra tiles/second from rage and haste style boosts. */
-export const unitSpeedBonus = (unit: Unit, at: number) => {
-  return activeBoost(unit.native?.effects?.boost, at)?.speed ?? 0;
-};
+export const unitSpeedBonus = (unit: Unit, at: number) =>
+  activeBoostSpeed(unit.native?.effects?.boost, at);
 export const unitDamageScale = (unit: Unit, at: number) => {
-  const boost = activeBoost(unit.native?.effects?.boost, at);
-  return 1 + Math.max(boost?.damage ?? 0, unit.native?.effects?.rampage?.damage ?? 0);
+  const e = unit.native?.effects;
+  if (!e) return 1;
+  const boostDamage = activeBoostDamage(e.boost, at);
+  const rampageDamage = e.rampage?.damage ?? 0;
+  return 1 + (boostDamage > rampageDamage ? boostDamage : rampageDamage);
 };
 /** Multiplier on the time between attacks. */
 export function unitAttackIntervalScale(unit: Unit, at: number) {
   const e = unit.native?.effects;
   if (!e) return 1;
-  let speed = 1;
-  speed *= 1 + Math.max(activeBoost(e.boost, at)?.attackSpeed ?? 0, e.rampage?.attackSpeed ?? 0);
+  const boostAttack = activeBoostAttackSpeed(e.boost, at);
+  const rampageAttack = e.rampage?.attackSpeed ?? 0;
+  let speed = 1 + (boostAttack > rampageAttack ? boostAttack : rampageAttack);
   if (e.poison && e.poison.until > at + 1e-9) speed *= Math.max(0.05, 1 + e.poison.attackSpeed);
   if (e.chill && e.chill.until > at + 1e-9) speed *= Math.max(0.05, 1 - e.chill.percent);
   return 1 / speed;
@@ -174,9 +183,8 @@ export function buildingAttackIntervalScale(
   if (e.chill && e.chill.until > at + 1e-9) speed *= Math.max(0.05, 1 - e.chill.percent);
   return 1 / speed;
 }
-export const buildingDamageScale = (battle: Battle, building: Pick<Building, 'id'>, at: number) => {
-  return 1 + (activeBoost(battle.buildingEffects?.[building.id]?.boost, at)?.damage ?? 0);
-};
+export const buildingDamageScale = (battle: Battle, building: Pick<Building, 'id'>, at: number) =>
+  1 + activeBoostDamage(battle.buildingEffects?.[building.id]?.boost, at);
 
 /**
  * Central attacker damage. Without version 45 effects this is exactly `unit.hp -= amount`.

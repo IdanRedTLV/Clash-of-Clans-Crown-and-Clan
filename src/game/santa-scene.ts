@@ -49,6 +49,7 @@ export class SantaPresentation {
   artReady = false;
   /** True while the craters/flash graphics hold anything (skips clearing empty graphics). */
   private marked = false;
+  private wanted = new Set<string>();
   clear() {
     for (const mesh of this.meshes.values()) mesh.destroy();
     this.meshes.clear();
@@ -76,17 +77,20 @@ export class SantaPresentation {
     additionalCues: SampleCue[] = [],
     homeTime = 0,
   ) {
-    const wanted = new Set<string>(),
+    const wanted = this.wanted,
       cues = additionalCues,
       live = presentationLive(battle),
       elapsed = battle ? presentationTime(battle) : homeTime;
+    wanted.clear();
     if (this.marked) {
       this.marks.clear();
       this.flashes.clear();
       this.marked = false;
     }
-    if (battle && live)
-      for (const [id, state] of Object.entries(battle.traps)) {
+    if (battle && live) {
+      const traps = battle.traps;
+      for (const id in traps) {
+        const state = traps[id];
         if (!state.santa) continue;
         const p = iso(state.x, state.y);
         cues.push(...santaSoundCues(state, id));
@@ -133,11 +137,13 @@ export class SantaPresentation {
           }
         }
       }
-    for (const [key, mesh] of this.meshes)
-      if (!wanted.has(key)) {
-        mesh.destroy();
-        this.meshes.delete(key);
-      }
+    }
+    if (this.meshes.size)
+      for (const [key, mesh] of this.meshes)
+        if (!wanted.has(key)) {
+          mesh.destroy();
+          this.meshes.delete(key);
+        }
     // After the finish, one-shot sounds already started play out on the presentation clock;
     // loops stop with the battle.
     const heard = battle?.finished ? cues.filter((cue) => !cue.loop) : cues;

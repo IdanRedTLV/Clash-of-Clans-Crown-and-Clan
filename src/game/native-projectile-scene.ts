@@ -188,8 +188,13 @@ export class NativeProjectilePresentation {
       this.views.delete(key);
       entry = undefined;
     }
-    if (!entry)
-      this.views.set(key, (entry = { prefix, view: effectSceneView(this.scene, prefix) }));
+    if (!entry) {
+      const view = effectSceneView(this.scene, prefix);
+      // Disjoint screen/additive projectile groups draw identically as direct leaves,
+      // eliminating per-frame offscreen RenderTexture repaints as projectiles move and rotate.
+      view.flattenDisjoint = true;
+      this.views.set(key, (entry = { prefix, view }));
+    }
     entry.view.render(poses, x, y, depth);
     return key;
   }

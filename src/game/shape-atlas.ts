@@ -17,6 +17,10 @@ interface Page {
   x: number;
   y: number;
   row: number;
+  dirtyLeft: number;
+  dirtyTop: number;
+  dirtyRight: number;
+  dirtyBottom: number;
 }
 
 /**
@@ -29,6 +33,8 @@ export class ShapeAtlas {
   private shapes = new Map<string, BakedShape>();
   private pages: Page[] = [];
   private painter?: Phaser.GameObjects.Graphics;
+  private subCanvas?: HTMLCanvasElement;
+  private subCtx?: CanvasRenderingContext2D | null;
   constructor(
     private scene: Phaser.Scene,
     private prefix = 'baked-shapes',
@@ -38,6 +44,46 @@ export class ShapeAtlas {
 
   has(name: string) {
     return this.shapes.has(name);
+  }
+
+  get pageCount() {
+    return this.pages.length;
+  }
+
+  /**
+   * Copies a `(0, 0, sw, sh)` region from an offscreen canvas into the shared atlas with 1px
+   * transparent padding and schedules a dirty-rect `gl.texSubImage2D` upload.
+   */
+  canvasRegion(
+    name: string,
+    src: HTMLCanvasElement,
+    sw: number,
+    sh: number,
+    resolution = 1,
+  ): BakedShape {
+    const existing = this.shapes.get(name);
+    if (existing) return existing;
+    const cw = Math.max(1, Math.min(this.size - 2, Math.ceil(sw))),
+      ch = Math.max(1, Math.min(this.size - 2, Math.ceil(sh)));
+    const w = cw + 2,
+      h = ch + 2;
+    const page = this.allocate(w, h);
+    const ctx = page.texture.context;
+    ctx.clearRect(page.x, page.y, w, h);
+    ctx.drawImage(src, 0, 0, cw, ch, page.x + 1, page.y + 1, cw, ch);
+    page.texture.add(name, 0, page.x, page.y, w, h);
+    this.markDirty(page, page.x, page.y, w, h);
+    page.x += w;
+    page.row = Math.max(page.row, h);
+    const shape: BakedShape = {
+      key: page.key,
+      frame: name,
+      originX: 0.5,
+      originY: 0.5,
+      resolution,
+    };
+    this.shapes.set(name, shape);
+    return shape;
   }
 
   /**
@@ -74,7 +120,7 @@ export class ShapeAtlas {
     g.generateTexture(page.texture.getSourceImage() as HTMLCanvasElement, this.size, this.size);
     g.clear();
     page.texture.add(name, 0, page.x, page.y, w, h);
-    this.markDirty(page);
+    this.markDirty(page, page.x, page.y, w, h);
     page.x += w;
     page.row = Math.max(page.row, h);
     const shape = {
@@ -89,18 +135,102 @@ export class ShapeAtlas {
   }
 
   /**
-   * Uploads a changed page once, just before the frame renders. Refreshing after every bake
-   * re-uploaded the whole page (4 MB at 1024²) per new shape: the first battle bakes dozens of
-   * wall links in one sync, which was dozens of full-page uploads in a single frame.
+   * Uploads only the dirty sub-rectangle of a changed page once, just before the frame renders.
+   * Refreshing the full 1024² page (4 MB) via texImage2D stalled mid-battle frames whenever a
+   * new combat/spell shape was first drawn.
    */
   private dirty = new Set<Page>();
-  private markDirty(page: Page) {
+  private markDirty(page: Page, x: number, y: number, w: number, h: number) {
     if (!this.dirty.size)
       this.scene.game.events.once(Phaser.Core.Events.PRE_RENDER, this.flush, this);
+    if (x < page.dirtyLeft) page.dirtyLeft = x;
+    if (y < page.dirtyTop) page.dirtyTop = y;
+    if (x + w > page.dirtyRight) page.dirtyRight = x + w;
+    if (y + h > page.dirtyBottom) page.dirtyBottom = y + h;
     this.dirty.add(page);
   }
   private flush() {
-    for (const page of this.dirty) if (this.scene.textures.exists(page.key)) page.texture.refresh();
+    const renderer = this.scene.game?.renderer as
+      | (Phaser.Renderer.WebGL.WebGLRenderer & {
+          gl?: WebGLRenderingContext;
+          glTextureUnits?: { bind(t: unknown, unit: number): void };
+          glWrapper?: {
+            updateTexturing(state: {
+              texturing: { flipY: boolean; premultiplyAlpha: boolean };
+            }): void;
+          };
+        })
+      | undefined;
+    const gl = renderer?.gl;
+    for (const page of this.dirty) {
+      if (!this.scene.textures.exists(page.key)) continue;
+      const dl = page.dirtyLeft,
+        dt = page.dirtyTop,
+        dr = page.dirtyRight,
+        db = page.dirtyBottom;
+      page.dirtyLeft = page.dirtyTop = Infinity;
+      page.dirtyRight = page.dirtyBottom = 0;
+      const dw = dr - dl,
+        dh = db - dt;
+      if (dw <= 0 || dh <= 0) continue;
+      const source = page.texture.source?.[0];
+      const glTex = source?.glTexture as
+        | {
+            webGLTexture?: WebGLTexture | null;
+            flipY: boolean;
+            pma: boolean;
+            format: number;
+            mipLevel: number;
+            minFilter: number;
+            generateMipmap(): void;
+          }
+        | undefined;
+      if (
+        gl &&
+        !gl.isContextLost() &&
+        glTex?.webGLTexture &&
+        renderer?.glTextureUnits &&
+        renderer?.glWrapper &&
+        dw * dh * 2 < this.size * this.size
+      ) {
+        const sub = (this.subCanvas ??= document.createElement('canvas'));
+        if (sub.width !== dw) sub.width = dw;
+        if (sub.height !== dh) sub.height = dh;
+        const ctx = (this.subCtx ??= sub.getContext('2d'));
+        if (ctx) {
+          ctx.clearRect(0, 0, dw, dh);
+          ctx.drawImage(
+            page.texture.getSourceImage() as HTMLCanvasElement,
+            dl,
+            dt,
+            dw,
+            dh,
+            0,
+            0,
+            dw,
+            dh,
+          );
+          renderer.glTextureUnits.bind(glTex, 0);
+          renderer.glWrapper.updateTexturing({
+            texturing: { flipY: glTex.flipY, premultiplyAlpha: glTex.pma },
+          });
+          const yOffset = glTex.flipY ? this.size - dt - dh : dt;
+          gl.texSubImage2D(
+            gl.TEXTURE_2D,
+            glTex.mipLevel,
+            dl,
+            yOffset,
+            glTex.format,
+            gl.UNSIGNED_BYTE,
+            sub,
+          );
+          if (glTex.minFilter !== gl.LINEAR && glTex.minFilter !== gl.NEAREST)
+            glTex.generateMipmap();
+          continue;
+        }
+      }
+      page.texture.refresh();
+    }
     this.dirty.clear();
   }
 
@@ -115,7 +245,17 @@ export class ShapeAtlas {
       const key = `${this.prefix}-${this.pages.length}`;
       if (this.scene.textures.exists(key)) this.scene.textures.remove(key);
       const texture = this.scene.textures.createCanvas(key, this.size, this.size)!;
-      page = { key, texture, x: 0, y: 0, row: 0 };
+      page = {
+        key,
+        texture,
+        x: 0,
+        y: 0,
+        row: 0,
+        dirtyLeft: Infinity,
+        dirtyTop: Infinity,
+        dirtyRight: 0,
+        dirtyBottom: 0,
+      };
       this.pages.push(page);
     }
     return page;
@@ -126,6 +266,8 @@ export class ShapeAtlas {
     this.dirty.clear();
     this.painter?.destroy();
     this.painter = undefined;
+    this.subCanvas = undefined;
+    this.subCtx = undefined;
     for (const page of this.pages)
       if (this.scene.textures.exists(page.key)) this.scene.textures.remove(page.key);
     this.pages = [];

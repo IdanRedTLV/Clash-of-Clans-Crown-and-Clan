@@ -30,6 +30,9 @@ const SCENE_GRAPH =
 
 export default defineConfig({
   plugins: [nativePages(), importRetry()],
+  // No source file uses named JSON imports; parsing JSON literals via JSON.parse avoids
+  // full JS AST/bytecode compilation for multi-megabyte data tables and scene graphs.
+  json: { namedExports: false, stringify: true },
   build: {
     // scripts/build-sw.mjs reads the chunk graph to precache only what the entry imports
     // statically, then removes the manifest from dist.
