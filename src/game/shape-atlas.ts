@@ -1,4 +1,9 @@
 import Phaser from 'phaser';
+import {
+  NATIVE_DEFAULT_RENDER_OPTIONS,
+  nativeQuadTriangleBatcher,
+  type PackedNativeQuads,
+} from './quad-renderer';
 
 /** A vector shape baked once into a shared canvas page. */
 export interface BakedShape {
@@ -348,5 +353,225 @@ export class ShapePool {
     for (const image of this.items) image.destroy();
     this.items = [];
     this.used = 0;
+  }
+}
+
+const BAR_PALETTE_KEY = '__bar-palette';
+const BAR_PALETTE_W = 16;
+const BAR_PALETTE_H = 16;
+const BAR_FILL_ROWS = 10;
+
+interface BarPaletteState {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  texture: Phaser.Textures.CanvasTexture;
+  colors: Map<number, number>;
+  nextCol: number;
+}
+const barPalettes = new WeakMap<Phaser.Textures.TextureManager, BarPaletteState>();
+
+function ensureBarPalette(scene: Phaser.Scene): BarPaletteState | undefined {
+  let state = barPalettes.get(scene.textures);
+  if (state && scene.textures.exists(BAR_PALETTE_KEY)) return state;
+  if (typeof document === 'undefined') return undefined;
+  if (scene.textures.exists(BAR_PALETTE_KEY)) scene.textures.remove(BAR_PALETTE_KEY);
+  const texture = scene.textures.createCanvas(BAR_PALETTE_KEY, BAR_PALETTE_W, BAR_PALETTE_H);
+  if (!texture) return undefined;
+  const canvas = texture.getSourceImage() as HTMLCanvasElement;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return undefined;
+  ctx.clearRect(0, 0, BAR_PALETTE_W, BAR_PALETTE_H);
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(0, 0, 1, 2);
+  ctx.fillStyle = 'rgba(20,23,16,0.94)';
+  ctx.fillRect(1, 0, 1, 2);
+  ctx.fillStyle = 'rgba(45,43,34,0.96)';
+  ctx.fillRect(2, 0, 1, 2);
+  texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
+  texture.refresh();
+  state = { canvas, ctx, texture, colors: new Map(), nextCol: 3 };
+  barPalettes.set(scene.textures, state);
+  return state;
+}
+
+function barColorColumn(palette: BarPaletteState, color: number): number {
+  const existing = palette.colors.get(color);
+  if (existing !== undefined) return existing;
+  if (palette.nextCol >= BAR_PALETTE_W) return -1;
+  const col = palette.nextCol++;
+  const r = (color >> 16) & 0xff;
+  const g = (color >> 8) & 0xff;
+  const b = color & 0xff;
+  const { ctx } = palette;
+  const hr = Math.round(r + (255 - r) * 0.42);
+  const hg = Math.round(g + (255 - g) * 0.42);
+  const hb = Math.round(b + (255 - b) * 0.42);
+  ctx.fillStyle = `rgb(${hr},${hg},${hb})`;
+  ctx.fillRect(col, 0, 1, 3);
+  ctx.fillStyle = `rgb(${r},${g},${b})`;
+  ctx.fillRect(col, 3, 1, 4);
+  const sr = Math.round(r * 0.78);
+  const sg = Math.round(g * 0.78);
+  const sb = Math.round(b * 0.78);
+  ctx.fillStyle = `rgb(${sr},${sg},${sb})`;
+  ctx.fillRect(col, 7, 1, 3);
+  palette.texture.refresh();
+  palette.colors.set(color, col);
+  return col;
+}
+
+type BatchedBarMesh = Phaser.GameObjects.Mesh2D & {
+  nativePacked?: PackedNativeQuads;
+  _renderSteps?: ((
+    renderer: unknown,
+    src: BatchedBarMesh,
+    drawingContext: unknown,
+    parentMatrix: unknown,
+  ) => void)[];
+};
+
+/**
+ * Single-Mesh2D health bar batcher routed straight into `BatchHandlerQuad`, replacing thousands
+ * of per-frame Phaser `Graphics.fillRect` commands and shader switches with one zero-allocation
+ * Float32Array quad stream per depth layer.
+ */
+export class BarBatcher {
+  readonly mesh: BatchedBarMesh | undefined;
+  private palette: BarPaletteState | undefined;
+  private data = new Float32Array(256 * 4 * 16);
+  private packed: PackedNativeQuads;
+  private quads = 0;
+  private fallbackVerts: number[] = [];
+  private fallbackIndices: number[] = [];
+
+  constructor(scene: Phaser.Scene, depth: number) {
+    const renderer = scene.game?.renderer as Phaser.Renderer.WebGL.WebGLRenderer | undefined;
+    const batcher = renderer ? nativeQuadTriangleBatcher(renderer) : undefined;
+    const palette = batcher ? ensureBarPalette(scene) : undefined;
+    this.packed = { data: this.data, count: 0, flipV: true };
+    if (!batcher || !palette) return;
+    this.palette = palette;
+    const mesh = new Phaser.GameObjects.Mesh2D(
+      scene,
+      0,
+      0,
+      BAR_PALETTE_KEY,
+      this.fallbackVerts,
+      this.fallbackIndices,
+      true,
+    ) as BatchedBarMesh;
+    mesh.setOrigin(0, 0).setRenderAsTriangles(true).setDepth(depth).setVisible(false);
+    Object.assign(mesh.customRenderNodes, { BatchHandlerTriangles: batcher });
+    mesh.nativePacked = this.packed;
+    const packedRef = this.packed;
+    const batcherRef = batcher as unknown as {
+      batchTriangles(
+        ctx: unknown,
+        obj: unknown,
+        parent: unknown,
+        transformer: unknown,
+        vertices: unknown,
+        indices: unknown,
+        options: unknown,
+      ): void;
+    };
+    mesh._renderSteps = [
+      function renderBatchedBars(
+        _renderer: unknown,
+        src: BatchedBarMesh,
+        drawingContext: unknown,
+        parentMatrix: unknown,
+      ) {
+        if (packedRef.count === 0) return;
+        const transformer =
+          (src.customRenderNodes as { Transformer?: unknown }).Transformer ||
+          (src.defaultRenderNodes as { Transformer?: unknown }).Transformer;
+        batcherRef.batchTriangles(
+          drawingContext,
+          src,
+          parentMatrix,
+          transformer,
+          src.vertices,
+          src.indices,
+          NATIVE_DEFAULT_RENDER_OPTIONS,
+        );
+      },
+    ];
+    scene.add.existing(mesh);
+    this.mesh = mesh;
+  }
+
+  clear() {
+    this.quads = 0;
+    this.packed.count = 0;
+    if (this.mesh?.visible) this.mesh.setVisible(false);
+  }
+
+  private ensure(extraQuads: number) {
+    const need = (this.quads + extraQuads) * 16;
+    if (need <= this.data.length) return;
+    let cap = this.data.length;
+    while (cap < need) cap *= 2;
+    const next = new Float32Array(cap);
+    next.set(this.data);
+    this.data = next;
+    this.packed.data = next;
+  }
+
+  private pushQuad(x0: number, y0: number, x1: number, y1: number, u: number, vTop: number, vBot: number) {
+    const d = this.data;
+    const o = this.quads * 16;
+    // Sprite EBO [1, 0, 2, 1, 2, 3]: slots [BL, TL, BR, TR] -> Tri 1 (TL, BL, BR), Tri 2 (TL, BR, TR).
+    d[o] = x0;
+    d[o + 1] = y1;
+    d[o + 2] = u;
+    d[o + 3] = vBot;
+    d[o + 4] = x0;
+    d[o + 5] = y0;
+    d[o + 6] = u;
+    d[o + 7] = vTop;
+    d[o + 8] = x1;
+    d[o + 9] = y1;
+    d[o + 10] = u;
+    d[o + 11] = vBot;
+    d[o + 12] = x1;
+    d[o + 13] = y0;
+    d[o + 14] = u;
+    d[o + 15] = vTop;
+    this.quads++;
+  }
+
+  add(x: number, y: number, w: number, p: number, color: number): boolean {
+    if (!this.mesh || !this.palette) return false;
+    const fw = Math.max(0, w * Math.max(0, Math.min(1, p)));
+    let fillCol = -1;
+    if (fw > 0) {
+      fillCol = barColorColumn(this.palette, color);
+      if (fillCol < 0) return false;
+    }
+    this.ensure(fw > 0 ? 4 : 3);
+    const left = x - w * 0.5;
+    const vSolid = 1 - 0.5 / BAR_PALETTE_H;
+    this.pushQuad(left - 2, y - 1, left + w + 2, y + 9, 0.5 / BAR_PALETTE_W, vSolid, vSolid);
+    this.pushQuad(left - 2, y - 2, left + w + 2, y + 7, 1.5 / BAR_PALETTE_W, vSolid, vSolid);
+    this.pushQuad(left, y, left + w, y + 5, 2.5 / BAR_PALETTE_W, vSolid, vSolid);
+    if (fw > 0) {
+      this.pushQuad(
+        left,
+        y,
+        left + fw,
+        y + 5,
+        (fillCol + 0.5) / BAR_PALETTE_W,
+        1 - 0.01 / BAR_PALETTE_H,
+        1 - (BAR_FILL_ROWS - 0.01) / BAR_PALETTE_H,
+      );
+    }
+    this.packed.count = this.quads;
+    if (!this.mesh.visible) this.mesh.setVisible(true);
+    return true;
+  }
+
+  destroy() {
+    this.mesh?.destroy();
   }
 }

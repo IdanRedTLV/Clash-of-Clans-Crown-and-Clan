@@ -393,9 +393,8 @@ export function stepProjectiles(
     battle.projectiles = [];
     return;
   }
-  const bowlerFlights = battle.nativeBowlerFlights?.length
-    ? new Map(battle.nativeBowlerFlights.map((shot) => [shot.id, shot]))
-    : undefined;
+  let bowlerFlights: Map<string, CombatProjectile> | undefined;
+  const hasBowlerFlights = !!battle.nativeBowlerFlights?.length;
   const pending: CombatProjectile[] = [];
   const defenderCount = battle.defenders?.length ?? 0;
   // Tracking bolts travel a bounded distance each sample. Moving a target does
@@ -424,7 +423,14 @@ export function stepProjectiles(
     p.flight.at = Math.min(battle.elapsed, p.impact);
   }
   // Historical ricochets join after the sample. Source equipment legs enter the ordered queue.
-  const ordered = initial < 2 ? shots!.slice() : [...shots!].sort((a, b) => a.impact - b.impact);
+  let sorted = true;
+  for (let i = 1; i < initial; i++) {
+    if (shots![i].impact < shots![i - 1].impact) {
+      sorted = false;
+      break;
+    }
+  }
+  const ordered = sorted ? shots!.slice() : [...shots!].sort((a, b) => a.impact - b.impact);
   const transferred =
     battle.nativeSpikyBall || battle.nativeSeekingShield ? new Set<CombatProjectile>() : undefined;
   let appendedAt = initial;
@@ -469,8 +475,19 @@ export function stepProjectiles(
       p.x = aim.x;
       p.y = aim.y;
     }
-    const bowlerFlight = bowlerFlights?.get(p.id);
-    if (bowlerFlight) Object.assign(bowlerFlight, { x: p.x, y: p.y, impact: p.impact });
+    if (hasBowlerFlights && p.native?.kind === 'bowler') {
+      if (!bowlerFlights) {
+        bowlerFlights = new Map();
+        const flights = battle.nativeBowlerFlights!;
+        for (let fi = 0; fi < flights.length; fi++) bowlerFlights.set(flights[fi].id, flights[fi]);
+      }
+      const bowlerFlight = bowlerFlights.get(p.id);
+      if (bowlerFlight) {
+        bowlerFlight.x = p.x;
+        bowlerFlight.y = p.y;
+        bowlerFlight.impact = p.impact;
+      }
+    }
     if (battle.nativeEquipmentFlightHistory) recordNativeProjectileAim(p, battle.elapsed);
     if (battle.nativeFrostFlake && p.native?.frostFlake) {
       const own = p.native.frostFlake;

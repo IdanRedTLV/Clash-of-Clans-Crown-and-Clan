@@ -784,9 +784,18 @@ interface GroupWeights {
   anchorWeights: Int32Array;
   anchorBound: Int32Array;
 }
+const kindFollowsGroupCache: Record<string, boolean> = Object.create(null);
+function kindFollowsGroup(kind: UnitKind): boolean {
+  const cached = kindFollowsGroupCache[kind];
+  if (cached !== undefined) return cached;
+  const result = !!nativeUnitStats(kind, 1).groups;
+  kindFollowsGroupCache[kind] = result;
+  return result;
+}
 const groupWeightCache = new WeakMap<Battle, GroupWeights>();
+let anchorCandPos = new Int32Array(256);
 
-function anchorWeight(snapshot: GroupWeights, anchorPos: number) {
+function anchorWeight(snapshot: GroupWeights, anchorPos: number, minNeeded = 0) {
   const known = snapshot.anchorWeights[anchorPos];
   if (known >= 0) return known;
   const at = snapshot.anchorIndices[anchorPos];
@@ -825,8 +834,12 @@ function anchorWeight(snapshot: GroupWeights, anchorPos: number) {
       const sortedX = snapshot.sortedX;
       const sortedY = snapshot.sortedY;
       const sortedSpace = snapshot.sortedSpace;
+      const centerIdx = (row << 5) + col;
       // Center cell (0, 0) has diagonal sqrt(2)/2 * R < R: always 100% interior.
-      space = cellSpace[(row << 5) + col];
+      space = cellSpace[centerIdx];
+      // Upper bound on final weight: every rejected unit/cell lowers it monotonically, allowing
+      // exact early abort as soon as this anchor can no longer reach `minNeeded`.
+      let upper = snapshot.cellUpper[centerIdx];
       for (let ry = row - 2; ry <= row + 2; ry++) {
         let m = (rowMask[ry] >>> shift) & 0x1f;
         if (ry === row) m &= 0x1b;
@@ -842,8 +855,15 @@ function anchorWeight(snapshot: GroupWeights, anchorPos: number) {
             const ox = sortedX[pos] - ax;
             const oy = sortedY[pos] - ay;
             const d2 = ox * ox + oy * oy;
-            if (d2 <= rSqLow || (d2 <= rSqHigh && Math.sqrt(d2) <= radius))
+            if (d2 <= rSqLow || (d2 <= rSqHigh && Math.sqrt(d2) <= radius)) {
               space += sortedSpace[pos];
+            } else {
+              upper -= sortedSpace[pos];
+              if (upper < minNeeded) {
+                if (upper < snapshot.anchorBound[anchorPos]) snapshot.anchorBound[anchorPos] = upper;
+                return -1;
+              }
+            }
             continue;
           }
           const minX = cellMinX[cIdx],
@@ -853,7 +873,14 @@ function anchorWeight(snapshot: GroupWeights, anchorPos: number) {
             maxY = cellMaxY[cIdx];
           const nearY = minY > ay ? minY - ay : ay > maxY ? ay - maxY : 0;
           const nearSq = nearX * nearX + nearY * nearY;
-          if (nearSq > rSqHigh || (nearSq > rSqLow && Math.sqrt(nearSq) > radius)) continue;
+          if (nearSq > rSqHigh || (nearSq > rSqLow && Math.sqrt(nearSq) > radius)) {
+            upper -= cellSpace[cIdx];
+            if (upper < minNeeded) {
+              if (upper < snapshot.anchorBound[anchorPos]) snapshot.anchorBound[anchorPos] = upper;
+              return -1;
+            }
+            continue;
+          }
           const farX = ax - minX > maxX - ax ? ax - minX : maxX - ax;
           const farY = ay - minY > maxY - ay ? ay - minY : maxY - ay;
           const farSq = farX * farX + farY * farY;
@@ -867,8 +894,15 @@ function anchorWeight(snapshot: GroupWeights, anchorPos: number) {
             const ox = sortedX[p] - ax;
             const oy = sortedY[p] - ay;
             const d2 = ox * ox + oy * oy;
-            if (d2 <= rSqLow || (d2 <= rSqHigh && Math.sqrt(d2) <= radius))
+            if (d2 <= rSqLow || (d2 <= rSqHigh && Math.sqrt(d2) <= radius)) {
               space += sortedSpace[p];
+            } else {
+              upper -= sortedSpace[p];
+              if (upper < minNeeded) {
+                if (upper < snapshot.anchorBound[anchorPos]) snapshot.anchorBound[anchorPos] = upper;
+                return -1;
+              }
+            }
           }
         }
       }
@@ -1034,7 +1068,7 @@ function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boo
       }
       // Anchor candidates in unit order: units that do not follow a group themselves. Units
       // missing from the snapshot (spawned later this tick) could never win a weight of 0.
-      if (!nativeUnitStats(other.kind, unitLevel(battle, other)).groups) {
+      if (!kindFollowsGroup(other.kind)) {
         anchors.push(other);
         anchorIndices[anchorCount] = i;
         anchorWeights[anchorCount] = -1;
@@ -1118,7 +1152,6 @@ function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boo
   let best: Unit | undefined;
   let bestPos = -1;
   let weight = 0;
-  let start2 = 0;
   const hot = snapshot.hotAnchor;
   if (hot >= 0 && hot < anchorLen) {
     const ally = anchors[hot];
@@ -1134,36 +1167,24 @@ function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boo
               weight = space;
               best = ally;
               bestPos = hot;
-              start2 = hot + 1;
-              // Earlier anchors win on tie (`>=`), so scan `[0..hot-1]` for the first match,
-              // then switch to strict `>` for all remaining anchors.
-              for (let a = 0; a < hot; a++) {
-                if (bound[a] < weight) continue;
-                const cand = anchors[a];
-                if (cand.id === uid || cand.hp <= 0) continue;
-                const cdx = cand.x - ux;
-                if (cdx > range || cdx < -range) continue;
-                const cdy = cand.y - uy;
-                if (cdy > range || cdy < -range) continue;
-                const cd2 = cdx * cdx + cdy * cdy;
-                if (cd2 > rSqHigh || (cd2 > rSqLow && Math.sqrt(cd2) > range)) continue;
-                const cSpace = anchorWeight(snapshot, a);
-                if (cSpace >= weight) {
-                  weight = cSpace;
-                  best = cand;
-                  bestPos = a;
-                  start2 = a + 1;
-                  break;
-                }
-              }
             }
           }
         }
       }
     }
   }
-  for (let a = start2; a < anchorLen; a++) {
-    if (bound[a] <= weight) continue;
+  // Collect only surviving in-range candidates (bound >= weight before bestPos, > weight after),
+  // then evaluate the highest-bound in-range seed first so `weight` jumps immediately and prunes
+  // nearly all remaining `anchorWeight` evaluations while preserving exact earliest-index ties.
+  if (anchorCandPos.length < anchorLen) anchorCandPos = new Int32Array(anchorLen * 2);
+  const candPos = anchorCandPos;
+  let candCount = 0;
+  let seedA = -1;
+  let seedBound = weight;
+  for (let a = 0; a < anchorLen; a++) {
+    if (a === bestPos) continue;
+    const bnd = bound[a];
+    if (bestPos >= 0 && a < bestPos ? bnd < weight : bnd <= weight) continue;
     const ally = anchors[a];
     if (ally.id === uid || ally.hp <= 0) continue;
     const dx = ally.x - ux;
@@ -1172,11 +1193,44 @@ function groupAnchor(battle: Battle, u: Unit, s: NativeUnitStats, following: boo
     if (dy > range || dy < -range) continue;
     const d2 = dx * dx + dy * dy;
     if (d2 > rSqHigh || (d2 > rSqLow && Math.sqrt(d2) > range)) continue;
-    const space = anchorWeight(snapshot, a);
-    if (space > weight) {
+    candPos[candCount++] = a;
+    if (bnd > seedBound) {
+      seedBound = bnd;
+      seedA = a;
+    }
+  }
+  if (seedA >= 0) {
+    const minNeeded = bestPos >= 0 && seedA < bestPos ? weight : weight + 1;
+    const space = anchorWeight(snapshot, seedA, minNeeded);
+    if (
+      space > 0 &&
+      (space > weight || (space === weight && (bestPos < 0 || seedA < bestPos)))
+    ) {
       weight = space;
-      best = ally;
-      bestPos = a;
+      best = anchors[seedA];
+      bestPos = seedA;
+    }
+  }
+  for (let k = 0; k < candCount; k++) {
+    const a = candPos[k];
+    if (a === bestPos) continue;
+    const bnd = bound[a];
+    if (bestPos >= 0 && a < bestPos) {
+      if (bnd < weight) continue;
+      const space = anchorWeight(snapshot, a, weight);
+      if (space >= weight && space > 0) {
+        weight = space;
+        best = anchors[a];
+        bestPos = a;
+      }
+    } else {
+      if (bnd <= weight) continue;
+      const space = anchorWeight(snapshot, a, weight + 1);
+      if (space > weight) {
+        weight = space;
+        best = anchors[a];
+        bestPos = a;
+      }
     }
   }
   if (bestPos >= 0) snapshot.hotAnchor = bestPos;
@@ -1559,7 +1613,7 @@ export function stepNativeUnit(
   }
   if (state.jellyAttachedRange !== undefined) {
     const owner = petOwner(battle, u);
-    const hero = battle.units.find((unit) => unit.id === owner?.unitId);
+    const hero = owner ? findUnitById(battle, owner.unitId) : undefined;
     if (owner && hero) updateJellyAttachment(battle, owner, hero);
     if (state.jellyAttachedRange !== undefined) {
       stepAttachedJelly(ctx, u, s, boosted.damage, state.jellyAttachedRange);
@@ -1963,25 +2017,24 @@ export function stepNativeUnit(
     return;
   }
   u.attacking = false;
-  delete state.firingSince;
-  if (damageRamp) delete state.damageRamp;
+  if (state.firingSince !== undefined) delete state.firingSince;
+  if (damageRamp && state.damageRamp !== undefined) delete state.damageRamp;
   if (s.speed <= 0) return;
-  const edge = {
-    x: Math.max(target.x, Math.min(u.x, target.x + BUILDINGS[target.kind].size)),
-    y: Math.max(target.y, Math.min(u.y, target.y + BUILDINGS[target.kind].size)),
-  };
   if (s.flying || s.underground) {
     if (u.kind === 'diggy' && battle.nativeDiggySurfaceStun) {
       state.surfaced = false;
       state.burrowed = true;
     }
-    const travel = distance2D(edge.x - u.x, edge.y - u.y);
+    const targetSize = BUILDINGS[target.kind].size;
+    const edgeX = Math.max(target.x, Math.min(u.x, target.x + targetSize));
+    const edgeY = Math.max(target.y, Math.min(u.y, target.y + targetSize));
+    const travel = distance2D(edgeX - u.x, edgeY - u.y);
     if (blimpObjective && speed * dt >= travel) {
-      u.x = edge.x;
-      u.y = edge.y;
+      u.x = edgeX;
+      u.y = edgeY;
       u.hp = 0;
       u.defeatedAt = at;
-    } else moveToward(u, edge, Math.min(speed * dt, travel));
+    } else moveTowardXY(u, edgeX, edgeY, Math.min(speed * dt, travel));
     return;
   }
   const jumping = s.jumper;
@@ -2059,14 +2112,17 @@ export function stepNativeUnit(
     u.defeatedAt = at;
   }
 }
-function moveToward(u: Unit, point: { x: number; y: number }, travel: number) {
-  const dx = point.x - u.x,
-    dy = point.y - u.y,
+function moveTowardXY(u: Unit, tx: number, ty: number, travel: number) {
+  const dx = tx - u.x,
+    dy = ty - u.y,
     len = distance2D(dx, dy);
   if (len <= 1e-9 || travel <= 0) return;
   const step = Math.min(travel, len);
   u.x += (dx / len) * step;
   u.y += (dy / len) * step;
+}
+function moveToward(u: Unit, point: { x: number; y: number }, travel: number) {
+  moveTowardXY(u, point.x, point.y, travel);
 }
 
 /** Abilities active while no other friendly unit is nearby (Baby Dragon). */
@@ -2083,21 +2139,21 @@ function aloneScale(battle: Battle, u: Unit, s: NativeUnitStats, state: NativeUn
     flying = s.flying,
     units = battle.units;
   let alone = true;
+  const spawnCutoff = elapsed + 1e-9;
   for (let i = 0; i < units.length; i++) {
     const other = units[i];
-    if (
-      other.id === uid ||
-      other.hp <= 0 ||
-      other.ejected ||
-      (other.spawnedAt ?? 0) > elapsed + 1e-9 ||
-      !!TROOPS[other.kind].flying !== flying ||
-      (friendlyCheck && !friendlyCombatant(other, elapsed))
-    )
-      continue;
+    if (other.hp <= 0 || other.id === uid) continue;
     const dx = other.x - ux;
     if (dx > radius || dx < -radius) continue;
     const dy = other.y - uy;
     if (dy > radius || dy < -radius) continue;
+    if (
+      other.ejected ||
+      (other.spawnedAt ?? 0) > spawnCutoff ||
+      !!TROOPS[other.kind].flying !== flying ||
+      (friendlyCheck && !friendlyCombatant(other, elapsed))
+    )
+      continue;
     if (distance2D(dx, dy) <= radius) {
       alone = false;
       break;
@@ -2462,6 +2518,35 @@ function splitOnThrow(
   state.lastAttackAt = battle.elapsed;
   state.attacks = 0;
 }
+let mergeCacheBattle: Battle | null = null;
+let mergeCacheTick = NaN;
+let mergeCacheLen = -1;
+const mergeCacheByKind = new Map<string, Unit[]>();
+
+function mergeCandidates(battle: Battle, kind: string): Unit[] {
+  const units = battle.units;
+  if (
+    mergeCacheBattle !== battle ||
+    mergeCacheTick !== battle.elapsed ||
+    mergeCacheLen !== units.length
+  ) {
+    mergeCacheBattle = battle;
+    mergeCacheTick = battle.elapsed;
+    mergeCacheLen = units.length;
+    mergeCacheByKind.clear();
+  }
+  let list = mergeCacheByKind.get(kind);
+  if (!list) {
+    list = [];
+    for (let i = 0; i < units.length; i++) {
+      const other = units[i];
+      if (other.kind === kind && other.hp > 0) list.push(other);
+    }
+    mergeCacheByKind.set(kind, list);
+  }
+  return list;
+}
+
 /** Two idle Meteormites within reach walk together and merge into a briefly invulnerable golem. */
 function stepMerge(
   ctx: NativeTroopContext,
@@ -2484,16 +2569,10 @@ function stepMerge(
     uy = u.y,
     uid = u.id,
     ukind = u.kind;
-  const units = battle.units;
-  for (let i = 0; i < units.length; i++) {
-    const other = units[i];
-    if (
-      other.id === uid ||
-      other.kind !== ukind ||
-      other.hp <= 0 ||
-      (other.spawnedAt ?? 0) > spawnCutoff
-    )
-      continue;
+  const candidates = mergeCandidates(battle, ukind);
+  for (let i = 0; i < candidates.length; i++) {
+    const other = candidates[i];
+    if (other.id === uid || other.hp <= 0 || (other.spawnedAt ?? 0) > spawnCutoff) continue;
     const on = other.native;
     if (on && (on.recalled || on.cloneUntil !== undefined)) continue;
     if (elapsed - (on?.lastAttackAt ?? -Infinity) <= 2) continue;

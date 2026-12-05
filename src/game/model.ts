@@ -7577,6 +7577,9 @@ export class GameModel {
       defenseUnitMapDuplicate: boolean;
     }
   >();
+  private readonly defAllUnitsScratch: Unit[] = [];
+  private readonly defGroundUnitsScratch: Unit[] = [];
+  private readonly defAirUnitsScratch: Unit[] = [];
   private readonly battleKindCache = new WeakMap<
     Battle,
     Record<
@@ -8068,6 +8071,21 @@ export class GameModel {
       speed: 0,
       heal: undefined,
     };
+    const legacyStats: { range: number; rate: number; heal: number | undefined; damage: number; speed: number } = {
+      range: 0,
+      rate: 0,
+      heal: undefined,
+      damage: 0,
+      speed: 0,
+    };
+    const damageLegacy = (target: Building, power: number) => this.damage(target, power);
+    const legacyRoute: DefenderRoute = {
+      buildings: routeBuildings,
+      wallTile,
+      passableWalls,
+      budget: repathState,
+      breaches,
+    };
     for (let ui = 0; ui < b.units.length; ui++) {
       const u = b.units[ui];
       if (u.hp <= 0 || u.native?.recalled) continue;
@@ -8236,7 +8254,12 @@ export class GameModel {
       )
         continue;
       // The legacy phase reads only these combat values, not the full display/stat row.
-      const d = { range: base.range, rate: base.rate, heal, damage, speed };
+      legacyStats.range = base.range;
+      legacyStats.rate = base.rate;
+      legacyStats.heal = heal;
+      legacyStats.damage = damage;
+      legacyStats.speed = speed;
+      const d = legacyStats;
       if (troop.healer) {
         stepHealer(b, u, d, unitDt, this.onEffect, actionDt * poisonAttack);
         continue;
@@ -8245,13 +8268,7 @@ export class GameModel {
       // is possible. Defenders can spawn or die during this loop, so eligibility stays live.
       if (u.defenderTarget !== undefined || hasDefenderCandidates(b)) {
         let traits: DefenderFightTraits | undefined;
-        const route: DefenderRoute = {
-          buildings: routeBuildings,
-          wallTile,
-          passableWalls,
-          budget: repathState,
-          breaches,
-        };
+        let route: DefenderRoute = legacyRoute;
         if (legacyAttack) {
           traits = {
             prefersDefenses: troop.prefersDefenses,
@@ -8267,11 +8284,18 @@ export class GameModel {
             nativeBuildingAttack: (target) =>
               beginLegacyAttackWindup(native!, u, { building: target }),
           };
-          route.enterRange = () => {
-            const target = b.defenders?.find((defender) => defender.id === u.defenderTarget);
-            if (target) beginLegacyAttackWindup(native!, u, { defender: target });
+          route = {
+            buildings: routeBuildings,
+            wallTile,
+            passableWalls,
+            budget: repathState,
+            breaches,
+            enterRange: () => {
+              const target = b.defenders?.find((defender) => defender.id === u.defenderTarget);
+              if (target) beginLegacyAttackWindup(native!, u, { defender: target });
+            },
+            attackReady: () => false,
           };
-          route.attackReady = () => false;
         }
         if (
           stepAttackerVsDefenders(
@@ -8280,7 +8304,7 @@ export class GameModel {
             d,
             unitDt,
             solidBuildings,
-            (target, power) => this.damage(target, power),
+            damageLegacy,
             this.onEffect,
             traits,
             isTargetableLive,
@@ -8557,6 +8581,13 @@ export class GameModel {
     stepInfernos(b, dt);
     // Unit visibility is fixed for the defense phase (only hp changes below).
     let hiddenUnits: Set<number> | undefined;
+    let defPoolsBuilt = false;
+    const defAllUnits = this.defAllUnitsScratch;
+    const defGroundUnits = this.defGroundUnitsScratch;
+    const defAirUnits = this.defAirUnitsScratch;
+    defAllUnits.length = 0;
+    defGroundUnits.length = 0;
+    defAirUnits.length = 0;
     for (let i = 0; i < b.units.length; i++) {
       const u = b.units[i];
       if (u.hp > 0 && untargetable(b, u)) (hiddenUnits ??= new Set()).add(u.id);
@@ -8669,14 +8700,36 @@ export class GameModel {
         }
       }
       if (!target) {
-        // Min-scan with the old sort's winner (distance, then smaller unit id).
+        if (!defPoolsBuilt) {
+          defPoolsBuilt = true;
+          const allUnits = b.units;
+          for (let i = 0; i < allUnits.length; i++) {
+            const u = allUnits[i];
+            if (u.hp <= 0 || hiddenUnits?.has(u.id)) continue;
+            defAllUnits.push(u);
+            if (u.kind === 'totem') {
+              defGroundUnits.push(u);
+              defAirUnits.push(u);
+            } else if (TROOPS[u.kind].flying) {
+              defAirUnits.push(u);
+            } else {
+              defGroundUnits.push(u);
+            }
+          }
+        }
+        // Min-scan over pre-filtered living targetable units of the matching layer.
         let sticky: Unit | undefined;
         let best: Unit | undefined;
         let bestDist = Infinity;
-        const units = b.units;
+        const units =
+          d.targets === 'ground'
+            ? defGroundUnits
+            : d.targets === 'air'
+              ? defAirUnits
+              : defAllUnits;
         for (let i = 0; i < units.length; i++) {
           const u = units[i];
-          if (u.hp <= 0 || hiddenUnits?.has(u.id) || !canTarget(d.targets, u.kind)) continue;
+          if (u.hp <= 0) continue;
           const dx = u.x - cx;
           if (dx > range || dx < -range) continue;
           const dy = u.y - cy;
@@ -8764,6 +8817,9 @@ export class GameModel {
         if (tower.kind === 'wizardtower') recordWizardTowerShot(b, tower, projectile);
       }
     }
+    defAllUnits.length = 0;
+    defGroundUnits.length = 0;
+    defAirUnits.length = 0;
     this.stepLate('defenses', dt);
     if (native) stepPiercingShots(native);
     if (native && b.nativeHeroes) {
@@ -8850,18 +8906,27 @@ export class GameModel {
     if (anyRecalled) b.units = b.units.filter((u) => !u.native?.recalled);
     this.refreshBattleScore(layout);
     const stalled = b.stalledSupportEnds ? this.trackBattleProgress(b, layout) : false;
-    if (
-      b.destruction === 100 ||
-      (timedBattle(b) && b.elapsed >= BATTLE_SECONDS) ||
-      (!b.shells.length &&
+    let battleOver = b.destruction === 100 || (timedBattle(b) && b.elapsed >= BATTLE_SECONDS);
+    if (!battleOver) {
+      // Short-circuit on the common case (at least one living fighting unit) with zero allocations
+      // before inspecting projectiles, deathBombs, spells, or remaining reserves.
+      let hasFighter = false;
+      const units = b.units;
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (u.hp > 0 && !this.supportOnly(b, u.kind) && !(stalled && summonedUnit(u))) {
+          hasFighter = true;
+          break;
+        }
+      }
+      if (
+        !hasFighter &&
+        !b.shells.length &&
         !b.projectiles?.some(
           (p) => p.native?.troopLauncher || (p.weapon !== 'healing' && !p.native?.healing),
         ) &&
         !Object.values(b.deathBombs ?? {}).some((bomb) => !bomb.resolved && !bomb.cancelled) &&
         !lateCampaignPending(b) &&
-        !b.units.some(
-          (u) => u.hp > 0 && !this.supportOnly(b, u.kind) && !(stalled && summonedUnit(u)),
-        ) &&
         !b.nativeDeaths?.some((blast) => !blast.resolved) &&
         !b.nativeChains?.length &&
         !b.nativeElectromiteArcs?.length &&
@@ -8881,9 +8946,11 @@ export class GameModel {
         !b.spells.lightning &&
         !(b.nativeRoster && FIGHTING_SPELLS.some((k) => (b.spells[k] ?? 0) > 0)) &&
         !(b.hero && b.hero.unitId === null) &&
-        !b.nativeHeroes?.some((hero) => hero.unitId === null))
-    )
-      this.finishBattle();
+        !b.nativeHeroes?.some((hero) => hero.unitId === null)
+      )
+        battleOver = true;
+    }
+    if (battleOver) this.finishBattle();
   }
   /**
    * Version 54 stall clock: remembers when any building (walls and traps aside) or defender
@@ -10426,7 +10493,6 @@ export function separateUnits(
   const hasCap = maxPush !== undefined;
   const cap = maxPush ?? 0;
   for (let i = 0; i < count; i++) {
-    const u = separationAlive[i]!;
     const air = flying[i];
     const rI = radius[i];
     const uid = ids[i];
@@ -10463,7 +10529,7 @@ export function separateUnits(
           if (dy >= desired || dy <= -desired) continue;
           const d2 = dx * dx + dy * dy;
           if (d2 > desired * desired + 1e-12) continue;
-          const overlapDistance = Math.sqrt(d2);
+          const overlapDistance = d2 === 0 ? 0 : Math.sqrt(d2);
           if (overlapDistance >= desired) continue;
           let distance = overlapDistance;
           if (distance < 0.0001) {
@@ -10473,7 +10539,6 @@ export function separateUnits(
             distance = 1;
           }
           const push = Math.min(0.07, (desired - overlapDistance) * 0.25);
-          const v = separationAlive[j]!;
           if (!hasCap) {
             const px = (dx / distance) * push,
               py = (dy / distance) * push;
@@ -10494,8 +10559,6 @@ export function separateUnits(
               uy = nuy;
               xs[i] = nux;
               ys[i] = nuy;
-              u.x = nux;
-              u.y = nuy;
             }
             const nvx = xs[j] + px,
               nvy = ys[j] + py;
@@ -10512,8 +10575,6 @@ export function separateUnits(
             ) {
               xs[j] = nvx;
               ys[j] = nvy;
-              v.x = nvx;
-              v.y = nvy;
             }
             continue;
           }
@@ -10538,8 +10599,6 @@ export function separateUnits(
               uy = nuy;
               xs[i] = nux;
               ys[i] = nuy;
-              u.x = nux;
-              u.y = nuy;
               spentI += pushU;
               spent[i] = spentI;
               if (spentI >= cap && bI >= 0) separationUnspent[bI]--;
@@ -10564,8 +10623,6 @@ export function separateUnits(
             ) {
               xs[j] = nvx;
               ys[j] = nvy;
-              v.x = nvx;
-              v.y = nvy;
               const nextSpentV = spent[j] + pushV;
               spent[j] = nextSpentV;
               if (nextSpentV >= cap) separationUnspent[key]--;
@@ -10575,7 +10632,13 @@ export function separateUnits(
       }
     }
   }
-  for (let i = 0; i < count; i++) separationAlive[i] = undefined;
+  // Write final separated coordinates back to Unit objects once per unit (no heap writes inside pair loop).
+  for (let i = 0; i < count; i++) {
+    const u = separationAlive[i]!;
+    u.x = xs[i];
+    u.y = ys[i];
+    separationAlive[i] = undefined;
+  }
   for (let i = 0; i < separationTouched.length; i++) {
     const key = separationTouched[i];
     separationHead[key] = -1;

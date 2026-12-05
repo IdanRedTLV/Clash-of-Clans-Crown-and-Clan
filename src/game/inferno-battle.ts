@@ -1,3 +1,4 @@
+import { findUnitById } from './friendly-unit';
 import { infernoDamageStage, infernoStats } from './inferno-weapon';
 import { lateDefenseBoost } from './late-campaign';
 import type { Battle } from './model';
@@ -89,6 +90,7 @@ export function stepInfernos(battle: Battle, dt: number) {
         // Defensive Rage exists only in version 44 late campaign battles.
         lateRage ? lateDefenseBoost(battle, tower, at).damage : 1,
         protection,
+        (id) => findUnitById(battle, id),
       );
       if (hits.length) state.hits.push(...hits);
       const nextSlots = state.scheduler.slots;

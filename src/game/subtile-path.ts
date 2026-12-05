@@ -72,7 +72,30 @@ export class BuildingListSnapshot {
   private verifiedA: readonly Building[] | null;
   private verifiedB: readonly Building[] | null = null;
   private verifiedEpoch: number;
-  constructor(buildings: readonly Building[]) {
+  /** Fast clone preserving refs/kinds/npcs/coords when only `alive` flags changed on the same array. */
+  cloneWithAlive(buildings: readonly Building[], changed: readonly number[]): BuildingListSnapshot {
+    const alive = this.alive.slice();
+    for (let i = 0; i < changed.length; i++) {
+      const idx = changed[i];
+      alive[idx] = buildings[idx].hp > 0 ? 1 : 0;
+    }
+    return new BuildingListSnapshot(buildings, this, alive);
+  }
+  constructor(
+    buildings: readonly Building[],
+    base?: BuildingListSnapshot,
+    aliveOverride?: Uint8Array,
+  ) {
+    if (base && aliveOverride) {
+      this.refs = base.refs;
+      this.kinds = base.kinds;
+      this.npcs = base.npcs;
+      this.coords = base.coords;
+      this.alive = aliveOverride;
+      this.verifiedA = buildings;
+      this.verifiedEpoch = stepLockDepth > 0 ? stepBuildingEpoch : -1;
+      return;
+    }
     const n = buildings.length;
     this.refs = buildings.slice();
     this.kinds = new Array(n);
@@ -120,6 +143,18 @@ export class BuildingListSnapshot {
     if (stepLockDepth > 0) this.verifiedEpoch = stepBuildingEpoch;
     return true;
   }
+  /** Returns indices of buildings whose alive flag changed on the same verified array, or false if structure differs. */
+  diffAlive(buildings: readonly Building[], out: number[]): boolean {
+    if (buildings !== this.verifiedA && buildings !== this.verifiedB) return false;
+    const n = this.refs.length;
+    if (buildings.length !== n) return false;
+    out.length = 0;
+    const alive = this.alive;
+    for (let i = 0; i < n; i++) {
+      if (alive[i] !== (buildings[i].hp > 0 ? 1 : 0)) out.push(i);
+    }
+    return true;
+  }
 }
 
 /** Result memo bound: a grid rarely lives long, but a quiet battle must not grow without end. */
@@ -136,6 +171,8 @@ interface SubtileGrid {
   cell: Uint8Array;
   /** 1-cell blocked border around `cell` so A* neighbor checks need zero bounds branches. */
   paddedCell: Uint8Array;
+  /** True if any two living non-trap buildings stamped the same sub-tile (disables fast incremental clear). */
+  hasOverlap: boolean;
   /** Static building routes keyed by range bucket -> 31-bit SMI (zero string allocation). */
   staticPaths: Map<number, Map<number, readonly number[]>>;
   /** Fallback routes for moving/fractional targets. */
@@ -143,6 +180,7 @@ interface SubtileGrid {
   pathCount: number;
   /** Lazy wall-blocked connected components for non-attacking rubble seekers. */
   regions?: Int32Array;
+  nextRegion?: number;
 }
 /**
  * Routes, crowd separation and movement effects alternate between a few lists every tick
@@ -154,24 +192,94 @@ const GRID_SLOTS = 6;
 const grids: SubtileGrid[] = [];
 /** At most 64 axis pairs per board size, shared across that board's collision grids. */
 const goalAxes = new Map<BattleMapSize, GoalDistanceAxes>([
-  [MAP_SIZE, new GoalDistanceAxes(MAP_SIZE * SUBTILES, SUBTILES)],
-  [FULL_MAP_SIZE, new GoalDistanceAxes(FULL_MAP_SIZE * SUBTILES, SUBTILES)],
+  [MAP_SIZE, new GoalDistanceAxes(MAP_SIZE * SUBTILES, SUBTILES, 512)],
+  [FULL_MAP_SIZE, new GoalDistanceAxes(FULL_MAP_SIZE * SUBTILES, SUBTILES, 512)],
 ]);
 /** Drop every cached grid and route (new battle or replay runner). Never needed for results. */
 export function resetSubtileGrids() {
   grids.length = 0;
   for (const axes of goalAxes.values()) axes.clear();
 }
+const aliveDiffScratch: number[] = [];
+
 /** Collision for the living, non-trap buildings the caller knows about. */
 function gridFor(buildings: readonly Building[], mapSize: BattleMapSize): SubtileGrid {
   const SIZE = mapSize * SUBTILES;
   const first = grids[0];
   if (first && first.size === SIZE && first.key.matches(buildings)) return first;
+  let incrementalSource: SubtileGrid | undefined;
   for (let i = 1; i < grids.length; i++) {
     const grid = grids[i];
-    if (grid.size !== SIZE || !grid.key.matches(buildings)) continue;
-    grids.splice(i, 1);
+    if (grid.size !== SIZE) continue;
+    if (grid.key.matches(buildings)) {
+      grids.splice(i, 1);
+      grids.unshift(grid);
+      return grid;
+    }
+  }
+  // Fast incremental copy when only a few buildings fell on an already-verified non-overlapping grid.
+  for (let i = 0; i < grids.length; i++) {
+    const cand = grids[i];
+    if (cand.size === SIZE && !cand.hasOverlap && cand.key.diffAlive(buildings, aliveDiffScratch)) {
+      let onlyFell = aliveDiffScratch.length > 0 && aliveDiffScratch.length <= 16;
+      if (onlyFell) {
+        for (let k = 0; k < aliveDiffScratch.length; k++) {
+          if (buildings[aliveDiffScratch[k]].hp > 0) {
+            onlyFell = false;
+            break;
+          }
+        }
+      }
+      if (onlyFell) {
+        incrementalSource = cand;
+        break;
+      }
+    }
+  }
+  if (incrementalSource) {
+    const stride = incrementalSource.stride;
+    const blocked = incrementalSource.blocked.slice();
+    const wall = incrementalSource.wall.slice();
+    const cell = incrementalSource.cell.slice();
+    const paddedCell = incrementalSource.paddedCell.slice();
+    for (let k = 0; k < aliveDiffScratch.length; k++) {
+      const b = buildings[aliveDiffScratch[k]];
+      if (isTrap(b.kind)) continue;
+      const size = BUILDINGS[b.kind].size * SUBTILES;
+      const edge = size === SUBTILES ? 0 : passableSubtilesAtEdge(b);
+      const isWall = b.kind === 'wall';
+      const target = isWall ? wall : blocked;
+      const clearMask = isWall ? ~1 : ~2;
+      const y0 = b.y * SUBTILES + edge,
+        y1 = b.y * SUBTILES + size - edge;
+      const x0 = b.x * SUBTILES + edge,
+        x1 = b.x * SUBTILES + size - edge;
+      for (let y = y0; y < y1; y++) {
+        const row = y * SIZE;
+        const pRow = (y + 1) * stride + 1;
+        for (let x = x0; x < x1; x++) {
+          const idx = row + x;
+          target[idx] = 0;
+          cell[idx] &= clearMask;
+          paddedCell[pRow + x] &= clearMask;
+        }
+      }
+    }
+    const grid: SubtileGrid = {
+      size: SIZE,
+      stride,
+      key: incrementalSource.key.cloneWithAlive(buildings, aliveDiffScratch),
+      blocked,
+      wall,
+      cell,
+      paddedCell,
+      hasOverlap: false,
+      staticPaths: new Map(),
+      paths: new Map(),
+      pathCount: 0,
+    };
     grids.unshift(grid);
+    if (grids.length > GRID_SLOTS) grids.pop();
     return grid;
   }
   const total = SIZE * SIZE;
@@ -188,6 +296,7 @@ function gridFor(buildings: readonly Building[], mapSize: BattleMapSize): Subtil
     paddedCell[row] = 2;
     paddedCell[row + SIZE + 1] = 2;
   }
+  let hasOverlap = false;
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     if (b.hp <= 0 || isTrap(b.kind)) continue;
@@ -205,6 +314,7 @@ function gridFor(buildings: readonly Building[], mapSize: BattleMapSize): Subtil
       const pRow = (y + 1) * stride + 1;
       for (let x = x0; x < x1; x++) {
         const idx = row + x;
+        if (cell[idx] !== 0) hasOverlap = true;
         target[idx] = 1;
         cell[idx] |= bit;
         paddedCell[pRow + x] |= bit;
@@ -219,6 +329,7 @@ function gridFor(buildings: readonly Building[], mapSize: BattleMapSize): Subtil
     wall,
     cell,
     paddedCell,
+    hasOverlap,
     staticPaths: new Map(),
     paths: new Map(),
     pathCount: 0,
@@ -243,69 +354,74 @@ export function subtileReachability(
   return gridReachability(gridFor(buildings, mapSize), start, SUBTILES);
 }
 
-/** The whole-tile and sub-tile grids share a lazy wall-blocked region map. */
+/** The whole-tile and sub-tile grids share a lazy per-component wall-blocked region map. */
 export function gridReachability(
-  grid: { blocked: Uint8Array; wall: Uint8Array; cell?: Uint8Array; regions?: Int32Array; size?: number },
+  grid: {
+    blocked: Uint8Array;
+    wall: Uint8Array;
+    cell?: Uint8Array;
+    regions?: Int32Array;
+    nextRegion?: number;
+    size?: number;
+  },
   start: { x: number; y: number },
   resolution: 1 | 2,
 ) {
   const size = grid.size ?? MAP_SIZE * resolution,
     cells = size * size;
-  if (!grid.regions) {
-    const regions = new Int32Array(cells);
+  const regions = (grid.regions ??= new Int32Array(cells));
+  const gridCell = grid.cell;
+  const gridBlocked = grid.blocked;
+  const gridWall = grid.wall;
+  const sizeMinus1 = size - 1;
+  const floodFrom = (seed: number) => {
+    const existing = regions[seed];
+    if (existing) return existing;
+    if (gridCell ? gridCell[seed] : gridBlocked[seed] || gridWall[seed]) return 0;
+    const id = (grid.nextRegion = (grid.nextRegion ?? 0) + 1);
     const queue = cells <= reachQueue.length ? reachQueue : new Int32Array(cells);
-    const gridCell = grid.cell;
-    const gridBlocked = grid.blocked;
-    const gridWall = grid.wall;
-    const sizeMinus1 = size - 1;
-    let region = 0;
-    for (let first = 0; first < cells; first++) {
-      if (regions[first] || (gridCell ? gridCell[first] : gridBlocked[first] || gridWall[first]))
-        continue;
-      regions[first] = ++region;
-      let head = 0,
-        tail = 1;
-      queue[0] = first;
-      while (head < tail) {
-        const n = queue[head++];
-        const y = (n / size) | 0;
-        const x = n - y * size;
-        if (x < sizeMinus1) {
-          const next = n + 1;
-          if (!regions[next] && !(gridCell ? gridCell[next] : gridBlocked[next] || gridWall[next])) {
-            regions[next] = region;
-            queue[tail++] = next;
-          }
+    regions[seed] = id;
+    let head = 0,
+      tail = 1;
+    queue[0] = seed;
+    while (head < tail) {
+      const n = queue[head++];
+      const y = (n / size) | 0;
+      const x = n - y * size;
+      if (x < sizeMinus1) {
+        const next = n + 1;
+        if (!regions[next] && !(gridCell ? gridCell[next] : gridBlocked[next] || gridWall[next])) {
+          regions[next] = id;
+          queue[tail++] = next;
         }
-        if (x > 0) {
-          const next = n - 1;
-          if (!regions[next] && !(gridCell ? gridCell[next] : gridBlocked[next] || gridWall[next])) {
-            regions[next] = region;
-            queue[tail++] = next;
-          }
+      }
+      if (x > 0) {
+        const next = n - 1;
+        if (!regions[next] && !(gridCell ? gridCell[next] : gridBlocked[next] || gridWall[next])) {
+          regions[next] = id;
+          queue[tail++] = next;
         }
-        if (y < sizeMinus1) {
-          const next = n + size;
-          if (!regions[next] && !(gridCell ? gridCell[next] : gridBlocked[next] || gridWall[next])) {
-            regions[next] = region;
-            queue[tail++] = next;
-          }
+      }
+      if (y < sizeMinus1) {
+        const next = n + size;
+        if (!regions[next] && !(gridCell ? gridCell[next] : gridBlocked[next] || gridWall[next])) {
+          regions[next] = id;
+          queue[tail++] = next;
         }
-        if (y > 0) {
-          const next = n - size;
-          if (!regions[next] && !(gridCell ? gridCell[next] : gridBlocked[next] || gridWall[next])) {
-            regions[next] = region;
-            queue[tail++] = next;
-          }
+      }
+      if (y > 0) {
+        const next = n - size;
+        if (!regions[next] && !(gridCell ? gridCell[next] : gridBlocked[next] || gridWall[next])) {
+          regions[next] = id;
+          queue[tail++] = next;
         }
       }
     }
-    grid.regions = regions;
-  }
-  const regions = grid.regions,
-    sx = Math.max(0, Math.min(size - 1, Math.floor(start.x * resolution))),
+    return id;
+  };
+  const sx = Math.max(0, Math.min(size - 1, Math.floor(start.x * resolution))),
     sy = Math.max(0, Math.min(size - 1, Math.floor(start.y * resolution)));
-  let region = regions[sy * size + sx];
+  let region = floodFrom(sy * size + sx);
   // Jump coverage can end with a body on a wall. Let it leave for the closest
   // adjacent open region, without treating a chain of wall cells as walkable.
   if (!region) {
@@ -313,13 +429,15 @@ export function gridReachability(
     for (let d = 0; d < 4; d++) {
       const x = sx + (d === 0 ? 1 : d === 1 ? -1 : 0),
         y = sy + (d === 2 ? 1 : d === 3 ? -1 : 0);
-      if (x < 0 || y < 0 || x >= size || y >= size || !regions[y * size + x]) continue;
+      if (x < 0 || y < 0 || x >= size || y >= size) continue;
+      const adjRegion = floodFrom(y * size + x);
+      if (!adjRegion) continue;
       const dx = (x + 0.5) / resolution - start.x,
         dy = (y + 0.5) / resolution - start.y,
         distance = dx * dx + dy * dy;
       if (distance < best) {
         best = distance;
-        region = regions[y * size + x];
+        region = adjRegion;
       }
     }
   }
@@ -376,12 +494,13 @@ let epoch = 0;
  *   is strictly monotonic in `score`: every hot entry has `score < every cold entry`, preserving
  *   exact IEEE-754 `(score, order)` tie-breaking with zero floating-point boundary checks.
  */
-const BUCKET_COUNT = 2048;
+const BUCKET_COUNT = 1024;
 const BUCKET_WORDS = BUCKET_COUNT >> 5;
 const BUCKET_SCALE = 64;
 const heapPri = new Float64Array(PADDED_CELLS * 4);
 const heapMeta = new Int32Array(PADDED_CELLS * 4);
 const bucketMask = new Uint32Array(BUCKET_WORDS);
+let lastMaxBucketWord = BUCKET_WORDS - 1;
 const bucketHead = new Int32Array(BUCKET_COUNT);
 const poolPri = new Float64Array(PADDED_CELLS * 4);
 const poolMeta = new Int32Array(PADDED_CELLS * 4);
@@ -566,7 +685,8 @@ function searchSubtilePath(
   const pPri = poolPri,
     pMeta = poolMeta,
     pNext = poolNext;
-  bMask.fill(0);
+  bMask.fill(0, 0, lastMaxBucketWord + 1);
+  let maxBucketWord = 0;
   let poolTop = 0;
   const baseF = startH;
   let curBucket = 0;
@@ -597,10 +717,10 @@ function searchSubtilePath(
       let curMeta: number;
       if (size === 0) {
         let w = (curBucket + 1) >> 5;
-        let bits = w < BUCKET_WORDS ? bMask[w] & (-1 << ((curBucket + 1) & 31)) : 0;
+        let bits = w <= maxBucketWord ? bMask[w] & (-1 << ((curBucket + 1) & 31)) : 0;
         while (bits === 0) {
           w++;
-          if (w >= BUCKET_WORDS) break;
+          if (w > maxBucketWord) break;
           bits = bMask[w];
         }
         if (bits === 0) break;
@@ -792,6 +912,7 @@ function searchSubtilePath(
             pPri[idx] = score;
             pMeta[idx] = meta;
             const bw = b >> 5;
+            if (bw > maxBucketWord) maxBucketWord = bw;
             const bit = 1 << (b & 31);
             if (bMask[bw] & bit) pNext[idx] = bHead[b];
             else {
@@ -845,6 +966,7 @@ function searchSubtilePath(
             pPri[idx] = score;
             pMeta[idx] = meta;
             const bw = b >> 5;
+            if (bw > maxBucketWord) maxBucketWord = bw;
             const bit = 1 << (b & 31);
             if (bMask[bw] & bit) pNext[idx] = bHead[b];
             else {
@@ -898,6 +1020,7 @@ function searchSubtilePath(
             pPri[idx] = score;
             pMeta[idx] = meta;
             const bw = b >> 5;
+            if (bw > maxBucketWord) maxBucketWord = bw;
             const bit = 1 << (b & 31);
             if (bMask[bw] & bit) pNext[idx] = bHead[b];
             else {
@@ -951,6 +1074,7 @@ function searchSubtilePath(
             pPri[idx] = score;
             pMeta[idx] = meta;
             const bw = b >> 5;
+            if (bw > maxBucketWord) maxBucketWord = bw;
             const bit = 1 << (b & 31);
             if (bMask[bw] & bit) pNext[idx] = bHead[b];
             else {
@@ -962,6 +1086,7 @@ function searchSubtilePath(
         }
       }
     }
+    lastMaxBucketWord = maxBucketWord;
   } else {
     const checkBound = approachLimit + 1e-9;
     while (size) {

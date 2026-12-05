@@ -1,11 +1,14 @@
 import Phaser from 'phaser';
-import { nativeBlendMode } from './native-blend';
+import { nativeBlendMode, nativeMultiplyModes } from './native-blend';
 import { PART_DEPTH_STEP } from './unit-depth';
 import {
   configureNativeTriangleRendering,
   nativeQuadTriangleBatcher,
+  packNativeQuadTriangles,
   NATIVE_ADDITIVE_TINT_MODE,
   NATIVE_COLOR_TINT_MODE,
+  NATIVE_DEFAULT_RENDER_OPTIONS,
+  type PackedNativeQuads,
 } from './quad-renderer';
 import { nativeSceneStats } from './native-scene-flatten';
 import { NATIVE_SOURCE_PAGE_LIMIT, readNativeSourcePixels } from './native-source-pixels';
@@ -108,7 +111,12 @@ function getTextureBaker(renderer: Phaser.Renderer.WebGL.WebGLRenderer): Texture
   const contextToken = renderer.blankTexture?.webGLTexture ?? null;
   const existing = textureBakers.get(renderer);
   if (existing === null) return null;
-  if (existing !== undefined && existing.contextToken === contextToken) return existing;
+  if (
+    existing !== undefined &&
+    existing.contextToken === contextToken &&
+    gl.isProgram(existing.program)
+  )
+    return existing;
   const compile = (type: number, source: string) => {
     const shader = gl.createShader(type);
     if (!shader) return null;
@@ -177,9 +185,9 @@ function getTextureBaker(renderer: Phaser.Renderer.WebGL.WebGLRenderer): Texture
   gl.useProgram(program);
   if (srcLoc) gl.uniform1i(srcLoc, 0);
   const bound0 = renderer.glTextureUnits.units[0];
-  if (bound0) gl.bindTexture(gl.TEXTURE_2D, bound0.webGLTexture);
-  renderer.glWrapper.state.vao = prevVao;
+  gl.bindTexture(gl.TEXTURE_2D, bound0 ? bound0.webGLTexture : null);
   renderer.glWrapper.update(undefined, true);
+  if (prevVao) renderer.glWrapper.updateVAO({ vao: prevVao }, true);
   const baker: TextureGpuBaker = {
     contextToken,
     program,
@@ -215,6 +223,7 @@ function bakeTintedOnGPU(
   v0: number,
   uw: number,
   vh: number,
+  cacheSource = true,
 ): boolean {
   const gl = renderer.gl;
   if (!target.webGLTexture || gl.isContextLost()) return false;
@@ -227,7 +236,7 @@ function bakeTintedOnGPU(
     });
 
   gl.activeTexture(gl.TEXTURE0);
-  if (source instanceof HTMLImageElement) {
+  if (cacheSource && source instanceof HTMLImageElement) {
     const imgSrc = source.currentSrc || source.src;
     let cached = baker.srcCache.get(source);
     if (cached && cached.src === imgSrc) {
@@ -296,9 +305,9 @@ function bakeTintedOnGPU(
     gl.generateMipmap(gl.TEXTURE_2D);
   }
   const bound0 = renderer.glTextureUnits.units[0];
-  if (bound0) gl.bindTexture(gl.TEXTURE_2D, bound0.webGLTexture);
-  renderer.glWrapper.state.vao = prevVao;
+  gl.bindTexture(gl.TEXTURE_2D, bound0 ? bound0.webGLTexture : null);
   renderer.glWrapper.update(undefined, true);
+  if (prevVao) renderer.glWrapper.updateVAO({ vao: prevVao }, true);
   return true;
 }
 
@@ -316,7 +325,8 @@ function prepareAdditiveTexture(scene: Phaser.Scene, key: string) {
   )
     return;
   const renderer = scene.game.renderer as Phaser.Renderer.WebGL.WebGLRenderer;
-  if (renderer.gl.isContextLost()) return;
+  const gl = renderer.gl;
+  if (gl.isContextLost()) return;
   additiveSources.add(source);
   const pixels = readNativeSourcePixels(image);
   if (!pixels) return;
@@ -327,7 +337,7 @@ function prepareAdditiveTexture(scene: Phaser.Scene, key: string) {
     previous.magFilter,
     previous.wrapT,
     previous.wrapS,
-    renderer.gl.RGBA,
+    gl.RGBA,
     data,
     pixels.width,
     pixels.height,
@@ -715,10 +725,12 @@ interface CompiledRun {
   alpha: number;
   vertices: number[];
   indices: number[];
+  packed?: PackedNativeQuads;
 }
 interface CompiledPlan {
   scene: Phaser.Scene;
   prefix: string;
+  detached: boolean;
   merge: boolean;
   gpuSaturate: boolean;
   additiveTint: boolean;
@@ -768,7 +780,92 @@ type NativeMesh = Phaser.GameObjects.Mesh2D & {
   nativePending?: boolean;
   /** True when `vertices` is shared via CompiledPlan and must not be mutated in place. */
   nativeSharedVertices?: boolean;
+  /** Pre-packed Float32Array quad stream matching `vertices`/`indices` for fast WebGL submission. */
+  nativePacked?: PackedNativeQuads;
+  /** Leaf/run key this mesh currently represents, for O(1) slot-aligned reuse without Map.get. */
+  nativeKey?: string;
 };
+
+type MeshRenderStepFn = (
+  renderer: unknown,
+  src: NativeMesh,
+  drawingContext: unknown,
+  parentMatrix: unknown,
+  renderStep: number,
+  displayList: unknown,
+  displayListIndex: number,
+) => void;
+
+let origMeshRenderStep: MeshRenderStepFn | undefined;
+
+function fastNativeMeshStep(
+  renderer: unknown,
+  src: NativeMesh,
+  drawingContext: unknown,
+  parentMatrix: unknown,
+  renderStep: number,
+  displayList: unknown,
+  displayListIndex: number,
+) {
+  const custom = src.customRenderNodes as {
+    BatchHandlerTriangles?: {
+      batchTriangles(
+        ctx: unknown,
+        obj: unknown,
+        parent: unknown,
+        transformer: unknown,
+        vertices: unknown,
+        indices: unknown,
+        options: unknown,
+      ): void;
+    };
+    Transformer?: unknown;
+  };
+  const batcher = custom.BatchHandlerTriangles;
+  if (
+    !batcher ||
+    !src.renderAsTriangles ||
+    (src as unknown as { lighting?: boolean }).lighting ||
+    (src as unknown as { smoothPixelArt?: boolean | null }).smoothPixelArt
+  ) {
+    origMeshRenderStep!(
+      renderer,
+      src,
+      drawingContext,
+      parentMatrix,
+      renderStep,
+      displayList,
+      displayListIndex,
+    );
+    return;
+  }
+  const transformer =
+    custom.Transformer ||
+    (src.defaultRenderNodes as { Transformer?: unknown }).Transformer;
+  batcher.batchTriangles(
+    drawingContext,
+    src,
+    parentMatrix,
+    transformer,
+    src.vertices,
+    src.indices,
+    NATIVE_DEFAULT_RENDER_OPTIONS,
+  );
+}
+
+/**
+ * Installs a fast Mesh2D render step on this mesh's step list for unlit native meshes routed
+ * to the shared quad-triangle batcher: bypasses `submitterNode.setRenderOptions` and
+ * `camera.addToRenderList` (native meshes are non-interactive), delegating transparently to
+ * Phaser's default `Mesh2DWebGLRenderer` whenever lighting, smoothPixelArt, or another batcher
+ * is active.
+ */
+function ensureFastNativeMeshStep(mesh: NativeMesh) {
+  const steps = (mesh as unknown as { _renderSteps?: MeshRenderStepFn[] })._renderSteps;
+  if (!steps || typeof steps[0] !== 'function' || steps[0] === fastNativeMeshStep) return;
+  origMeshRenderStep ??= steps[0];
+  steps[0] = fastNativeMeshStep;
+}
 /**
  * Parked meshes are interchangeable across views: one pool per scene bounds the hidden objects
  * left on the display list, while a detached (group content) view keeps a few of its own.
@@ -907,6 +1004,7 @@ export class NativeMeshView {
       cachedPlan &&
       cachedPlan.scene === this.scene &&
       cachedPlan.prefix === this.prefix &&
+      cachedPlan.detached === this.detached &&
       cachedPlan.merge === merge &&
       cachedPlan.gpuSaturate === this.gpuSaturate &&
       cachedPlan.additiveTint === this.additiveTint
@@ -930,24 +1028,27 @@ export class NativeMeshView {
         const lastRunMeshes = this.lastRunMeshes;
         const lastRunOrders = this.lastRunOrders;
         const lastRunAlphas = this.lastRunAlphas;
-        lastRunMeshes.length = 0;
-        lastRunOrders.length = 0;
-        lastRunAlphas.length = 0;
+        const prevLen = lastRunMeshes.length;
         const runCount = runs.length;
         for (let r = 0; r < runCount; r++) {
           const run = runs[r];
           const wantAlpha = alpha * run.alpha;
           const wantDepth = depth + run.order * PART_DEPTH_STEP;
-          let mesh =
-            this.singleKey === run.key
-              ? this.singleMesh
-              : (this.meshes.get(run.key) as NativeMesh | undefined);
+          let mesh: NativeMesh | undefined;
+          if (this.singleKey === run.key) {
+            mesh = this.singleMesh;
+          } else if (r < prevLen && lastRunMeshes[r].nativeKey === run.key) {
+            mesh = lastRunMeshes[r];
+          } else {
+            mesh = this.meshes.get(run.key) as NativeMesh | undefined;
+          }
           if (!mesh) {
             const recycled = this.takeSpare();
             if (recycled) {
               mesh = recycled;
               mesh.vertices = run.vertices;
               mesh.indices = run.indices;
+              mesh.nativePacked = run.packed;
               mesh.nativeSharedVertices = true;
               mesh.setTexture(run.texture);
               retainTint(run.texture);
@@ -962,12 +1063,15 @@ export class NativeMeshView {
                 run.indices,
                 true,
               ) as NativeMesh;
+              mesh.nativePacked = run.packed;
               mesh.nativeSharedVertices = true;
               mesh.setOrigin(0, 0).setRenderAsTriangles(true);
-              if (this.triangleBatcher)
+              if (this.triangleBatcher) {
                 Object.assign(mesh.customRenderNodes, {
                   BatchHandlerTriangles: this.triangleBatcher,
                 });
+                ensureFastNativeMeshStep(mesh);
+              }
               if (!this.detached) this.scene.add.existing(mesh);
               this.meshes.set(run.key, mesh);
               retainTint(run.texture);
@@ -978,6 +1082,7 @@ export class NativeMeshView {
               mesh.nativeSharedVertices = true;
             }
             if (mesh.indices !== run.indices) mesh.indices = run.indices;
+            if (mesh.nativePacked !== run.packed) mesh.nativePacked = run.packed;
             if (mesh.texture.key !== run.texture) {
               releaseTint(mesh.texture.key);
               retainTint(run.texture);
@@ -985,6 +1090,7 @@ export class NativeMeshView {
             }
           }
           if (!assignDepth) runMeshes[run.order] = mesh;
+          mesh.nativeKey = run.key;
           mesh.nativeStamp = stamp;
           mesh.nativePose = run.first;
           mesh.nativeRunLast = run.last;
@@ -1008,10 +1114,13 @@ export class NativeMeshView {
             else mesh.setAlpha(wantAlpha);
           }
           if (!mesh.visible) mesh.setVisible(true);
-          lastRunMeshes.push(mesh);
-          lastRunOrders.push(run.order);
-          lastRunAlphas.push(run.alpha);
+          lastRunMeshes[r] = mesh;
+          lastRunOrders[r] = run.order;
+          lastRunAlphas[r] = run.alpha;
         }
+        lastRunMeshes.length = runCount;
+        lastRunOrders.length = runCount;
+        lastRunAlphas.length = runCount;
         if (runCount !== this.meshes.size)
           for (const [key, mesh] of this.meshes)
             if ((mesh as NativeMesh).nativeStamp !== stamp) {
@@ -1119,7 +1228,9 @@ export class NativeMeshView {
           ? Phaser.BlendModes.NORMAL
           : pose.blend === 8
             ? this.additiveBlend
-            : nativeBlendMode(this.renderer, pose.blend);
+            : pose.blend === 3
+              ? nativeMultiplyModes(this.renderer)[0]
+              : nativeBlendMode(this.renderer, pose.blend);
       sAlpha[order] = m[3];
       sRegion[order] = region;
       sPending[order] = pending;
@@ -1208,6 +1319,16 @@ export class NativeMeshView {
         if (!mesh.visible) mesh.setVisible(true);
         if (planRuns) {
           mesh.nativeSharedVertices = true;
+          const packed =
+            mesh.nativePacked ??
+            (this.triangleBatcher
+              ? packNativeQuadTriangles(
+                  mesh.vertices as number[],
+                  mesh.indices as number[],
+                  mesh.flipV,
+                )
+              : undefined);
+          mesh.nativePacked = packed;
           const tinted = isTinted(texture);
           if (tinted) planHasTinted = true;
           planRuns.push({
@@ -1225,6 +1346,7 @@ export class NativeMeshView {
             alpha: sAlpha[order],
             vertices: mesh.vertices as number[],
             indices: mesh.indices as number[],
+            packed,
           });
         }
         lastRunMeshes.push(mesh);
@@ -1287,11 +1409,16 @@ export class NativeMeshView {
         at += src.length;
       }
       const indices = length === 1 ? nativeTriangles(vertices) : mergedTriangles(poses, order, end);
+      const packed =
+        planRuns && this.triangleBatcher
+          ? packNativeQuadTriangles(vertices, indices, true)
+          : undefined;
       if (recycled) {
         mesh = recycled;
         if (!assignDepth) runMeshes[order] = mesh;
         if (mesh.vertices !== vertices) mesh.vertices = vertices;
         if (mesh.indices !== indices) mesh.indices = indices;
+        mesh.nativePacked = packed;
         // Always rebind: a parked mesh may hold a baked page evicted while it sat idle.
         mesh.setTexture(texture);
         retainTint(texture);
@@ -1306,9 +1433,12 @@ export class NativeMeshView {
           indices,
           true,
         ) as NativeMesh;
+        mesh.nativePacked = packed;
         mesh.setOrigin(0, 0).setRenderAsTriangles(true);
-        if (this.triangleBatcher)
+        if (this.triangleBatcher) {
           Object.assign(mesh.customRenderNodes, { BatchHandlerTriangles: this.triangleBatcher });
+          ensureFastNativeMeshStep(mesh);
+        }
         if (!this.detached) this.scene.add.existing(mesh);
         this.meshes.set(first.key, mesh);
         if (!assignDepth) runMeshes[order] = mesh;
@@ -1316,12 +1446,14 @@ export class NativeMeshView {
       } else {
         if (mesh.vertices !== vertices) mesh.vertices = vertices;
         if (mesh.indices !== indices) mesh.indices = indices;
+        mesh.nativePacked = packed;
         if (mesh.texture.key !== texture) {
           releaseTint(mesh.texture.key);
           retainTint(texture);
           mesh.setTexture(texture);
         }
       }
+      mesh.nativeKey = first.key;
       mesh.nativeStamp = stamp;
       mesh.nativePose = first;
       mesh.nativeRunLast = last;
@@ -1364,6 +1496,7 @@ export class NativeMeshView {
           alpha: sAlpha[order],
           vertices,
           indices,
+          packed,
         });
       }
       lastRunMeshes.push(mesh);
@@ -1375,6 +1508,7 @@ export class NativeMeshView {
       compiledPlans.set(poses, {
         scene: this.scene,
         prefix: this.prefix,
+        detached: this.detached,
         merge,
         gpuSaturate: this.gpuSaturate,
         additiveTint: this.additiveTint,
@@ -1403,6 +1537,8 @@ export class NativeMeshView {
   /** Hidden spares stay on the display list (no splice) until a new leaf key needs one. */
   private park(mesh: NativeMesh) {
     mesh.nativePose = undefined;
+    mesh.nativePacked = undefined;
+    mesh.nativeKey = undefined;
     // A recycled mesh may serve another view: drop the tags its last owner attached.
     mesh.data?.reset();
     let pool = this.spare;

@@ -44,6 +44,8 @@ interface TroopView {
   kind: string;
   scene: string;
   view: NativeSceneView;
+  unit: Unit;
+  air: boolean;
   /** Clip state drawn by the last full render: walk, idle, attack or die. */
   state: string;
   /** Origin and depth of the last render, for LOD position following. */
@@ -223,6 +225,13 @@ export class TroopNativePresentation {
   private wanted = new Set<number>();
   private present = new Set<number>();
   private point = { x: 0, y: 0 };
+  /** Snapshot of the last full render for interpolated-only fast-follow between 20 Hz ticks. */
+  private lastBattle: Battle | null = null;
+  private lastElapsed = NaN;
+  private lastArtRevision = -1;
+  private lastDetail = -1;
+  private lastReduced = false;
+  private lastUnitCount = -1;
   /** Units drawn from a kept pose this frame (LOD), for probes. */
   lodFrozen = 0;
   /** A frozen replay must redraw when either the graph or its level pages become ready. */
@@ -343,6 +352,8 @@ export class TroopNativePresentation {
     this.views.clear();
     this.motion.clear();
     this.facings.clear();
+    this.lastBattle = null;
+    this.lastElapsed = NaN;
   }
   /**
    * Drop decoded packs (and their GPU textures) for kinds outside `keep`.
@@ -431,10 +442,46 @@ export class TroopNativePresentation {
     detail = 0,
     /** A paused replay may draw only once after a seek, so every visible pose must be current. */
     pausedReplay = false,
+    /**
+     * True only on live frames between 20 Hz simulation ticks when `sameBattleFrame` confirmed
+     * that battle clock, model revision, camera and art revisions are all unchanged, and only
+     * interpolated screen positions advanced.
+     */
+    interpolatedOnly = false,
   ) {
     this.frame++;
     const scratch = this.point;
     this.lodFrozen = 0;
+    if (
+      interpolatedOnly &&
+      battle &&
+      battle === this.lastBattle &&
+      battle.elapsed === this.lastElapsed &&
+      this.artRevision === this.lastArtRevision &&
+      detail === this.lastDetail &&
+      reduced === this.lastReduced &&
+      !pausedReplay &&
+      battle.units.length === this.lastUnitCount &&
+      this.pending.size === 0 &&
+      this.pendingLevels.size === 0 &&
+      this.views.size > 0
+    ) {
+      for (const owned of this.views.values()) {
+        const u = owned.unit;
+        if (u.hp <= 0 || u.native?.recalled) continue;
+        let pt: { x: number; y: number };
+        if (projectInto) {
+          projectInto(scratch, u.x, u.y);
+          pt = scratch;
+        } else pt = iso(u.x, u.y);
+        const wantX = pt.x;
+        const wantY = pt.y - (owned.air ? lift : 0);
+        const wantDepth = unitDepth(pt.y, u.id, owned.air, 1);
+        if (wantX !== owned.x || wantY !== owned.y || wantDepth !== owned.depth)
+          follow(owned, wantX, wantY, wantDepth);
+      }
+      return;
+    }
     const wanted = this.wanted;
     const present = this.present;
     wanted.clear();
@@ -473,6 +520,12 @@ export class TroopNativePresentation {
     // Near units resample every frame, or every other one under reduced detail.
     const nearEvery = detail ? 2 : 1;
     const elapsed = battle?.elapsed ?? 0;
+    this.lastBattle = battle;
+    this.lastElapsed = elapsed;
+    this.lastArtRevision = this.artRevision;
+    this.lastDetail = detail;
+    this.lastReduced = reduced;
+    this.lastUnitCount = total;
     for (const u of battle?.units ?? []) {
       // Booger shares the baked 3D character layer with Sneezy.
       if (u.hero || isPetUnitKind(u.kind) || u.kind === 'booger' || u.ejected) continue;
@@ -693,6 +746,8 @@ export class TroopNativePresentation {
           kind: u.kind,
           scene: state.scene,
           view,
+          unit: u,
+          air,
           state: requested,
           x: 0,
           y: 0,
@@ -701,6 +756,8 @@ export class TroopNativePresentation {
         };
         this.views.set(u.id, owned);
       }
+      owned.unit = u;
+      owned.air = air;
       owned.state = requested;
       if (poses !== last?.poses) owned.sample = { graph, name, frame, scale, mirror, poses };
       owned.view.gpuSaturate = detail > 0;

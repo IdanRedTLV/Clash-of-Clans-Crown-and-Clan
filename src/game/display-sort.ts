@@ -1,4 +1,4 @@
-import Phaser from 'phaser';
+import type Phaser from 'phaser';
 
 type Sortable = Phaser.GameObjects.GameObject & { _depth: number };
 type DisplayList = Phaser.GameObjects.DisplayList & {
@@ -147,20 +147,41 @@ type CameraManager = Phaser.Cameras.Scene2D.CameraManager & {
   ): Phaser.GameObjects.GameObject[];
   fastVisibleChildren?: boolean;
 };
+type FastChild = Phaser.GameObjects.GameObject & {
+  renderFlags: number;
+  cameraFilter: number;
+  displayList?: unknown;
+};
+
 /**
  * Replaces the camera manager's visible-children scan (`Array.filter` with a closure over
- * thousands of objects, every frame) with a plain loop. Same result, in the same order.
+ * thousands of objects, every frame) with an allocation-free inline loop. Same result, in the
+ * same order.
  */
 export function useFastVisibleChildren(scene: Phaser.Scene) {
   const cameras = scene.cameras as CameraManager | undefined;
   if (!cameras || cameras.fastVisibleChildren) return;
   cameras.fastVisibleChildren = true;
+  const displayList = scene.children;
+  const scratch: Phaser.GameObjects.GameObject[] = [];
+  scene.events?.once('shutdown', () => {
+    scratch.length = 0;
+  });
+  scene.events?.once('destroy', () => {
+    scratch.length = 0;
+  });
   cameras.getVisibleChildren = function (children, camera) {
-    const visible: Phaser.GameObjects.GameObject[] = [];
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i];
-      if (child.willRender(camera)) visible.push(child);
+    const camId = camera.id;
+    const len = children.length;
+    let out = 0;
+    for (let i = 0; i < len; i++) {
+      const child = children[i] as FastChild;
+      if (child.renderFlags !== 15) continue;
+      if (child.cameraFilter !== 0 && (child.cameraFilter & camId) !== 0) continue;
+      if (child.displayList !== displayList && !child.willRender(camera)) continue;
+      scratch[out++] = child;
     }
-    return visible;
+    scratch.length = out;
+    return scratch;
   };
 }

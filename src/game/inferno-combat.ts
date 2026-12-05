@@ -27,6 +27,9 @@ export interface InfernoHit extends InfernoPulse {
  * the battle driver must dispatch at 64-ms boundaries. Coordinates are tile units.
  * This adapter uses the game's floating HP arithmetic, not native HP quantization.
  */
+const lockedIdsScratch: number[] = [];
+const lockedUnitsScratch: Unit[] = [];
+
 export function tickInfernoCombat(
   state: InfernoScheduler,
   tower: { x: number; y: number },
@@ -39,6 +42,8 @@ export function tickInfernoCombat(
   damageScale = 1,
   /** Campaign beams keep their own tower scaling but share attacker protection. */
   protection = native,
+  /** Optional O(1) unit lookup by id from the battle index. */
+  lookupUnit?: (id: number) => Unit | undefined,
 ): InfernoHit[] {
   if (!Number.isFinite(at) || at < 0) throw new Error('Invalid Inferno combat time');
   if (!enabled) {
@@ -64,17 +69,22 @@ export function tickInfernoCombat(
   }
   let ids: number[] | undefined;
   let byId: Map<number, Unit> | undefined;
+  let lockedCount = 0;
   if (canReuseLocked) {
-    const lockedIds: number[] = [];
-    const lockedById = new Map<number, Unit>();
+    lockedIdsScratch.length = 0;
+    lockedUnitsScratch.length = 0;
     for (let i = 0; i < slots.length; i++) {
       const tid = slots[i].targetId;
       if (tid === null) continue;
       let found: Unit | undefined;
-      for (let u = 0; u < units.length; u++) {
-        if (units[u].id === tid) {
-          found = units[u];
-          break;
+      if (lookupUnit) {
+        found = lookupUnit(tid);
+      } else {
+        for (let u = 0; u < units.length; u++) {
+          if (units[u].id === tid) {
+            found = units[u];
+            break;
+          }
         }
       }
       if (
@@ -94,17 +104,25 @@ export function tickInfernoCombat(
         canReuseLocked = false;
         break;
       }
-      if (!lockedById.has(tid)) {
-        lockedIds.push(tid);
-        lockedById.set(tid, found);
+      let dup = false;
+      for (let k = 0; k < lockedCount; k++) {
+        if (lockedIdsScratch[k] === tid) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup) {
+        lockedIdsScratch[lockedCount] = tid;
+        lockedUnitsScratch[lockedCount] = found;
+        lockedCount++;
       }
     }
     if (canReuseLocked) {
-      ids = lockedIds;
-      byId = lockedById;
+      lockedIdsScratch.length = lockedCount;
+      ids = lockedIdsScratch;
     }
   }
-  if (!ids || !byId) {
+  if (!ids) {
     const scored: { unit: Unit; dist: number }[] = [];
     for (let i = 0; i < units.length; i++) {
       const unit = units[i];
@@ -153,7 +171,17 @@ export function tickInfernoCombat(
   const hits: InfernoHit[] = [];
   for (let i = 0; i < pulses.length; i++) {
     const pulse = pulses[i];
-    const target = byId.get(pulse.targetId)!;
+    let target: Unit;
+    if (byId) {
+      target = byId.get(pulse.targetId)!;
+    } else {
+      target = lockedUnitsScratch[0];
+      for (let k = 0; k < lockedCount; k++)
+        if (lockedIdsScratch[k] === pulse.targetId) {
+          target = lockedUnitsScratch[k];
+          break;
+        }
+    }
     const unscaled = (pulse.dps * pulse.intervalMs) / 1000;
     let damage = damageScale === 1 ? unscaled : unscaled * damageScale;
     let killed: boolean;

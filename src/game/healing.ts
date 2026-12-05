@@ -23,6 +23,16 @@ const distance = (a: Unit, b: Unit) => distance2D(a.x - b.x, a.y - b.y);
 const distanceSq = (a: Unit, b: Unit) => distanceSquared2D(a.x - b.x, a.y - b.y);
 
 const healersScratch: Unit[] = [];
+const alliesScratch: Unit[] = [];
+const HEALER_GRID_DIM = 40; // 40 * 1.5 = 60 tiles (covers [-4.5, 55.5))
+const HEALER_GRID_OFFSET = 3;
+const HEALER_GRID_CELLS = HEALER_GRID_DIM * HEALER_GRID_DIM;
+const healerGridHead = new Int32Array(HEALER_GRID_CELLS).fill(-1);
+let healerGridNext = new Int32Array(512);
+const healerGridTouched = new Int32Array(HEALER_GRID_CELLS);
+let healerGridTouchedCount = 0;
+const healerGridOverflow: number[] = [];
+let healerClusterSpace = new Int32Array(512);
 
 /** Choose before movement so healers in the same update see the same group. */
 export function prepareHealerTargets(battle: Battle) {
@@ -46,50 +56,84 @@ export function prepareHealerTargets(battle: Battle) {
     healersScratch.length = 0;
     return;
   }
-  const allies: Unit[] = [];
+  alliesScratch.length = 0;
   for (let i = 0; i < len; i++) {
     const u = units[i];
-    if (groundAlly(battle, u)) allies.push(u);
+    if (groundAlly(battle, u)) alliesScratch.push(u);
   }
-  if (!allies.length) {
+  const allyCount = alliesScratch.length;
+  if (!allyCount) {
     if (battle.nativeFriendlyEligibility)
       for (let i = 0; i < healersScratch.length; i++) delete healersScratch[i].healTarget;
     healersScratch.length = 0;
     return;
   }
   // Cluster housing is only read when a healer picks a new target, and only for allies that
-  // would win the pick: compute it lazily per ally from a spatial hash built on first use.
+  // would win the pick: compute it lazily per ally from a flat typed-array spatial hash.
   // Housing space is always an integer, so differently-ordered sums match exactly.
   const CELL = HEALER_RADIUS;
-  let cells: Map<number, Unit[]> | undefined;
-  const clusterSpace = new Map<number, number>();
-  const clusterOf = (target: Unit) => {
-    const known = clusterSpace.get(target.id);
-    if (known !== undefined) return known;
-    if (!cells) {
-      cells = new Map();
-      for (let i = 0; i < allies.length; i++) {
-        const u = allies[i];
-        const key = Math.floor(u.x / CELL) * 4096 + Math.floor(u.y / CELL);
-        const bucket = cells.get(key);
-        if (bucket) bucket.push(u);
-        else cells.set(key, [u]);
+  let gridBuilt = false;
+  if (allyCount > healerClusterSpace.length) {
+    let cap = healerClusterSpace.length;
+    while (cap < allyCount) cap *= 2;
+    healerClusterSpace = new Int32Array(cap);
+  }
+  healerClusterSpace.fill(-1, 0, allyCount);
+  const clusterOf = (allyIndex: number, target: Unit) => {
+    const known = healerClusterSpace[allyIndex];
+    if (known >= 0) return known;
+    if (!gridBuilt) {
+      gridBuilt = true;
+      for (let k = 0; k < healerGridTouchedCount; k++) healerGridHead[healerGridTouched[k]] = -1;
+      healerGridTouchedCount = 0;
+      healerGridOverflow.length = 0;
+      if (allyCount > healerGridNext.length) {
+        let cap = healerGridNext.length;
+        while (cap < allyCount) cap *= 2;
+        healerGridNext = new Int32Array(cap);
       }
-    }
-    const cx = Math.floor(target.x / CELL),
-      cy = Math.floor(target.y / CELL);
-    let space = 0;
-    for (let gx = cx - 1; gx <= cx + 1; gx++)
-      for (let gy = cy - 1; gy <= cy + 1; gy++) {
-        const bucket = cells.get(gx * 4096 + gy);
-        if (!bucket) continue;
-        for (let i = 0; i < bucket.length; i++) {
-          const u = bucket[i];
-          if (distanceSquared2D(u.x - target.x, u.y - target.y) <= HEALER_RADIUS_SQ)
-            space += TROOPS[u.kind].space;
+      for (let i = 0; i < allyCount; i++) {
+        const u = alliesScratch[i];
+        const gx = Math.floor(u.x / CELL) + HEALER_GRID_OFFSET;
+        const gy = Math.floor(u.y / CELL) + HEALER_GRID_OFFSET;
+        if (gx >= 0 && gx < HEALER_GRID_DIM && gy >= 0 && gy < HEALER_GRID_DIM) {
+          const cell = gx * HEALER_GRID_DIM + gy;
+          const head = healerGridHead[cell];
+          if (head === -1) healerGridTouched[healerGridTouchedCount++] = cell;
+          healerGridNext[i] = head;
+          healerGridHead[cell] = i;
+        } else {
+          healerGridOverflow.push(i);
         }
       }
-    clusterSpace.set(target.id, space);
+    }
+    const tx = target.x,
+      ty = target.y;
+    const cx = Math.floor(tx / CELL) + HEALER_GRID_OFFSET,
+      cy = Math.floor(ty / CELL) + HEALER_GRID_OFFSET;
+    const minGx = cx > 0 ? cx - 1 : 0,
+      maxGx = cx + 1 < HEALER_GRID_DIM ? cx + 1 : HEALER_GRID_DIM - 1;
+    const minGy = cy > 0 ? cy - 1 : 0,
+      maxGy = cy + 1 < HEALER_GRID_DIM ? cy + 1 : HEALER_GRID_DIM - 1;
+    let space = 0;
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      const row = gx * HEALER_GRID_DIM;
+      for (let gy = minGy; gy <= maxGy; gy++) {
+        for (let i = healerGridHead[row + gy]; i !== -1; i = healerGridNext[i]) {
+          const u = alliesScratch[i];
+          const dx = u.x - tx,
+            dy = u.y - ty;
+          if (dx * dx + dy * dy <= HEALER_RADIUS_SQ) space += TROOPS[u.kind].space;
+        }
+      }
+    }
+    for (let oi = 0; oi < healerGridOverflow.length; oi++) {
+      const u = alliesScratch[healerGridOverflow[oi]];
+      const dx = u.x - tx,
+        dy = u.y - ty;
+      if (dx * dx + dy * dy <= HEALER_RADIUS_SQ) space += TROOPS[u.kind].space;
+    }
+    healerClusterSpace[allyIndex] = space;
     return space;
   };
   for (let hi = 0; hi < healersScratch.length; hi++) {
@@ -104,21 +148,23 @@ export function prepareHealerTargets(battle: Battle) {
     let pickScore = Infinity;
     const hx = healer.x,
       hy = healer.y;
-    for (let ai = 0; ai < allies.length; ai++) {
-      const target = allies[ai];
+    for (let ai = 0; ai < allyCount; ai++) {
+      const target = alliesScratch[ai];
       const penalty = preferWounded && target.hp >= target.maxHp ? 0.75 : 0;
       const dx = target.x - hx;
       const dy = target.y - hy;
       const maxD = pickScore - penalty;
       if (dx > maxD || dx < -maxD || dy > maxD || dy < -maxD) continue;
       const score = distance2D(dx, dy) + penalty;
-      if (!(
-        pick === undefined ||
-        score < pickScore ||
-        (score === pickScore && target.id < pick.id)
-      ))
+      if (
+        !(
+          pick === undefined ||
+          score < pickScore ||
+          (score === pickScore && target.id < pick.id)
+        )
+      )
         continue;
-      if (!target.hero && clusterOf(target) <= 2) continue;
+      if (!target.hero && clusterOf(ai, target) <= 2) continue;
       pick = target;
       pickScore = score;
     }
@@ -127,6 +173,7 @@ export function prepareHealerTargets(battle: Battle) {
     healer.path = [];
   }
   healersScratch.length = 0;
+  alliesScratch.length = 0;
 }
 
 export function stepHealer(

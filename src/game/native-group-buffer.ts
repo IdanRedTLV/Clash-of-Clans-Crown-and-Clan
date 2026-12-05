@@ -190,7 +190,22 @@ export function groupBufferPool(scene: Phaser.Scene) {
   return pool;
 }
 
+const flushHooks = new Map<Phaser.Scene, Set<() => void>>();
+export function registerGroupFlushHook(scene: Phaser.Scene, hook: () => void) {
+  let hooks = flushHooks.get(scene);
+  if (!hooks) flushHooks.set(scene, (hooks = new Set()));
+  hooks.add(hook);
+}
+export function unregisterGroupFlushHook(scene: Phaser.Scene, hook: () => void) {
+  const hooks = flushHooks.get(scene);
+  if (!hooks) return;
+  hooks.delete(hook);
+  if (!hooks.size) flushHooks.delete(scene);
+}
+
 /** Destroys a scene's idle pooled group buffers immediately (tests, low-memory hooks). */
 export function flushGroupBuffers(scene: Phaser.Scene) {
+  const hooks = flushHooks.get(scene);
+  if (hooks) for (const hook of hooks) hook();
   pools.get(scene)?.flush();
 }

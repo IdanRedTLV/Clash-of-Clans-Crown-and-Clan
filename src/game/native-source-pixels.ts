@@ -1,5 +1,6 @@
 /** Read tint inputs without a 2D canvas's premultiplied-alpha round trip. */
 let sourceContext: WebGLRenderingContext | null = null;
+let sourceMaxTextureSize = 0;
 export const NATIVE_SOURCE_PAGE_LIMIT = 4 << 20;
 
 export function readNativeSourcePixels(image: HTMLImageElement): ImageData | undefined {
@@ -19,10 +20,13 @@ export function readNativeSourcePixels(image: HTMLImageElement): ImageData | und
         stencil: false,
         premultipliedAlpha: false,
       });
+      sourceMaxTextureSize = sourceContext
+        ? (sourceContext.getParameter(sourceContext.MAX_TEXTURE_SIZE) as number)
+        : 0;
     }
     gl = sourceContext;
     if (!gl) return undefined;
-    const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const limit = sourceMaxTextureSize;
     if (image.width > limit || image.height > limit) return undefined;
     texture = gl.createTexture();
     framebuffer = gl.createFramebuffer();

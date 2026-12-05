@@ -197,6 +197,7 @@ import { SWEEPER_ART } from './air-control-art';
 import { preloadSweepers, SweeperPresentation } from './air-sweeper-scene';
 import { loadSweeperArt, sweeperArtLoaded, sweeperBounds } from './air-sweeper-poses';
 import { SWEEPER, sweeperAngle } from './air-control-stats';
+import { configureQuadRendering } from './quad-renderer';
 import { CAMERA_KEYS, type SpellKind, type TroopKind } from './data';
 import { campTexture, campArt } from './camp-art';
 import { MAP_SIZE, FULL_MAP_SIZE, battleMapSize, BUILD_MIN, BUILD_MAX } from './grid';
@@ -238,7 +239,7 @@ import {
 } from './data';
 import { GameModel, formatTime, makeBuilding, type Battle, type Building, type FX } from './model';
 import { cueAudible, registerCachedSample, type SampleCue } from './sample-audio';
-import { ShapeAtlas, ShapePool, applyShape, type BakedShape } from './shape-atlas';
+import { BarBatcher, ShapeAtlas, ShapePool, applyShape, type BakedShape } from './shape-atlas';
 import { RenderInterpolation } from './render-interpolation';
 import { AudioManager } from './audio';
 import { ResourceFlights } from '../ui/resource-flight';
@@ -248,7 +249,6 @@ import { unitPose } from './unit-pose';
 import { troopArt } from './troop-art';
 import { KING_ART, KING_DIRECTIONS, kingAtlas, kingTexture, kingPose } from './king-art';
 import { campPlan, campPose, type CampActor } from './camp-presentation';
-import { configureQuadRendering } from './quad-renderer';
 import { holdFilterContexts } from './native-group-color';
 import { useFastDepthSort, useFastVisibleChildren } from './display-sort';
 import { setMaxDensity } from './display';
@@ -703,8 +703,11 @@ export class VillageScene extends Phaser.Scene {
   private groundMarks!: Phaser.GameObjects.Graphics;
   private overlay!: Phaser.GameObjects.Graphics;
   private detail!: Phaser.GameObjects.Graphics;
+  private detailBars?: BarBatcher;
   private defenderMarkers!: Phaser.GameObjects.Graphics;
+  private defenderBarBatch?: BarBatcher;
   private unitBars!: Phaser.GameObjects.Graphics;
+  private unitBarBatch?: BarBatcher;
   private ghost?: Phaser.GameObjects.Image;
   wallGhosts = new Map<number, Phaser.GameObjects.Image>();
   private wallGhostLinks?: Phaser.GameObjects.Graphics;
@@ -1210,14 +1213,21 @@ export class VillageScene extends Phaser.Scene {
     this.groundMarks = this.add.graphics().setDepth(-850);
     this.campShadows = this.add.graphics().setDepth(-840);
     this.detail = this.add.graphics().setDepth(5000);
+    this.detailBars = new BarBatcher(this, 5000.01);
     // Attacker bars share the defender bar layer so flyers (7500 band) never cover them.
     this.defenderMarkers = this.add.graphics().setDepth(7600);
+    this.defenderBarBatch = new BarBatcher(this, 7600.01);
     this.unitBars = this.add.graphics().setDepth(7600);
+    this.unitBarBatch = new BarBatcher(this, 7600.02);
     // Selection, footprint and grid overlays sit above home flying camp units (6500).
     this.overlay = this.add.graphics().setDepth(6600);
     this.shapes = new ShapeAtlas(this, 'scene-shapes');
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.shapes.destroy();
+      this.detailBars?.destroy();
+      this.defenderBarBatch?.destroy();
+      this.unitBarBatch?.destroy();
+      this.detailBars = this.defenderBarBatch = this.unitBarBatch = undefined;
       this.floatingTextAtlas?.destroy();
       this.floatingTextAtlas = undefined;
       this.floatingTextScratch.clear();
@@ -3651,7 +3661,9 @@ export class VillageScene extends Phaser.Scene {
           display.depth >= 7000 &&
           !troops.has(display) &&
           object !== this.defenderMarkers &&
-          object !== this.unitBars
+          object !== this.unitBars &&
+          object !== this.defenderBarBatch?.mesh &&
+          object !== this.unitBarBatch?.mesh
         ) {
           this.tweens.killTweensOf(display);
           display.destroy();
@@ -4706,13 +4718,15 @@ export class VillageScene extends Phaser.Scene {
         const shape = this.wallLinkShape(q.x > p.x ? 1 : -1, b.level, next.level);
         // Every link between tiles with the same x + y shares one exact depth, just behind the
         // nearer of its two walls, so links sort correctly against units and buildings in the
-        // neighbouring rows. One container per such row keeps the row's quads in one batch.
-        const row = this.wallLinkRow(b.x + b.y, (p.y + q.y) / 2 - 0.5);
+        // neighbouring rows. Placing links directly on the display list (not in Containers)
+        // lets them batch with surrounding walls and sprites without per-row batch flushes.
+        const depth = (p.y + q.y) / 2 - 0.5;
         let image = existing?.image;
-        if (!image?.scene || image.parentContainer !== row) {
+        if (!image?.scene) {
           image?.destroy();
-          image = new Phaser.GameObjects.Image(this, p.x, p.y, shape.key, shape.frame);
-          row.add(image);
+          image = this.add.image(p.x, p.y, shape.key, shape.frame).setDepth(depth);
+        } else if (image.depth !== depth) {
+          image.setDepth(depth);
         }
         applyShape(image, shape).setPosition(p.x, p.y);
         this.wallLinks.set(key, {
@@ -4736,25 +4750,9 @@ export class VillageScene extends Phaser.Scene {
         this.wallLinks.delete(key);
       }
     }
-    for (const [row, container] of this.wallLinkRows)
-      if (!container.length) {
-        container.destroy();
-        this.wallLinkRows.delete(row);
-      }
-  }
-  /** Wall link rows by x + y of their nearer wall. */
-  private wallLinkRows = new Map<number, Phaser.GameObjects.Container>();
-  private wallLinkRow(row: number, depth: number) {
-    let container = this.wallLinkRows.get(row);
-    if (!container?.scene) {
-      container = this.add.container(0, 0).setDepth(depth);
-      this.wallLinkRows.set(row, container);
-    }
-    return container;
   }
   private clearWallLinks() {
-    for (const container of this.wallLinkRows.values()) container.destroy();
-    this.wallLinkRows.clear();
+    for (const link of this.wallLinks.values()) link.image?.destroy();
     this.wallLinks.clear();
   }
   /**
@@ -5102,8 +5100,9 @@ export class VillageScene extends Phaser.Scene {
     else this.drawWorld();
     const troopArt = this.troopNativePresentation.artRevision;
     if (!unchanged || !live || this.interpolation.moved || this.troopArtSeen !== troopArt) {
+      const interpolatedOnly = unchanged && live && this.troopArtSeen === troopArt;
       this.troopArtSeen = troopArt;
-      this.drawUnits();
+      this.drawUnits(interpolatedOnly);
     }
   }
   /**
@@ -6216,6 +6215,7 @@ export class VillageScene extends Phaser.Scene {
   /** Health and upgrade bars, skeleton coffins, and frozen or rooted footprints. */
   private drawBuildingDetail(battle: GameModel['battle'], reduced: boolean) {
     this.detail.clear();
+    this.detailBars?.clear();
     // The source particles start before the first pulse and outlive the open route.
     const jumpPassages =
       battle?.nativeRoster && !battle.finished && battle.nativeSpellArt?.includes('Jump')
@@ -6414,11 +6414,12 @@ export class VillageScene extends Phaser.Scene {
     dots.end();
   }
   /** Units, their shadows, markers and bars; defenders; native troop and hero models. */
-  private drawUnits() {
+  private drawUnits(interpolatedOnly = false) {
     const battle = this.model.battle;
     const reduced = this.model.reducedMotion;
     this.unitMarks.begin();
     this.unitBars.clear();
+    this.unitBarBatch?.clear();
     this.fallbackMarks.length = 0;
     if (battle) this.drawBattleUnits(battle, reduced);
     this.troopNativePresentation.render(
@@ -6431,6 +6432,7 @@ export class VillageScene extends Phaser.Scene {
       this.projectInto,
       this.detailLevel,
       this.model.replay?.paused,
+      interpolatedOnly,
     );
     this.drawDefenders();
     this.heroNativePresentation.render(
@@ -6529,6 +6531,7 @@ export class VillageScene extends Phaser.Scene {
         this.unitSprites.set(u.id, im);
         im.setPosition(p.x, p.y - (flying ? AIR_LIFT : 0));
       }
+      const hasNativeView = !u.hero && u.hp > 0 && this.troopNativePresentation.hasView(u.id);
       // Viewport cull: skip off-screen units entirely (mesh layer culls itself).
       // Cull against sprite extents, not the feet: flyers ride AIR_LIFT above
       // their position, and tall sprites otherwise pop at the bottom edge.
@@ -6542,9 +6545,9 @@ export class VillageScene extends Phaser.Scene {
           if (im.visible) im.setVisible(false);
           continue;
         }
-        // A culled sprite stays hidden until restored: the mesh layer hides it
-        // again below whenever it draws a mesh, so this cannot over-show.
-        if (!im.visible) im.setVisible(true);
+        // Keep a unit backed by a live native view hidden so we don't toggle
+        // visibility true -> false on every frame for every living troop.
+        if (!hasNativeView && !im.visible) im.setVisible(true);
       }
       const statusTime = u.hp <= 0 ? (u.defeatedAt ?? battle.elapsed) : battle.elapsed;
       // Local visual half-scale; health, collision space and projectile speed are unchanged.
@@ -6558,7 +6561,8 @@ export class VillageScene extends Phaser.Scene {
       // A native view stands in for this unit and hides its sprite every frame: only the
       // shadow, the health bar (which the sprite pass owns) and the sprite's status tint
       // (read as the unit's status by tools and specs) are kept up while it lasts.
-      if (!u.hero && u.hp > 0 && this.troopNativePresentation.hasView(u.id)) {
+      if (hasNativeView) {
+        if (im.visible) im.setVisible(false);
         const status = unitStatusTint(u, battle);
         const tint = status?.color ?? 0xffffff;
         if (im.tintTopLeft !== tint || im.tintTopRight !== tint) {
@@ -6779,6 +6783,7 @@ export class VillageScene extends Phaser.Scene {
   }
   private drawDefenders() {
     const markers = this.defenderMarkers.clear();
+    this.defenderBarBatch?.clear();
     const dots = this.defenderDots;
     dots.begin();
     const battle = this.model.battle,
@@ -7074,6 +7079,15 @@ export class VillageScene extends Phaser.Scene {
     label.destroy();
   }
   bar(x: number, y: number, w: number, p: number, color: number, graphics = this.detail) {
+    const batch =
+      graphics === this.detail
+        ? this.detailBars
+        : graphics === this.unitBars
+          ? this.unitBarBatch
+          : graphics === this.defenderMarkers
+            ? this.defenderBarBatch
+            : undefined;
+    if (batch?.add(x, y, w, p, color)) return;
     // Plain rects: rounded rects expand to arcs + earcut triangulation every frame.
     const fw = Math.max(0, w * Math.max(0, Math.min(1, p)));
     // Soft Clash drop shadow + dark bevel rim.

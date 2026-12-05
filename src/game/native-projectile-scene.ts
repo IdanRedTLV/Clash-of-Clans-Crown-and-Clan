@@ -94,6 +94,7 @@ export class NativeProjectilePresentation {
   private views = new Map<string, { prefix: string; view: NativeSceneView }>();
   private history = new Map<string, Snapshot>();
   private covered = new Set<string>();
+  private shown = new Set<string>();
   constructor(
     private scene: Phaser.Scene,
     effects: NativeArtPacks<NativeArtPack>,
@@ -287,6 +288,125 @@ export class NativeProjectilePresentation {
         );
     }
   }
+  private ingestShot(
+    p: CombatProjectile,
+    battle: Battle,
+    elapsed: number,
+    detail: number,
+    iso: (x: number, y: number) => Point,
+    airLift: number,
+    covered: Set<string>,
+  ) {
+    if (p.weapon === 'healing') {
+      if (
+        detail < 2 &&
+        (detail === 0 || (hashId(p.id) & 1) === 0) &&
+        unitIndex(battle).get(p.sourceId)?.kind === 'healer' &&
+        this.drawHealerFlight(p, elapsed, iso, airLift)
+      )
+        covered.add(p.id);
+      return;
+    }
+    if (p.weapon === 'rocket') {
+      // The existing rocket homes on its recorded target. Rebuild the cached
+      // flight points when the simulation advances that target.
+      const known = this.history.get(p.id);
+      if (known && known.x === p.x && known.y === p.y && known.impact === p.impact) return;
+      const tower = buildingIndex(battle).get(p.sourceId);
+      if (tower?.kind !== 'airdefense') return;
+      const name = airDefenseProjectileName(tower.level);
+      const packPath = nativeProjectilePack(name);
+      if (packPath)
+        this.history.set(p.id, {
+          id: p.id,
+          name,
+          packPath,
+          sourceId: p.sourceId,
+          bounce: 0,
+          fromX: p.fromX,
+          fromY: p.fromY,
+          x: p.x,
+          y: p.y,
+          launched: p.launched,
+          motionAt: p.motionAt,
+          impact: p.impact,
+          toAir: p.toAir,
+        });
+      return;
+    }
+    if (p.weapon !== 'native' || !p.native) return;
+    const known = this.history.get(p.id);
+    // Recorded shots are immutable; keep the snapshot and its cached flight points.
+    if (
+      known &&
+      known.launched === p.launched &&
+      known.motionAt === p.motionAt &&
+      known.impact === p.impact &&
+      known.spikyContinues === p.native.spikyBall?.continues &&
+      known.shieldContinues === p.native.seekingShield?.continues &&
+      known.nativeAim === p.nativeAim &&
+      known.x === p.x &&
+      known.y === p.y
+    )
+      return;
+    const packPath = nativeProjectilePack(p.native.name);
+    if (!packPath) return;
+    const captured = snapshot(p, packPath, !!battle.nativeBowlerImpactArt);
+    if (p.native.seekingShield) {
+      const cast = battle.nativeSeekingShieldCasts?.find(
+        (cast) => cast.id === p.native!.seekingShield!.castId,
+      );
+      if (cast) captured.animationAt = cast.launchAt;
+    }
+    this.history.set(p.id, captured);
+  }
+  private ingestPiercingShot(
+    shot: {
+      id: string;
+      projectile: string;
+      sourceId: number;
+      fromX: number;
+      fromY: number;
+      dirX: number;
+      dirY: number;
+      length: number;
+      speed: number;
+      launched: number;
+      logLauncher?: unknown;
+    },
+    battle: Battle,
+    elapsed: number,
+  ) {
+    const end = shot.launched + shot.length / shot.speed;
+    const seen = this.history.get(shot.id);
+    if (
+      elapsed > end + AFTERLIFE ||
+      (seen && (!('logLauncher' in shot) || seen.piercing?.length === shot.length))
+    )
+      return;
+    const packPath = nativeProjectilePack(shot.projectile);
+    if (!packPath) return;
+    this.history.set(shot.id, {
+      id: shot.id,
+      name: shot.projectile,
+      packPath,
+      sourceId: shot.sourceId,
+      bounce: 0,
+      ...(shot.projectile === 'QueenPierceProjectile' && battle.nativeGiantArrow
+        ? { giantArrow: true as const }
+        : {}),
+      ...(shot.projectile === 'vfx_projectile_DarkOrb' && battle.nativeDarkOrb
+        ? { darkOrb: true as const, fromAir: true }
+        : {}),
+      fromX: shot.fromX,
+      fromY: shot.fromY,
+      x: shot.fromX + shot.dirX * shot.length,
+      y: shot.fromY + shot.dirY * shot.length,
+      launched: shot.launched,
+      impact: end,
+      piercing: { dirX: shot.dirX, dirY: shot.dirY, length: shot.length, speed: shot.speed },
+    });
+  }
   render(
     battle: Battle | null,
     reduced: boolean,
@@ -296,13 +416,14 @@ export class NativeProjectilePresentation {
     detail = 0,
     attachment?: (id: number, name: string) => Point | undefined,
   ) {
-    const covered = new Set<string>();
-    const shown = new Set<string>();
+    const covered = this.covered;
+    const shown = this.shown;
+    covered.clear();
+    shown.clear();
     this.layer.begin();
     const elapsed = battle && presentationLive(battle) ? presentationTime(battle) : Infinity;
     if (!battle || !Number.isFinite(elapsed) || reduced) {
       this.history.clear();
-      this.covered = covered;
       for (const [key, { view }] of this.views) {
         view.retire();
         this.views.delete(key);
@@ -345,122 +466,76 @@ export class NativeProjectilePresentation {
       this.layer.duration(name, Infinity),
     ))
       this.layer.play(event, elapsed, reduced);
-    for (const p of [
-      ...(battle.nativeSeekingShieldCasts ?? [])
-        .flatMap((cast) => cast.shots)
-        .filter((shot) => elapsed <= shot.impact + AFTERLIFE),
-      ...(battle.nativeSpikyBallCasts ?? [])
-        .flatMap((cast) => cast.shots)
-        .filter((shot) => elapsed <= shot.impact + AFTERLIFE),
-      ...(battle.nativeFrostFlakeCasts ?? [])
-        .flatMap((cast) => cast.shots)
-        .filter((shot) => elapsed <= shot.impact + AFTERLIFE),
-      ...(battle.nativeFireballs ?? []).filter((shot) => elapsed <= shot.impact + AFTERLIFE),
-      ...(battle.nativeMeteorFlights ?? []).filter((shot) => elapsed <= shot.impact + AFTERLIFE),
-      ...(battle.nativeBowlerFlights ?? []).filter((shot) => elapsed <= shot.impact + AFTERLIFE),
-      ...(battle.nativeWitchFlights ?? []).filter((shot) => elapsed <= shot.impact + AFTERLIFE),
-      ...(battle.nativeSuperHogFlights ?? []).filter((shot) => elapsed <= shot.impact + AFTERLIFE),
-      ...(battle.projectiles ?? []),
-    ]) {
-      if (p.weapon === 'healing') {
-        if (
-          detail < 2 &&
-          (detail === 0 || (hashId(p.id) & 1) === 0) &&
-          unitIndex(battle).get(p.sourceId)?.kind === 'healer' &&
-          this.drawHealerFlight(p, elapsed, iso, airLift)
-        )
-          covered.add(p.id);
-        continue;
+    const cutoff = elapsed - AFTERLIFE;
+    const shieldCasts = battle.nativeSeekingShieldCasts;
+    if (shieldCasts)
+      for (let i = 0; i < shieldCasts.length; i++) {
+        const shots = shieldCasts[i].shots;
+        for (let j = 0; j < shots.length; j++)
+          if (shots[j].impact >= cutoff)
+            this.ingestShot(shots[j], battle, elapsed, detail, iso, airLift, covered);
       }
-      if (p.weapon === 'rocket') {
-        // The existing rocket homes on its recorded target. Rebuild the cached
-        // flight points when the simulation advances that target.
-        const known = this.history.get(p.id);
-        if (known && known.x === p.x && known.y === p.y && known.impact === p.impact) continue;
-        const tower = buildingIndex(battle).get(p.sourceId);
-        if (tower?.kind !== 'airdefense') continue;
-        const name = airDefenseProjectileName(tower.level);
-        const packPath = nativeProjectilePack(name);
-        if (packPath)
-          this.history.set(p.id, {
-            id: p.id,
-            name,
-            packPath,
-            sourceId: p.sourceId,
-            bounce: 0,
-            fromX: p.fromX,
-            fromY: p.fromY,
-            x: p.x,
-            y: p.y,
-            launched: p.launched,
-            motionAt: p.motionAt,
-            impact: p.impact,
-            toAir: p.toAir,
-          });
-        continue;
+    const spikyCasts = battle.nativeSpikyBallCasts;
+    if (spikyCasts)
+      for (let i = 0; i < spikyCasts.length; i++) {
+        const shots = spikyCasts[i].shots;
+        for (let j = 0; j < shots.length; j++)
+          if (shots[j].impact >= cutoff)
+            this.ingestShot(shots[j], battle, elapsed, detail, iso, airLift, covered);
       }
-      if (p.weapon !== 'native' || !p.native) continue;
-      const known = this.history.get(p.id);
-      // Recorded shots are immutable; keep the snapshot and its cached flight points.
-      if (
-        known &&
-        known.launched === p.launched &&
-        known.motionAt === p.motionAt &&
-        known.impact === p.impact &&
-        known.spikyContinues === p.native.spikyBall?.continues &&
-        known.shieldContinues === p.native.seekingShield?.continues &&
-        known.nativeAim === p.nativeAim &&
-        known.x === p.x &&
-        known.y === p.y
-      )
-        continue;
-      const packPath = nativeProjectilePack(p.native.name);
-      if (!packPath) continue;
-      const captured = snapshot(p, packPath, !!battle.nativeBowlerImpactArt);
-      if (p.native.seekingShield) {
-        const cast = battle.nativeSeekingShieldCasts?.find(
-          (cast) => cast.id === p.native!.seekingShield!.castId,
-        );
-        if (cast) captured.animationAt = cast.launchAt;
+    const frostCasts = battle.nativeFrostFlakeCasts;
+    if (frostCasts)
+      for (let i = 0; i < frostCasts.length; i++) {
+        const shots = frostCasts[i].shots;
+        for (let j = 0; j < shots.length; j++)
+          if (shots[j].impact >= cutoff)
+            this.ingestShot(shots[j], battle, elapsed, detail, iso, airLift, covered);
       }
-      this.history.set(p.id, captured);
-    }
-    for (const shot of [
-      ...(battle.nativeArcherShots ?? []),
-      ...(battle.nativeGiantArrows ?? []),
-      ...(battle.nativeDarkOrbs ?? []),
-      ...(battle.nativeRollingLogs ?? []),
-    ]) {
-      const end = shot.launched + shot.length / shot.speed;
-      const seen = this.history.get(shot.id);
-      if (
-        elapsed > end + AFTERLIFE ||
-        (seen && (!('logLauncher' in shot) || seen.piercing?.length === shot.length))
-      )
-        continue;
-      const packPath = nativeProjectilePack(shot.projectile);
-      if (!packPath) continue;
-      this.history.set(shot.id, {
-        id: shot.id,
-        name: shot.projectile,
-        packPath,
-        sourceId: shot.sourceId,
-        bounce: 0,
-        ...(shot.projectile === 'QueenPierceProjectile' && battle.nativeGiantArrow
-          ? { giantArrow: true as const }
-          : {}),
-        ...(shot.projectile === 'vfx_projectile_DarkOrb' && battle.nativeDarkOrb
-          ? { darkOrb: true as const, fromAir: true }
-          : {}),
-        fromX: shot.fromX,
-        fromY: shot.fromY,
-        x: shot.fromX + shot.dirX * shot.length,
-        y: shot.fromY + shot.dirY * shot.length,
-        launched: shot.launched,
-        impact: end,
-        piercing: { dirX: shot.dirX, dirY: shot.dirY, length: shot.length, speed: shot.speed },
-      });
-    }
+    const fireballs = battle.nativeFireballs;
+    if (fireballs)
+      for (let i = 0; i < fireballs.length; i++)
+        if (fireballs[i].impact >= cutoff)
+          this.ingestShot(fireballs[i], battle, elapsed, detail, iso, airLift, covered);
+    const meteors = battle.nativeMeteorFlights;
+    if (meteors)
+      for (let i = 0; i < meteors.length; i++)
+        if (meteors[i].impact >= cutoff)
+          this.ingestShot(meteors[i], battle, elapsed, detail, iso, airLift, covered);
+    const bowlers = battle.nativeBowlerFlights;
+    if (bowlers)
+      for (let i = 0; i < bowlers.length; i++)
+        if (bowlers[i].impact >= cutoff)
+          this.ingestShot(bowlers[i], battle, elapsed, detail, iso, airLift, covered);
+    const witches = battle.nativeWitchFlights;
+    if (witches)
+      for (let i = 0; i < witches.length; i++)
+        if (witches[i].impact >= cutoff)
+          this.ingestShot(witches[i], battle, elapsed, detail, iso, airLift, covered);
+    const hogs = battle.nativeSuperHogFlights;
+    if (hogs)
+      for (let i = 0; i < hogs.length; i++)
+        if (hogs[i].impact >= cutoff)
+          this.ingestShot(hogs[i], battle, elapsed, detail, iso, airLift, covered);
+    const projectiles = battle.projectiles;
+    if (projectiles)
+      for (let i = 0; i < projectiles.length; i++)
+        this.ingestShot(projectiles[i], battle, elapsed, detail, iso, airLift, covered);
+    const archerShots = battle.nativeArcherShots;
+    if (archerShots)
+      for (let i = 0; i < archerShots.length; i++)
+        this.ingestPiercingShot(archerShots[i], battle, elapsed);
+    const giantArrows = battle.nativeGiantArrows;
+    if (giantArrows)
+      for (let i = 0; i < giantArrows.length; i++)
+        this.ingestPiercingShot(giantArrows[i], battle, elapsed);
+    const darkOrbs = battle.nativeDarkOrbs;
+    if (darkOrbs)
+      for (let i = 0; i < darkOrbs.length; i++)
+        this.ingestPiercingShot(darkOrbs[i], battle, elapsed);
+    const rollingLogs = battle.nativeRollingLogs;
+    if (rollingLogs)
+      for (let i = 0; i < rollingLogs.length; i++)
+        this.ingestPiercingShot(rollingLogs[i], battle, elapsed);
     for (const shot of battle.nativePiercing ?? []) {
       const seen = this.history.get(`pierce:${shot.id}`);
       if (seen?.launched === shot.launched && seen.piercing?.length === shot.length) continue;

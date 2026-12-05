@@ -6,8 +6,11 @@ import { PART_DEPTH_STEP } from './unit-depth';
 import {
   groupBufferAreaLimit,
   groupBufferPool,
+  registerGroupFlushHook,
+  unregisterGroupFlushHook,
   type NativeGroupBuffer,
 } from './native-group-buffer';
+import { runtimeBudget } from './runtime-budget';
 import {
   configureNativeQuadColor,
   NATIVE_ADDITIVE_TINT_MODE,
@@ -183,12 +186,17 @@ interface PreparedPoses {
   hasGroup: boolean;
 }
 const preparedCache = new WeakMap<readonly NativeScenePose[], PreparedPoses>();
+const preparedDirectMultiplyCache = new WeakMap<readonly NativeScenePose[], PreparedPoses>();
 const transientPrep: PreparedPoses = { poses: [], hasGroup: false };
-function prepareTransient(poses: readonly NativeScenePose[], allocate: boolean): PreparedPoses {
+function prepareTransient(
+  poses: readonly NativeScenePose[],
+  allocate: boolean,
+  directMultiply: boolean,
+): PreparedPoses {
   let needsWork = false;
   for (let i = 0; i < poses.length; i++) {
     const p = poses[i];
-    if ('group' in p || p.blend === 3) {
+    if ('group' in p || (!directMultiply && p.blend === 3)) {
       needsWork = true;
       break;
     }
@@ -199,7 +207,8 @@ function prepareTransient(poses: readonly NativeScenePose[], allocate: boolean):
     transientPrep.hasGroup = false;
     return transientPrep;
   }
-  const out = isolateMultiplyLeaves(flattenSingleLeafGroups(poses));
+  const flattened = flattenSingleLeafGroups(poses, directMultiply);
+  const out = directMultiply ? flattened : isolateMultiplyLeaves(flattened);
   let hasGroup = false;
   for (let i = 0; i < out.length; i++) {
     if ('group' in out[i]) {
@@ -212,13 +221,14 @@ function prepareTransient(poses: readonly NativeScenePose[], allocate: boolean):
   transientPrep.hasGroup = hasGroup;
   return transientPrep;
 }
-function prepared(poses: readonly NativeScenePose[]): PreparedPoses {
-  if (!isSharedPoses(poses)) return prepareTransient(poses, false);
-  const cached = preparedCache.get(poses);
+function prepared(poses: readonly NativeScenePose[], directMultiply = false): PreparedPoses {
+  if (!isSharedPoses(poses)) return prepareTransient(poses, false, directMultiply);
+  const cache = directMultiply ? preparedDirectMultiplyCache : preparedCache;
+  const cached = cache.get(poses);
   if (cached) return cached;
-  const result = prepareTransient(poses, true);
+  const result = prepareTransient(poses, true, directMultiply);
   if (result.poses !== poses) markSharedPoses(result.poses);
-  preparedCache.set(poses, result);
+  cache.set(poses, result);
   return result;
 }
 /** Direct multiply leaves also need isolation before the two destination passes. */
@@ -247,16 +257,19 @@ function isolateMultiplyLeaves(poses: readonly NativeScenePose[]): readonly Nati
  * on a cleared buffer unchanged (normal, screen and additive all reduce to the source there), so
  * compositing that buffer equals drawing the leaf with the group's blend and folded alpha. Group
  * multiply is folded only when it has no color (the group color would clamp after the leaf's).
+ * On an opaque backbuffer (`directMultiply`), a colorless single-leaf multiply group also draws
+ * directly with single-pass multiply blend (pass two multiplies by `1 - Ad = 0`).
  */
 export function flattenSingleLeafGroups(
   poses: readonly NativeScenePose[],
+  directMultiply = false,
 ): readonly NativeScenePose[] {
   let result: NativeScenePose[] | undefined;
   for (let i = 0; i < poses.length; i++) {
     const pose = poses[i];
     if (
       !('group' in pose) ||
-      pose.blend === 3 ||
+      (pose.blend === 3 && !directMultiply) ||
       pose.group.length !== 1 ||
       'group' in pose.group[0] ||
       pose.group[0].blend === 3 ||
@@ -287,15 +300,261 @@ export function flattenSingleLeafGroups(
 const SHRINK_FRAMES = 120;
 /** Renders a vanished group stays parked (hidden, buffer and meshes kept) before release. */
 const PARK_FRAMES = 30;
+/** Idle shared group textures stay warm across animation loops before returning to the pool. */
+const SHARED_GROUP_IDLE_MS = 5000;
+const SHARED_IMAGE_SPARE_LIMIT = 256;
+
+interface SharedGroupTexture {
+  pose: NativeGroupPose;
+  prefix: string;
+  bucketKey: string;
+  d: number;
+  gpuSaturate: boolean;
+  flattenDisjoint: boolean;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  buffer: NativeGroupBuffer;
+  bytes: number;
+  refs: number;
+  lastUsed: number;
+  evicted: boolean;
+}
+
+/**
+ * Scene-wide flyweight cache of offscreen blend-group textures keyed by immutable shared
+ * `NativeGroupPose` identity. Troops cycling through the same animation frames share one baked
+ * GPU buffer across instances and across loop cycles, avoiding redundant FBO paints, nested
+ * `NativeSceneView` allocations, and duplicate texture slots in the sprite batch.
+ */
+class SharedGroupCache {
+  private buckets = new Map<string, WeakMap<NativeGroupPose, SharedGroupTexture>>();
+  private entries = new Set<SharedGroupTexture>();
+  private scratches = new Map<string, NativeSceneView>();
+  private spareImages: Phaser.GameObjects.Image[] = [];
+  private bytes = 0;
+  private sweepAt = 0;
+  private readonly flushHook = () => this.flushIdle();
+  private readonly restoreHook = () => this.repaintLive();
+  constructor(private scene: Phaser.Scene) {
+    scene.events.on(Phaser.Scenes.Events.POST_UPDATE, this.sweep, this);
+    scene.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
+    scene.events.once(Phaser.Scenes.Events.DESTROY, this.destroy, this);
+    registerGroupFlushHook(scene, this.flushHook);
+    const renderer = scene.game.renderer as Renderer;
+    renderer.on(Phaser.Renderer.Events.RESTORE_WEBGL, this.restoreHook);
+  }
+  private now() {
+    return this.scene.game.loop.time;
+  }
+  private budget() {
+    return Math.min(runtimeBudget.freeGroupBytes, 24 << 20);
+  }
+  private paintShared(entry: SharedGroupTexture) {
+    let scratch = this.scratches.get(entry.prefix);
+    if (!scratch) {
+      scratch = new NativeSceneView(this.scene, entry.prefix, true);
+      scratch.gpuGroupColor = true;
+      scratch.mergeLeaves = true;
+      scratch.bakeBudget = true;
+      this.scratches.set(entry.prefix, scratch);
+    }
+    scratch.flattenDisjoint = entry.flattenDisjoint;
+    scratch.gpuSaturate = entry.gpuSaturate;
+    scratch.render(
+      transformed(entry.pose.group, [entry.d, 0, -entry.left, 0, entry.d, -entry.top]),
+      0,
+      0,
+      0,
+      1,
+      1,
+    );
+    nativeSceneStats.paints++;
+    entry.buffer.image.clear().draw(scratch.objects).render();
+  }
+  acquire(
+    pose: NativeGroupPose,
+    prefix: string,
+    density: number,
+    gpuSaturate: boolean,
+    flattenDisjoint: boolean,
+    maxTextureSize: number,
+  ): SharedGroupTexture | undefined {
+    const bucketKey = `${prefix}|${density}|${gpuSaturate ? 1 : 0}|${flattenDisjoint ? 1 : 0}`;
+    let bucket = this.buckets.get(bucketKey);
+    const existing = bucket?.get(pose);
+    if (existing && !existing.evicted) {
+      existing.lastUsed = this.now();
+      return existing;
+    }
+    const bounds = scratchBounds;
+    bounds[0] = bounds[1] = Infinity;
+    bounds[2] = bounds[3] = -Infinity;
+    includeBounds(pose.group, bounds);
+    if (bounds[0] === Infinity) return undefined;
+    const limit = maxTextureSize - 8;
+    const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1], 1e-6);
+    const d = Math.min(density, limit / span);
+    const left = Math.floor(bounds[0] * d) - 1,
+      top = Math.floor(bounds[1] * d) - 1;
+    const width = Math.ceil(bounds[2] * d) - left + 1,
+      height = Math.ceil(bounds[3] * d) - top + 1;
+    const buffer = groupBufferPool(this.scene).acquire(width, height, false);
+    const entry: SharedGroupTexture = {
+      pose,
+      prefix,
+      bucketKey,
+      d,
+      gpuSaturate,
+      flattenDisjoint,
+      left,
+      top,
+      width,
+      height,
+      buffer,
+      bytes: buffer.width * buffer.height * 4,
+      refs: 0,
+      lastUsed: this.now(),
+      evicted: false,
+    };
+    this.paintShared(entry);
+    if (!bucket) this.buckets.set(bucketKey, (bucket = new WeakMap()));
+    bucket.set(pose, entry);
+    this.entries.add(entry);
+    this.bytes += entry.bytes;
+    if (this.bytes > this.budget()) this.trim(0);
+    return entry;
+  }
+  releaseRef(entry: SharedGroupTexture) {
+    if (entry.refs > 0) entry.refs--;
+    entry.lastUsed = this.now();
+    if (entry.refs === 0 && (entry.evicted || this.bytes > this.budget())) {
+      if (entry.evicted) {
+        groupBufferPool(this.scene).release(entry.buffer);
+      } else {
+        this.trim(0);
+      }
+    }
+  }
+  invalidateEntry(entry: SharedGroupTexture) {
+    if (entry.evicted) return;
+    entry.evicted = true;
+    this.buckets.get(entry.bucketKey)?.delete(entry.pose);
+    this.entries.delete(entry);
+    this.bytes -= entry.bytes;
+    if (entry.refs === 0) groupBufferPool(this.scene).release(entry.buffer);
+  }
+  repaintLive() {
+    const pool = groupBufferPool(this.scene);
+    for (const entry of [...this.entries]) {
+      if (entry.refs > 0) {
+        this.paintShared(entry);
+      } else {
+        entry.evicted = true;
+        this.buckets.get(entry.bucketKey)?.delete(entry.pose);
+        this.entries.delete(entry);
+        this.bytes -= entry.bytes;
+        pool.release(entry.buffer);
+      }
+    }
+  }
+  takeImage(texture: Phaser.Textures.Texture) {
+    while (this.spareImages.length) {
+      const image = this.spareImages.pop()!;
+      if (image.scene === this.scene && image.displayList) {
+        if (image.texture !== texture) image.setTexture(texture as unknown as string);
+        return image;
+      }
+    }
+    const image = new Phaser.GameObjects.Image(
+      this.scene,
+      0,
+      0,
+      texture as unknown as string,
+    ).setOrigin(0, 0);
+    this.scene.add.existing(image);
+    return image;
+  }
+  parkImage(image: Phaser.GameObjects.Image) {
+    if (!image.scene) return;
+    image.data?.reset();
+    if (this.spareImages.length >= SHARED_IMAGE_SPARE_LIMIT) {
+      image.destroy();
+      return;
+    }
+    if (image.visible) image.setVisible(false);
+    this.spareImages.push(image);
+  }
+  private sweep() {
+    const now = this.now();
+    if (now < this.sweepAt) return;
+    this.sweepAt = now + 500;
+    this.trim(now - SHARED_GROUP_IDLE_MS);
+  }
+  flushIdle() {
+    this.trim(Infinity);
+  }
+  private trim(before: number) {
+    if (!this.entries.size) return;
+    const budget = this.budget();
+    const idle: SharedGroupTexture[] = [];
+    for (const entry of this.entries) if (entry.refs === 0) idle.push(entry);
+    if (!idle.length) return;
+    idle.sort((a, b) => a.lastUsed - b.lastUsed);
+    const pool = groupBufferPool(this.scene);
+    for (let i = 0; i < idle.length; i++) {
+      const entry = idle[i];
+      if (entry.lastUsed >= before && this.bytes <= budget) break;
+      entry.evicted = true;
+      this.buckets.get(entry.bucketKey)?.delete(entry.pose);
+      this.entries.delete(entry);
+      this.bytes -= entry.bytes;
+      pool.release(entry.buffer);
+    }
+  }
+  destroy() {
+    this.scene.events.off(Phaser.Scenes.Events.POST_UPDATE, this.sweep, this);
+    unregisterGroupFlushHook(this.scene, this.flushHook);
+    const renderer = this.scene.game.renderer as Renderer;
+    renderer.off(Phaser.Renderer.Events.RESTORE_WEBGL, this.restoreHook);
+    const pool = groupBufferPool(this.scene);
+    for (const entry of this.entries) {
+      entry.evicted = true;
+      pool.release(entry.buffer);
+    }
+    this.entries.clear();
+    this.buckets.clear();
+    this.bytes = 0;
+    for (const scratch of this.scratches.values()) scratch.destroy();
+    this.scratches.clear();
+    for (const image of this.spareImages) if (image.scene) image.destroy();
+    this.spareImages.length = 0;
+    sharedGroupCaches.delete(this.scene);
+  }
+}
+
+const sharedGroupCaches = new Map<Phaser.Scene, SharedGroupCache>();
+function sharedGroupCache(scene: Phaser.Scene) {
+  let cache = sharedGroupCaches.get(scene);
+  if (!cache) sharedGroupCaches.set(scene, (cache = new SharedGroupCache(scene)));
+  return cache;
+}
 
 interface GroupEntry {
   /** Composited buffer the scene (or an enclosing group) draws. */
   buffer?: NativeGroupBuffer;
-  /** The drawn group image (`buffer.image`), kept for callers of the earlier API. */
-  image?: Phaser.GameObjects.RenderTexture;
+  /** The drawn group image (`buffer.image` or `sharedImage`), kept for callers of the earlier API. */
+  image?: Phaser.GameObjects.RenderTexture | Phaser.GameObjects.Image;
+  /** Flyweight shared group texture (when drawn via SharedGroupCache). */
+  shared?: SharedGroupTexture;
+  /** Lightweight per-instance Image referencing `shared.buffer.image.texture`. */
+  sharedImage?: Phaser.GameObjects.Image;
+  /** Crop (width * 65536 + height) last applied to `sharedImage`. */
+  sharedCrop: number;
   /** Colored groups: children compose here first, then paint `buffer` through the color filter. */
   source?: NativeGroupBuffer;
-  content: NativeSceneView;
+  content?: NativeSceneView;
   multiplyImage?: Phaser.GameObjects.Image;
   /** Crop (width * 65536 + height) last applied to multiplyImage. */
   multiplyCrop: number;
@@ -328,8 +587,8 @@ function onContextLost(this: Renderer) {
   invalidateLostFramebuffers(this);
 }
 function onContextRestored(this: Renderer) {
-  // Restored buffers are empty: repaint every live group from its retained content now, since a
-  // caller may never call render() again while its own signature stays unchanged.
+  // Restored buffers are empty: repaint every live private group from its retained content,
+  // since a caller may never call render() again while its own signature stays unchanged.
   for (const view of liveViews.get(this) ?? []) view.repaint();
 }
 function track(renderer: Renderer, view: NativeSceneView) {
@@ -397,7 +656,7 @@ export class NativeSceneView {
     if (this.leaves.gpuSaturate === value) return;
     this.leaves.gpuSaturate = value;
     // Group content views copy the flag when they are created; a flip must reach them too.
-    for (const entry of this.groups.values()) entry.content.gpuSaturate = value;
+    for (const entry of this.groups.values()) if (entry.content) entry.content.gpuSaturate = value;
   }
   /** Draw consecutive same-state leaves as one mesh (see NativeMeshView.mergeLeaves). */
   get mergeLeaves() {
@@ -436,15 +695,19 @@ export class NativeSceneView {
   }
   /** Force isolated buffers to repaint on the next render. */
   invalidate() {
+    const cache = sharedGroupCaches.get(this.scene);
     for (const entry of this.groups.values()) {
       entry.signature = NaN;
-      entry.content.invalidate();
+      entry.lastPose = undefined;
+      if (entry.shared && cache) cache.invalidateEntry(entry.shared);
+      entry.content?.invalidate();
     }
   }
   /** Repaints every isolated buffer from retained content, innermost first. */
   repaint() {
     for (const entry of this.groups.values()) {
-      entry.content.repaint();
+      if (entry.shared) continue;
+      entry.content?.repaint();
       this.paint(entry);
     }
   }
@@ -476,10 +739,12 @@ export class NativeSceneView {
     // Keep the prepared list cached by input identity so shared samples (troops, buildings,
     // defenses) skip repeated single-leaf flattening / multiply isolation and hit the mesh
     // view's identical-pose-list fast path.
+    const directMultiply = this.flattenDisjoint && !this.detached;
     const input = this.flattenDisjoint ? flattenDisjointGroups(rawPoses) : rawPoses;
-    const prep = prepared(input);
+    const prep = prepared(input, directMultiply);
     const poses = prep.poses;
     const prepHasGroup = prep.hasGroup;
+    const sharedList = isSharedPoses(poses);
     // Leaf-only views whose prepared list matches the previous render keep identical objects.
     if (
       poses === this.lastPreparedPoses &&
@@ -536,7 +801,7 @@ export class NativeSceneView {
             // A blinking group keeps its buffer and content meshes parked for a while: releasing
             // and rebuilding them a frame later costs a full paint and mesh churn.
             if (this.parkGroups && stamp - entry.stamp <= PARK_FRAMES) {
-              const image = entry.buffer?.image;
+              const image = entry.sharedImage ?? entry.buffer?.image;
               if (image?.visible) image.setVisible(false);
               if (entry.multiplyImage?.visible) entry.multiplyImage.setVisible(false);
             } else {
@@ -555,7 +820,7 @@ export class NativeSceneView {
         hasGroups = true;
         nativeSceneStats.groups++;
         if (nativeSceneStats.skipGroups) continue;
-        entry = this.renderGroup(pose, x, y, alpha, resolvedDensity, stamp);
+        entry = this.renderGroup(pose, x, y, alpha, resolvedDensity, stamp, sharedList);
         if (!entry) {
           // Nothing to draw (no vertices): give its buffer back.
           const empty = this.groups.get(pose.key);
@@ -565,7 +830,7 @@ export class NativeSceneView {
           }
           continue;
         }
-        object = entry.buffer!.image;
+        object = (entry.sharedImage ?? entry.buffer!.image)!;
       } else {
         // A leaf merged into an earlier run has no mesh of its own.
         const mesh = this.leaves.runMeshes[order];
@@ -596,84 +861,161 @@ export class NativeSceneView {
     alpha: number,
     density: number,
     stamp: number,
+    sharedList = false,
   ): GroupEntry | undefined {
     const colored = !colorless(pose);
     // Group colors within 0..1 ride on the drawn image as a GPU tint; the filter pass (and its
     // second buffer) stays only for other colors and for renderers without the tint branch.
     const filtered = colored && !(this.gpuGroupColor && this.gpuColor && inUnitRange(pose));
     let entry = this.groups.get(pose.key);
-    if (entry && entry.oversized > SHRINK_FRAMES) {
-      entry.signature = NaN;
-      entry.lastPose = undefined;
-    }
-    // A shared sample drawn again at the same density hashes to the same signature: skip it.
-    const unchanged = !!entry && entry.lastPose === pose && entry.lastDensity === density;
-    const signature = unchanged ? entry!.signature : groupSignature(pose, density, filtered);
-    if (!entry || entry.signature !== signature) {
-      const bounds = scratchBounds;
-      bounds[0] = bounds[1] = Infinity;
-      bounds[2] = bounds[3] = -Infinity;
-      includeBounds(pose.group, bounds);
-      if (bounds[0] === Infinity) return undefined;
-      // Keep the buffer within the GPU's texture limit: an oversized framebuffer fails its
-      // completeness check and Phaser throws out of the game loop.
-      const limit = this.maxTextureSize - 8;
-      const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1], 1e-6);
-      const d = Math.min(density, limit / span);
-      // Pixel-aligned edges and a transparent guard texel avoid clipping the
-      // source strips. Buffers follow physical camera zoom, including retina.
-      const left = Math.floor(bounds[0] * d) - 1,
-        top = Math.floor(bounds[1] * d) - 1;
-      const width = Math.ceil(bounds[2] * d) - left + 1,
-        height = Math.ceil(bounds[3] * d) - top + 1;
+    let image: Phaser.GameObjects.Image;
+    if (sharedList && this.gpuGroupColor && !this.detached && !filtered) {
+      const cache = sharedGroupCache(this.scene);
+      const shared = cache.acquire(
+        pose,
+        this.prefix,
+        density,
+        this.gpuSaturate,
+        this.flattenDisjoint,
+        this.maxTextureSize,
+      );
+      if (!shared) return undefined;
+      if (entry && !entry.shared) {
+        // Switching from a private buffer to the flyweight cache: release private resources.
+        this.release(entry);
+        entry = undefined;
+      }
       if (!entry) {
-        const content = new NativeSceneView(this.scene, this.prefix, true);
-        // Nested groups draw the way this view's do: a colored group inside an effect otherwise
-        // took the filter pass (and a pooled framebuffer) its parent had opted out of.
-        content.gpuGroupColor = this.gpuGroupColor;
-        content.flattenDisjoint = this.flattenDisjoint;
-        content.parkGroups = this.parkGroups;
-        content.mergeLeaves = this.mergeLeaves;
-        content.bakeBudget = this.bakeBudget;
-        content.gpuSaturate = this.gpuSaturate;
+        shared.refs++;
+        const sharedImage = cache.takeImage(shared.buffer.image.texture);
+        const crop = shared.width * 0x10000 + shared.height;
+        sharedImage.setCrop(0, 0, shared.width, shared.height);
         entry = {
-          content,
+          shared,
+          sharedImage,
+          sharedCrop: crop,
+          image: sharedImage,
           multiplyCrop: 0,
-          signature: NaN,
+          signature: 0,
           stamp,
-          density: d,
-          left,
-          top,
-          width,
-          height,
+          density: shared.d,
+          left: shared.left,
+          top: shared.top,
+          width: shared.width,
+          height: shared.height,
           oversized: 0,
           multiply: [1, 1, 1],
           add: [0, 0, 0],
-          lastDensity: NaN,
+          lastPose: pose,
+          lastDensity: density,
         };
         this.groups.set(pose.key, entry);
+      } else {
+        if (entry.shared !== shared) {
+          shared.refs++;
+          if (entry.shared) cache.releaseRef(entry.shared);
+          entry.shared = shared;
+          const sharedImage = entry.sharedImage!;
+          const tex = shared.buffer.image.texture;
+          if (sharedImage.texture !== tex) {
+            sharedImage.setTexture(tex as unknown as string);
+            entry.sharedCrop = 0;
+          }
+          const crop = shared.width * 0x10000 + shared.height;
+          if (entry.sharedCrop !== crop) {
+            sharedImage.setCrop(0, 0, shared.width, shared.height);
+            entry.sharedCrop = crop;
+          }
+          entry.density = shared.d;
+          entry.left = shared.left;
+          entry.top = shared.top;
+          entry.width = shared.width;
+          entry.height = shared.height;
+        }
+        entry.lastPose = pose;
+        entry.lastDensity = density;
+        entry.stamp = stamp;
       }
-      Object.assign(entry, { density: d, left, top, width, height });
-      for (let i = 0; i < 3; i++) {
-        entry.multiply[i] = pose.multiply[i];
-        entry.add[i] = pose.add[i];
+      image = entry.sharedImage!;
+    } else {
+      if (entry?.shared) {
+        this.release(entry);
+        entry = undefined;
       }
-      this.allocate(entry, filtered);
-      entry.content.render(transformed(pose.group, [d, 0, -left, 0, d, -top]), 0, 0, 0, 1, 1);
-      this.paint(entry);
-      entry.signature = signature;
+      if (entry && entry.oversized > SHRINK_FRAMES) {
+        entry.signature = NaN;
+        entry.lastPose = undefined;
+      }
+      // A shared sample drawn again at the same density hashes to the same signature: skip it.
+      const unchanged = !!entry && entry.lastPose === pose && entry.lastDensity === density;
+      const signature = unchanged ? entry!.signature : groupSignature(pose, density, filtered);
+      if (!entry || entry.signature !== signature) {
+        const bounds = scratchBounds;
+        bounds[0] = bounds[1] = Infinity;
+        bounds[2] = bounds[3] = -Infinity;
+        includeBounds(pose.group, bounds);
+        if (bounds[0] === Infinity) return undefined;
+        // Keep the buffer within the GPU's texture limit: an oversized framebuffer fails its
+        // completeness check and Phaser throws out of the game loop.
+        const limit = this.maxTextureSize - 8;
+        const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1], 1e-6);
+        const d = Math.min(density, limit / span);
+        // Pixel-aligned edges and a transparent guard texel avoid clipping the
+        // source strips. Buffers follow physical camera zoom, including retina.
+        const left = Math.floor(bounds[0] * d) - 1,
+          top = Math.floor(bounds[1] * d) - 1;
+        const width = Math.ceil(bounds[2] * d) - left + 1,
+          height = Math.ceil(bounds[3] * d) - top + 1;
+        if (!entry) {
+          const content = new NativeSceneView(this.scene, this.prefix, true);
+          // Nested groups draw the way this view's do: a colored group inside an effect otherwise
+          // took the filter pass (and a pooled framebuffer) its parent had opted out of.
+          content.gpuGroupColor = this.gpuGroupColor;
+          content.flattenDisjoint = this.flattenDisjoint;
+          content.parkGroups = this.parkGroups;
+          content.mergeLeaves = this.mergeLeaves;
+          content.bakeBudget = this.bakeBudget;
+          content.gpuSaturate = this.gpuSaturate;
+          entry = {
+            content,
+            sharedCrop: 0,
+            multiplyCrop: 0,
+            signature: NaN,
+            stamp,
+            density: d,
+            left,
+            top,
+            width,
+            height,
+            oversized: 0,
+            multiply: [1, 1, 1],
+            add: [0, 0, 0],
+            lastDensity: NaN,
+          };
+          this.groups.set(pose.key, entry);
+        }
+        Object.assign(entry, { density: d, left, top, width, height });
+        for (let i = 0; i < 3; i++) {
+          entry.multiply[i] = pose.multiply[i];
+          entry.add[i] = pose.add[i];
+        }
+        this.allocate(entry, filtered);
+        entry.content!.render(transformed(pose.group, [d, 0, -left, 0, d, -top]), 0, 0, 0, 1, 1);
+        this.paint(entry);
+        entry.signature = signature;
+      }
+      entry.lastPose = pose;
+      entry.lastDensity = density;
+      entry.stamp = stamp;
+      const buffer = entry.buffer!;
+      const areaLimit = groupBufferAreaLimit(entry.width, entry.height);
+      entry.oversized =
+        buffer.width * buffer.height > areaLimit ||
+        (entry.source && entry.source.width * entry.source.height > areaLimit)
+          ? entry.oversized + 1
+          : 0;
+      image = buffer.image;
     }
-    entry.lastPose = pose;
-    entry.lastDensity = density;
-    entry.stamp = stamp;
-    const buffer = entry.buffer!;
-    const areaLimit = groupBufferAreaLimit(entry.width, entry.height);
-    entry.oversized =
-      buffer.width * buffer.height > areaLimit ||
-      (entry.source && entry.source.width * entry.source.height > areaLimit)
-        ? entry.oversized + 1
-        : 0;
-    const image = buffer.image;
     const tint = colored && !filtered ? rgb(pose.multiply) : 0xffffff;
     const tint2 = colored && !filtered ? rgb(pose.add) : 0;
     // A scene-drawn additive group image uses the additive tint mode in the normal blend state
@@ -710,7 +1052,8 @@ export class NativeSceneView {
     if (image.x !== wantX || image.y !== wantY) image.setPosition(wantX, wantY);
     if (image.scaleX !== wantScale || image.scaleY !== wantScale) image.setScale(wantScale);
     if ((image as unknown as { _alpha: number })._alpha !== wantAlpha) image.setAlpha(wantAlpha);
-    if (pose.blend === 3) {
+    // On the opaque backbuffer (flattenDisjoint && !detached), Ad === 1 so pass 2 (`1 - Ad`) is a no-op.
+    if (pose.blend === 3 && (this.detached || !this.flattenDisjoint)) {
       let second = entry.multiplyImage;
       if (!second) {
         second = entry.multiplyImage = new Phaser.GameObjects.Image(
@@ -792,7 +1135,7 @@ export class NativeSceneView {
   /** Draws retained content into the group buffer (through the color filter when colored). */
   private paint(entry: GroupEntry) {
     const buffer = entry.buffer;
-    if (!buffer) return;
+    if (!buffer || !entry.content) return;
     nativeSceneStats.paints++;
     const target = buffer.image;
     const content = entry.content.objects;
@@ -806,12 +1149,24 @@ export class NativeSceneView {
     } else target.clear().draw(content).render();
   }
   private release(entry: GroupEntry) {
+    if (entry.shared) {
+      const cache = sharedGroupCaches.get(this.scene);
+      if (cache) {
+        cache.releaseRef(entry.shared);
+        if (entry.sharedImage) cache.parkImage(entry.sharedImage);
+      } else {
+        entry.sharedImage?.destroy();
+      }
+      entry.multiplyImage?.destroy();
+      entry.shared = entry.sharedImage = entry.multiplyImage = entry.image = undefined;
+      return;
+    }
     const pool = groupBufferPool(this.scene);
-    entry.content.destroy();
+    entry.content?.destroy();
     entry.multiplyImage?.destroy();
     if (entry.buffer) pool.release(entry.buffer);
     if (entry.source) pool.release(entry.source);
-    entry.buffer = entry.source = entry.multiplyImage = entry.image = undefined;
+    entry.content = entry.buffer = entry.source = entry.multiplyImage = entry.image = undefined;
   }
   clear() {
     this.leaves.clear();

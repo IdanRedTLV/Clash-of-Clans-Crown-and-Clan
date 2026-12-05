@@ -95,119 +95,131 @@ function nativeColorTint(node: Phaser.Renderer.WebGL.RenderNodes.BatchHandlerQua
   return true;
 }
 
-type NativeIndexState = {
-  flags: Uint8Array;
-  maxNative: number;
-};
-
-type NativeIndexedQuad = Phaser.Renderer.WebGL.RenderNodes.BatchHandlerQuad & {
-  /** Kept on the node so timestamped development imports cannot wrap its hooks twice. */
-  nativeTriangleIndexState?: NativeIndexState;
-};
-
-/** Share four vertices without changing either native triangle's vertex order. */
-function nativeTriangleIndices(node: Phaser.Renderer.WebGL.RenderNodes.BatchHandlerQuad) {
-  const indexed = node as NativeIndexedQuad;
-  const cached = indexed.nativeTriangleIndexState;
-  if (cached) return cached;
-  const flags = new Uint8Array(node.instancesPerBatch);
-  const state: NativeIndexState = { flags, maxNative: -1 };
-  const previous = new Uint8Array(flags.length);
-  let prevMaxNative = -1;
-  const indices = new Uint16Array(node.indexBuffer.dataBuffer);
-  const renderer = node.manager.renderer;
-  // This element buffer now changes between batches. Keep the managed wrapper's hint in
-  // sync too, so context restoration recreates the same dynamic allocation.
-  node.indexBuffer.bufferUsage = renderer.gl.DYNAMIC_DRAW;
-  renderer.glWrapper.update(
-    {
-      vao: null as unknown as Phaser.Renderer.WebGL.Wrappers.WebGLVAOWrapper,
-      bindings: { elementArrayBuffer: node.indexBuffer },
-    },
-    true,
-  );
-  renderer.gl.bufferData(
-    renderer.gl.ELEMENT_ARRAY_BUFFER,
-    node.indexBuffer.dataBuffer,
-    renderer.gl.DYNAMIC_DRAW,
-  );
-  const originalRun = node.run;
-  const originalSetup = node.setupUniforms;
-  let uploaded = false;
-  const setup: typeof node.setupUniforms = function (this: typeof node, drawingContext) {
-    originalSetup.call(this, drawingContext);
-    if (uploaded) return;
-    uploaded = true;
-    const limit = Math.min(this.instanceCount - 1, Math.max(state.maxNative, prevMaxNative));
-    if (limit < 0) return;
-    let first = this.instanceCount,
-      last = -1;
-    for (let slot = 0; slot <= limit; slot++) {
-      const native = flags[slot];
-      if (previous[slot] === native) continue;
-      previous[slot] = native;
-      if (slot < first) first = slot;
-      last = slot;
-      const at = slot * 6,
-        vertex = slot * 4;
-      if (native) {
-        indices[at] = vertex;
-        indices[at + 1] = vertex + 1;
-        indices[at + 2] = vertex + 2;
-        indices[at + 3] = vertex + 2;
-        indices[at + 4] = vertex + 1;
-      } else {
-        indices[at] = vertex + 1;
-        indices[at + 1] = vertex;
-        indices[at + 2] = vertex + 2;
-        indices[at + 3] = vertex + 1;
-        indices[at + 4] = vertex + 2;
-      }
-      indices[at + 5] = vertex + 3;
-    }
-    prevMaxNative = prevMaxNative > limit ? prevMaxNative : state.maxNative;
-    if (last >= first) {
-      // Element bindings belong to the VAO: bind this batch's VAO before updating its EBO.
-      const renderer = this.manager.renderer;
-      const suite = this.programManager.getCurrentProgramSuite() as {
-        vao: Phaser.Renderer.WebGL.Wrappers.WebGLVAOWrapper;
-      };
-      renderer.glWrapper.update({
-        vao: suite.vao,
-        bindings: { elementArrayBuffer: this.indexBuffer },
-      });
-      this.indexBuffer.update((last - first + 1) * 12, first * 12);
-    }
-  };
-  const run: typeof node.run = function (this: typeof node, drawingContext) {
-    const count = this.instanceCount;
-    try {
-      return originalRun.call(this, drawingContext);
-    } finally {
-      if (state.maxNative >= 0) {
-        flags.fill(0, 0, Math.min(count, state.maxNative + 1));
-        state.maxNative = -1;
-      }
-      uploaded = false;
-    }
-  };
-  node.setupUniforms = setup;
-  node.run = run;
-  indexed.nativeTriangleIndexState = state;
-  return state;
+/**
+ * Pre-packed single-source quad/triangle geometry for `BatchHandlerQuad.batchTriangles`.
+ * Every 16 floats encode 4 corners in Phaser's static Sprite EBO order `[1, 0, 2, 1, 2, 3]`
+ * with `flipV` already baked into `v`:
+ * - Paired strip triangles `(v0, v1, v2)` + `(v2, v1, v3)` pack as `[v0, v2, v1, v3]` ->
+ *   Tri 1 `(v2, v0, v1)` (cyclic permutation, same winding/edges) and Tri 2 `(v2, v1, v3)`.
+ * - Lone triangles `(v0, v1, v2)` pack as `[v1, v0, v2, v2]` -> Tri 1 `(v0, v1, v2)` + degenerate.
+ * Because every slot uses the static Sprite EBO, the element buffer stays STATIC_DRAW forever.
+ */
+export interface PackedNativeQuads {
+  data: Float32Array;
+  count: number;
+  flipV: boolean;
 }
 
-/** Carry native tint2 and combine adjacent strip triangles without changing vertex order. */
+export function packNativeQuadTriangles(
+  vertices: ArrayLike<number>,
+  indices: ArrayLike<number>,
+  flipV: boolean,
+): PackedNativeQuads | undefined {
+  const triangles = (indices.length / 4) | 0;
+  if (triangles === 0) return undefined;
+  let quads = 0;
+  for (let i = 0; i < triangles; i++) {
+    const i4 = i * 4;
+    if (indices[i4 + 3] !== 0) return undefined;
+    if (
+      i + 1 < triangles &&
+      indices[i4 + 7] === 0 &&
+      indices[i4 + 4] === indices[i4 + 2] &&
+      indices[i4 + 5] === indices[i4 + 1]
+    ) {
+      i++;
+    }
+    quads++;
+  }
+  const data = new Float32Array(quads * 16);
+  let o = 0;
+  for (let i = 0; i < triangles; i++) {
+    const i4 = i * 4;
+    const paired =
+      i + 1 < triangles &&
+      indices[i4 + 7] === 0 &&
+      indices[i4 + 4] === indices[i4 + 2] &&
+      indices[i4 + 5] === indices[i4 + 1];
+    const v0 = indices[i4] * 4,
+      v1 = indices[i4 + 1] * 4,
+      v2 = indices[i4 + 2] * 4;
+    if (paired) {
+      const v3 = indices[i4 + 6] * 4;
+      const t0 = vertices[v0 + 3],
+        t1 = vertices[v1 + 3],
+        t2 = vertices[v2 + 3],
+        t3 = vertices[v3 + 3];
+      data[o] = vertices[v0];
+      data[o + 1] = vertices[v0 + 1];
+      data[o + 2] = vertices[v0 + 2];
+      data[o + 3] = flipV ? 1 - t0 : t0;
+      data[o + 4] = vertices[v2];
+      data[o + 5] = vertices[v2 + 1];
+      data[o + 6] = vertices[v2 + 2];
+      data[o + 7] = flipV ? 1 - t2 : t2;
+      data[o + 8] = vertices[v1];
+      data[o + 9] = vertices[v1 + 1];
+      data[o + 10] = vertices[v1 + 2];
+      data[o + 11] = flipV ? 1 - t1 : t1;
+      data[o + 12] = vertices[v3];
+      data[o + 13] = vertices[v3 + 1];
+      data[o + 14] = vertices[v3 + 2];
+      data[o + 15] = flipV ? 1 - t3 : t3;
+      i++;
+    } else {
+      const t0 = vertices[v0 + 3],
+        t1 = vertices[v1 + 3],
+        t2 = vertices[v2 + 3];
+      const x2 = vertices[v2],
+        y2 = vertices[v2 + 1],
+        u2 = vertices[v2 + 2],
+        tv2 = flipV ? 1 - t2 : t2;
+      data[o] = vertices[v1];
+      data[o + 1] = vertices[v1 + 1];
+      data[o + 2] = vertices[v1 + 2];
+      data[o + 3] = flipV ? 1 - t1 : t1;
+      data[o + 4] = vertices[v0];
+      data[o + 5] = vertices[v0 + 1];
+      data[o + 6] = vertices[v0 + 2];
+      data[o + 7] = flipV ? 1 - t0 : t0;
+      data[o + 8] = x2;
+      data[o + 9] = y2;
+      data[o + 10] = u2;
+      data[o + 11] = tv2;
+      data[o + 12] = x2;
+      data[o + 13] = y2;
+      data[o + 14] = u2;
+      data[o + 15] = tv2;
+    }
+    o += 16;
+  }
+  return { data, count: quads, flipV };
+}
+
+/** Shared default render options for unlit, non-pixel-art NativeMesh draws. */
+export const NATIVE_DEFAULT_RENDER_OPTIONS = {
+  alphaStrategy: undefined as unknown,
+  multiTexturing: true,
+  lighting: false,
+  smoothPixelArt: false,
+};
+
+/** Carry native tint2 and combine adjacent strip triangles onto the static Sprite EBO. */
 function batchTrianglesWithTint2(
   node: Phaser.Renderer.WebGL.RenderNodes.BatchHandlerQuad,
   asQuads = false,
 ) {
   const getTint = Phaser.Renderer.WebGL.Utils.getTintAppendFloatAlpha;
-  const indexState = asQuads ? nativeTriangleIndices(node) : undefined;
-  const indexFlags = indexState?.flags;
+  type RenderOptions = {
+    alphaStrategy: unknown;
+    multiTexturing?: boolean;
+    lighting?: unknown;
+    smoothPixelArt?: unknown;
+  };
   type Batcher = {
     instanceCount: number;
     manager: { setCurrentBatchNode(node: unknown, context: unknown): void };
+    renderOptions: RenderOptions;
     updateRenderOptions(options: unknown): void;
     _renderOptionsChanged: boolean;
     run(context: unknown): void;
@@ -225,42 +237,108 @@ function batchTrianglesWithTint2(
     _roundVertices: boolean;
   };
   type TriangleObject = {
+    x: number;
+    y: number;
+    rotation: number;
+    scaleX: number;
+    scaleY: number;
+    scrollFactorX: number;
+    scrollFactorY: number;
+    vertexRoundMode?: string;
     flipV: boolean;
     tintMode: number;
     tint: number;
     tint2?: number;
     _alpha?: number;
     alpha: number;
-    texture: { source: { glTexture: unknown }[] };
+    nativePacked?: PackedNativeQuads;
+    texture: { source: { glTexture: { batchUnit: number } }[] };
+  };
+  type DrawingCtx = {
+    alphaStrategy: unknown;
+    useCanvas?: boolean;
+    camera?: {
+      roundPixels: boolean;
+      getViewMatrix?: (forceComposite: boolean) => { matrix: ArrayLike<number> };
+    };
   };
   (node as unknown as Batcher).batchTriangles = function (
     this: Batcher,
-    drawingContext: { alphaStrategy: unknown },
+    drawingContext: DrawingCtx,
     gameObject: TriangleObject,
     parentMatrix: unknown,
     transformerNode: Transformer,
     vertices: ArrayLike<number>,
     indices: ArrayLike<number>,
-    renderOptions: { alphaStrategy: unknown },
+    renderOptions: RenderOptions,
   ) {
     if (this.instanceCount === 0) this.manager.setCurrentBatchNode(this, drawingContext);
-    renderOptions.alphaStrategy = drawingContext.alphaStrategy;
-    this.updateRenderOptions(renderOptions);
-    if (this._renderOptionsChanged) {
-      this.run(drawingContext);
-      this.updateShaderConfig();
+    const alphaStrategy = drawingContext.alphaStrategy;
+    renderOptions.alphaStrategy = alphaStrategy;
+    const curOpts = this.renderOptions;
+    if (
+      curOpts.alphaStrategy !== alphaStrategy ||
+      curOpts.multiTexturing !== renderOptions.multiTexturing ||
+      curOpts.lighting !== renderOptions.lighting ||
+      curOpts.smoothPixelArt !== renderOptions.smoothPixelArt
+    ) {
+      this.updateRenderOptions(renderOptions);
+      if (this._renderOptionsChanged) {
+        this.run(drawingContext);
+        this.updateShaderConfig();
+      }
     }
-    // setupMatrix returns the transform every vertex of this object shares. Reading it here and
-    // projecting inline keeps three method calls and a Vector2 round trip out of the per-vertex
-    // path; `transformVertex` does exactly this arithmetic.
-    const calc = transformerNode.setupMatrix(drawingContext, gameObject, parentMatrix).matrix;
-    const ma = calc[0],
-      mb = calc[1],
-      mc = calc[2],
-      md = calc[3],
-      mtx = calc[4],
+    let ma: number, mb: number, mc: number, md: number, mtx: number, mty: number;
+    let round: boolean;
+    // Every native mesh sits unrotated at unit scale and scrollFactor 1 outside containers:
+    // inline camera view-matrix translation directly, skipping copyWithScrollFactorFrom,
+    // applyITRS (Math.cos/sin) and matrix multiplication on every mesh every frame.
+    if (
+      !parentMatrix &&
+      gameObject.rotation === 0 &&
+      gameObject.scaleX === 1 &&
+      gameObject.scaleY === 1 &&
+      gameObject.scrollFactorX === 1 &&
+      gameObject.scrollFactorY === 1 &&
+      drawingContext.camera?.getViewMatrix
+    ) {
+      const cam = drawingContext.camera!;
+      const vm = cam.getViewMatrix!(!drawingContext.useCanvas).matrix;
+      ma = vm[0];
+      mb = vm[1];
+      mc = vm[2];
+      md = vm[3];
+      const gx = gameObject.x,
+        gy = gameObject.y;
+      if (mb === 0 && mc === 0) {
+        mtx = ma * gx + vm[4];
+        mty = md * gy + vm[5];
+      } else {
+        mtx = ma * gx + mc * gy + vm[4];
+        mty = mb * gx + md * gy + vm[5];
+      }
+      const vrm = gameObject.vertexRoundMode;
+      if (vrm === 'off' || vrm === undefined) {
+        round = false;
+      } else if (vrm === 'safeAuto') {
+        round = cam.roundPixels && ma === 1 && mb === 0 && mc === 0 && md === 1;
+      } else if (vrm === 'fullAuto') {
+        round = cam.roundPixels;
+      } else if (vrm === 'safe') {
+        round = ma === 1 && mb === 0 && mc === 0 && md === 1;
+      } else {
+        round = vrm === 'full';
+      }
+    } else {
+      const calc = transformerNode.setupMatrix(drawingContext, gameObject, parentMatrix).matrix;
+      ma = calc[0];
+      mb = calc[1];
+      mc = calc[2];
+      md = calc[3];
+      mtx = calc[4];
       mty = calc[5];
-    const round = transformerNode._roundVertices;
+      round = transformerNode._roundVertices;
+    }
     // A camera with no rotation over an unrotated mesh — every native part in the battle — leaves
     // the off-diagonal terms at zero, so each vertex is a scale and an offset per axis.
     const upright = mb === 0 && mc === 0;
@@ -276,35 +354,106 @@ function batchTrianglesWithTint2(
     const buffer = this.vertexBufferLayout.buffer;
     const viewF32 = buffer.viewF32,
       viewU32 = buffer.viewU32;
+    const fast = upright && !round;
+    // Branchless linear Float32Array streaming path for pre-packed single-source NativeMeshes.
+    const packed = asQuads && fast ? gameObject.nativePacked : undefined;
+    if (packed && packed.flipV === flipV) {
+      const glTex = sources[0].glTexture;
+      let textureDatum =
+        curOpts.multiTexturing && glTex.batchUnit !== -1
+          ? glTex.batchUnit
+          : this.batchTextures(glTex, renderOptions);
+      const pq = packed.data;
+      const total = packed.count;
+      let q = 0;
+      let p = 0;
+      while (q < total) {
+        let avail = instancesPerBatch - this.instanceCount;
+        if (avail === 0) {
+          this.run(drawingContext);
+          textureDatum = this.batchTextures(glTex, renderOptions);
+          avail = instancesPerBatch;
+        }
+        const rem = total - q;
+        const chunk = rem < avail ? rem : avail;
+        const startInst = this.instanceCount;
+        const endInst = startInst + chunk;
+        let o = startInst * floatsPerInstance;
+        const endP = p + chunk * 16;
+        for (; p < endP; p += 16) {
+          viewF32[o] = ma * pq[p] + mtx;
+          viewF32[o + 1] = md * pq[p + 1] + mty;
+          viewF32[o + 2] = pq[p + 2];
+          viewF32[o + 3] = pq[p + 3];
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+
+          viewF32[o + 7] = ma * pq[p + 4] + mtx;
+          viewF32[o + 8] = md * pq[p + 5] + mty;
+          viewF32[o + 9] = pq[p + 6];
+          viewF32[o + 10] = pq[p + 7];
+          viewF32[o + 11] = textureDatum;
+          viewU32[o + 12] = tint2;
+          viewU32[o + 13] = tint;
+
+          viewF32[o + 14] = ma * pq[p + 8] + mtx;
+          viewF32[o + 15] = md * pq[p + 9] + mty;
+          viewF32[o + 16] = pq[p + 10];
+          viewF32[o + 17] = pq[p + 11];
+          viewF32[o + 18] = textureDatum;
+          viewU32[o + 19] = tint2;
+          viewU32[o + 20] = tint;
+
+          viewF32[o + 21] = ma * pq[p + 12] + mtx;
+          viewF32[o + 22] = md * pq[p + 13] + mty;
+          viewF32[o + 23] = pq[p + 14];
+          viewF32[o + 24] = pq[p + 15];
+          viewF32[o + 25] = textureDatum;
+          viewU32[o + 26] = tint2;
+          viewU32[o + 27] = tint;
+
+          o += 28;
+        }
+        this.instanceCount = endInst;
+        this.currentBatchEntry.count += chunk;
+        q += chunk;
+        if (endInst === instancesPerBatch) {
+          this.run(drawingContext);
+          if (q < total) textureDatum = this.batchTextures(glTex, renderOptions);
+        }
+      }
+      return;
+    }
     const triangles = (indices.length / 4) | 0;
     // A mesh nearly always draws from one texture source: resolving the slot again per triangle
     // is a call into the texture batcher for an answer that has not changed.
     let lastSource = -1;
     let textureDatum = 0;
-    const fast = upright && !round;
     for (let i = 0; i < triangles; i++) {
       const i4 = i * 4;
       const source = indices[i4 + 3];
       if (source !== lastSource) {
-        textureDatum = this.batchTextures(sources[source].glTexture, renderOptions);
+        const glTex = sources[source].glTexture;
+        textureDatum =
+          curOpts.multiTexturing && glTex.batchUnit !== -1
+            ? glTex.batchUnit
+            : this.batchTextures(glTex, renderOptions);
         lastSource = source;
       }
       const baseOffset = this.instanceCount * floatsPerInstance;
       const paired =
-        !!indexFlags &&
+        asQuads &&
         i + 1 < triangles &&
         indices[i4 + 7] === source &&
         indices[i4 + 4] === indices[i4 + 2] &&
         indices[i4 + 5] === indices[i4 + 1];
-      if (paired) {
-        indexFlags[this.instanceCount] = 1;
-        indexState!.maxNative = this.instanceCount;
-      }
       if (fast) {
         const v0 = indices[i4] * 4,
           v1 = indices[i4 + 1] * 4,
           v2 = indices[i4 + 2] * 4;
         if (paired) {
+          // Static Sprite EBO [1, 0, 2, 1, 2, 3] with slots [v0, v2, v1, v3].
           const v3 = indices[i4 + 6] * 4;
           let o = baseOffset;
           const t0 = vertices[v0 + 3],
@@ -319,18 +468,18 @@ function batchTrianglesWithTint2(
           viewU32[o + 5] = tint2;
           viewU32[o + 6] = tint;
           o += 7;
-          viewF32[o] = ma * vertices[v1] + mtx;
-          viewF32[o + 1] = md * vertices[v1 + 1] + mty;
-          viewF32[o + 2] = vertices[v1 + 2];
-          viewF32[o + 3] = flipV ? 1 - t1 : t1;
-          viewF32[o + 4] = textureDatum;
-          viewU32[o + 5] = tint2;
-          viewU32[o + 6] = tint;
-          o += 7;
           viewF32[o] = ma * vertices[v2] + mtx;
           viewF32[o + 1] = md * vertices[v2 + 1] + mty;
           viewF32[o + 2] = vertices[v2 + 2];
           viewF32[o + 3] = flipV ? 1 - t2 : t2;
+          viewF32[o + 4] = textureDatum;
+          viewU32[o + 5] = tint2;
+          viewU32[o + 6] = tint;
+          o += 7;
+          viewF32[o] = ma * vertices[v1] + mtx;
+          viewF32[o + 1] = md * vertices[v1 + 1] + mty;
+          viewF32[o + 2] = vertices[v1 + 2];
+          viewF32[o + 3] = flipV ? 1 - t1 : t1;
           viewF32[o + 4] = textureDatum;
           viewU32[o + 5] = tint2;
           viewU32[o + 6] = tint;
@@ -414,8 +563,14 @@ function batchTrianglesWithTint2(
         }
       } else {
         for (let corner = 0; corner < (paired ? 4 : 3); corner++) {
-          // Sprite vertex order is BL, TL, BR, TR: b, a, c, c draws the original a, b, c.
-          const target = !paired && asQuads && corner < 2 ? 1 - corner : corner;
+          // Paired: [v0, v2, v1, v3] -> swap corners 1 & 2. Lone: [v1, v0, v2, v2] -> swap 0 & 1.
+          const target = paired
+            ? corner === 1 || corner === 2
+              ? 3 - corner
+              : corner
+            : asQuads && corner < 2
+              ? 1 - corner
+              : corner;
           let offset = baseOffset + target * 7;
           const v = indices[paired && corner === 3 ? i4 + 6 : i4 + corner] * 4;
           const vx = vertices[v],
@@ -497,12 +652,43 @@ function bucketTextureCounts(
     getKey(base: unknown, additions: ShaderAddition[], features: string[]): string;
   };
   const warmed = new Set<string>();
+  let configDirty = true;
+  const origUpdateConfig = (node as unknown as { updateShaderConfig?: () => void })
+    .updateShaderConfig;
+  if (typeof origUpdateConfig === 'function') {
+    (node as unknown as { updateShaderConfig: () => void }).updateShaderConfig = function (
+      this: unknown,
+    ) {
+      configDirty = true;
+      return origUpdateConfig.call(this);
+    };
+  }
+  const pm = node.programManager as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>;
+  for (const method of [
+    'addAddition',
+    'replaceAddition',
+    'removeAddition',
+    'addFeature',
+    'removeFeature',
+    'clearFeatures',
+  ]) {
+    const orig = pm[method];
+    if (typeof orig === 'function') {
+      pm[method] = function (this: unknown, ...args: unknown[]) {
+        configDirty = true;
+        return orig.apply(this, args);
+      };
+    }
+  }
+  let warming = false;
   node.finalizeTextureCount = function (this: BucketedNode, count: number) {
     const bucket = textureBucket(count, max);
     finalize.call(this, bucket);
+    if (!configDirty || warming) return;
     const manager = this.programManager;
     const config = manager.currentConfig;
     if (!config) return;
+    configDirty = false;
     // The configuration without its texture-count additions.
     const signature = factory.getKey(
       config.base,
@@ -513,12 +699,18 @@ function bucketTextureCounts(
     );
     if (warmed.has(signature)) return;
     warmed.add(signature);
-    for (const other of buckets) {
-      if (other === bucket) continue;
-      finalize.call(this, other);
-      manager.getCurrentProgramSuite();
+    warming = true;
+    try {
+      for (const other of buckets) {
+        if (other === bucket) continue;
+        finalize.call(this, other);
+        manager.getCurrentProgramSuite();
+      }
+      finalize.call(this, bucket);
+    } finally {
+      warming = false;
+      configDirty = false;
     }
-    finalize.call(this, bucket);
   };
 }
 

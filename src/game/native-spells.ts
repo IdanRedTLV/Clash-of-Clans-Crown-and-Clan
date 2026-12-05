@@ -323,9 +323,144 @@ function parsedSpell(row: NativeRow): ParsedSpellPulse {
   return parsed;
 }
 
+const SPELL_GRID_CELL = 4;
+const SPELL_GRID_OFFSET = 2; // covers tiles [-8, 56)
+const SPELL_GRID_DIM = 16;
+const SPELL_GRID_CELLS = SPELL_GRID_DIM * SPELL_GRID_DIM;
+
+// Per-battle static spatial grid of buildings for harmDefense (buildings never move in battle).
+interface SpellBuildingGrid {
+  buildings: readonly Building[];
+  length: number;
+  cellStart: Int32Array;
+  cellCount: Int32Array;
+  entries: Int32Array;
+  overflow: number[];
+}
+const spellBuildingGrids = new WeakMap<Battle, SpellBuildingGrid>();
+let spellBldgSeen = new Int32Array(1024);
+let spellBldgEpoch = 0;
+let spellBldgHits = new Int32Array(256);
+
+function getSpellBuildingGrid(battle: Battle): SpellBuildingGrid {
+  const buildings = battle.buildings;
+  const len = buildings.length;
+  const cached = spellBuildingGrids.get(battle);
+  if (cached && cached.buildings === buildings && cached.length === len) return cached;
+  const cellCount = new Int32Array(SPELL_GRID_CELLS);
+  const overflow: number[] = [];
+  let totalEntries = 0;
+  for (let i = 0; i < len; i++) {
+    const b = buildings[i];
+    const size = BUILDINGS[b.kind].size;
+    const minGx = Math.floor(b.x / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    const maxGx = Math.floor((b.x + size) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    const minGy = Math.floor(b.y / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    const maxGy = Math.floor((b.y + size) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    if (minGx < 0 || maxGx >= SPELL_GRID_DIM || minGy < 0 || maxGy >= SPELL_GRID_DIM) {
+      overflow.push(i);
+      continue;
+    }
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      const row = gx * SPELL_GRID_DIM;
+      for (let gy = minGy; gy <= maxGy; gy++) {
+        cellCount[row + gy]++;
+        totalEntries++;
+      }
+    }
+  }
+  const cellStart = new Int32Array(SPELL_GRID_CELLS);
+  const cursor = new Int32Array(SPELL_GRID_CELLS);
+  let off = 0;
+  for (let c = 0; c < SPELL_GRID_CELLS; c++) {
+    cellStart[c] = cursor[c] = off;
+    off += cellCount[c];
+  }
+  const entries = new Int32Array(totalEntries);
+  for (let i = 0; i < len; i++) {
+    const b = buildings[i];
+    const size = BUILDINGS[b.kind].size;
+    const minGx = Math.floor(b.x / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    const maxGx = Math.floor((b.x + size) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    const minGy = Math.floor(b.y / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    const maxGy = Math.floor((b.y + size) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    if (minGx < 0 || maxGx >= SPELL_GRID_DIM || minGy < 0 || maxGy >= SPELL_GRID_DIM) continue;
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      const row = gx * SPELL_GRID_DIM;
+      for (let gy = minGy; gy <= maxGy; gy++) {
+        entries[cursor[row + gy]++] = i;
+      }
+    }
+  }
+  const grid: SpellBuildingGrid = { buildings, length: len, cellStart, cellCount, entries, overflow };
+  spellBuildingGrids.set(battle, grid);
+  return grid;
+}
+
+// Per-step lazy spatial grid of living units for supportAttackers (reused across all pulses in a tick).
+const spellUnitHead = new Int32Array(SPELL_GRID_CELLS).fill(-1);
+let spellUnitNext = new Int32Array(1024);
+const spellUnitTouched = new Int32Array(SPELL_GRID_CELLS);
+let spellUnitTouchedCount = 0;
+const spellUnitOverflow: number[] = [];
+let spellUnitHits = new Int32Array(256);
+let spellUnitGridValid = false;
+let spellUnitGridBattle: Battle | null = null;
+let spellUnitGridLen = 0;
+
+function invalidateSpellUnitGrid() {
+  spellUnitGridValid = false;
+  spellUnitGridBattle = null;
+}
+function ensureSpellUnitGrid(battle: Battle) {
+  const units = battle.units;
+  const len = units.length;
+  if (spellUnitGridValid && spellUnitGridBattle === battle && spellUnitGridLen === len) return;
+  for (let k = 0; k < spellUnitTouchedCount; k++) spellUnitHead[spellUnitTouched[k]] = -1;
+  spellUnitTouchedCount = 0;
+  spellUnitOverflow.length = 0;
+  if (len > spellUnitNext.length) {
+    let cap = spellUnitNext.length;
+    while (cap < len) cap *= 2;
+    spellUnitNext = new Int32Array(cap);
+  }
+  for (let i = 0; i < len; i++) {
+    const u = units[i];
+    if (u.hp <= 0 || u.ejected) continue;
+    const un = u.native;
+    if (un && (un.recalled || un.phoenixWaiting)) continue;
+    const gx = Math.floor(u.x / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    const gy = Math.floor(u.y / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    if (gx >= 0 && gx < SPELL_GRID_DIM && gy >= 0 && gy < SPELL_GRID_DIM) {
+      const cell = gx * SPELL_GRID_DIM + gy;
+      const head = spellUnitHead[cell];
+      if (head === -1) spellUnitTouched[spellUnitTouchedCount++] = cell;
+      spellUnitNext[i] = head;
+      spellUnitHead[cell] = i;
+    } else {
+      spellUnitOverflow.push(i);
+    }
+  }
+  spellUnitGridValid = true;
+  spellUnitGridBattle = battle;
+  spellUnitGridLen = len;
+}
+function sortInt32(arr: Int32Array, count: number) {
+  for (let i = 1; i < count; i++) {
+    const v = arr[i];
+    let j = i - 1;
+    while (j >= 0 && arr[j] > v) {
+      arr[j + 1] = arr[j];
+      j--;
+    }
+    arr[j + 1] = v;
+  }
+}
+
 /** Cast order, with new Flame Flinger groups resolving their shared pulses chronologically. */
 export function stepNativeSpells(ctx: NativeSpellContext) {
   const battle = ctx.battle;
+  invalidateSpellUnitGrid();
   retireOvergrowthRoots(battle);
   retireOvergrowthCasts(battle);
   retireRecallEvents(battle);
@@ -434,15 +569,26 @@ function resolvePulse(ctx: NativeSpellContext, cast: NativeSpellCast, at: number
       harmDefense(ctx, cast, row, info, at, x, y, radius);
     supportAttackers(ctx, cast, row, info, at, x, y, radius);
     if (info.overgrowth) overgrow(ctx, row, at, x, y, radius, cast.id);
-    if (info.duplicateHousing) cloneUnits(ctx, cast, row, at, radius);
-    if (info.recallHousing) recallUnits(ctx, cast, at, radius);
-    if (info.resurrectPermil) reviveHero(ctx, row, x, y, cast, at);
+    if (info.duplicateHousing) {
+      cloneUnits(ctx, cast, row, at, radius);
+      invalidateSpellUnitGrid();
+    }
+    if (info.recallHousing) {
+      recallUnits(ctx, cast, at, radius);
+      invalidateSpellUnitGrid();
+    }
+    if (info.resurrectPermil) {
+      reviveHero(ctx, row, x, y, cast, at);
+      invalidateSpellUnitGrid();
+    }
     if (info.chainSpell && cast.hits === 0)
       castNativeSpell(battle, info.chainSpell, info.chainSpellLevel, cast.side, x, y, { at });
   } else {
     const inRange = (distance: number) => distance <= radius + 1e-9;
-    if (info.tornadoForce1 > 0) tornadoPulse(battle, cast, row, at, radius);
-    else harmAttackers(ctx, cast, row, at, x, y, inRange);
+    if (info.tornadoForce1 > 0) {
+      tornadoPulse(battle, cast, row, at, radius);
+      invalidateSpellUnitGrid();
+    } else harmAttackers(ctx, cast, row, at, x, y, inRange);
     supportDefense(battle, cast, row, at, x, y, radius);
   }
   if (cast.hits === 0 || randomRadius > 0)
@@ -511,7 +657,129 @@ function harmDefense(
     drillWalls
   ) {
     const buildings = battle.buildings;
-    for (let i = 0; i < buildings.length; i++) {
+    const bLen = buildings.length;
+    // Spatial query when building count is large and pulse covers a local area.
+    if (bLen >= 48 && limit <= 16) {
+      const grid = getSpellBuildingGrid(battle);
+      if (bLen > spellBldgSeen.length) {
+        let cap = spellBldgSeen.length;
+        while (cap < bLen) cap *= 2;
+        spellBldgSeen = new Int32Array(cap);
+        spellBldgEpoch = 0;
+      }
+      if (++spellBldgEpoch === 0x7fffffff) {
+        spellBldgSeen.fill(0);
+        spellBldgEpoch = 1;
+      }
+      const epoch = spellBldgEpoch;
+      let minGx = Math.floor((x - limit) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+      let maxGx = Math.floor((x + limit) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+      let minGy = Math.floor((y - limit) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+      let maxGy = Math.floor((y + limit) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+      if (minGx < 0) minGx = 0;
+      if (maxGx >= SPELL_GRID_DIM) maxGx = SPELL_GRID_DIM - 1;
+      if (minGy < 0) minGy = 0;
+      if (maxGy >= SPELL_GRID_DIM) maxGy = SPELL_GRID_DIM - 1;
+      const cellStart = grid.cellStart,
+        cellCount = grid.cellCount,
+        entries = grid.entries;
+      let hitCount = 0;
+      for (let gx = minGx; gx <= maxGx; gx++) {
+        const rowOff = gx * SPELL_GRID_DIM;
+        for (let gy = minGy; gy <= maxGy; gy++) {
+          const c = rowOff + gy;
+          const cnt = cellCount[c];
+          if (cnt === 0) continue;
+          const start = cellStart[c];
+          const end = start + cnt;
+          for (let e = start; e < end; e++) {
+            const bi = entries[e];
+            if (spellBldgSeen[bi] === epoch) continue;
+            spellBldgSeen[bi] = epoch;
+            if (buildings[bi].hp <= 0) continue;
+            if (hitCount >= spellBldgHits.length) {
+              const next = new Int32Array(spellBldgHits.length * 2);
+              next.set(spellBldgHits);
+              spellBldgHits = next;
+            }
+            spellBldgHits[hitCount++] = bi;
+          }
+        }
+      }
+      const ov = grid.overflow;
+      for (let oi = 0; oi < ov.length; oi++) {
+        const bi = ov[oi];
+        if (spellBldgSeen[bi] === epoch) continue;
+        spellBldgSeen[bi] = epoch;
+        if (buildings[bi].hp <= 0) continue;
+        if (hitCount >= spellBldgHits.length) {
+          const next = new Int32Array(spellBldgHits.length * 2);
+          next.set(spellBldgHits);
+          spellBldgHits = next;
+        }
+        spellBldgHits[hitCount++] = bi;
+      }
+      if (hitCount > 1) sortInt32(spellBldgHits, hitCount);
+      for (let hi = 0; hi < hitCount; hi++) {
+        const b = buildings[spellBldgHits[hi]];
+        if (b.hp <= 0) continue;
+        const size = BUILDINGS[b.kind].size;
+        const dx = x < b.x ? b.x - x : x > b.x + size ? x - b.x - size : 0;
+        if (dx > limit) continue;
+        const dy = y < b.y ? b.y - y : y > b.y + size ? y - b.y - size : 0;
+        if (dy > limit) continue;
+        if (b.kind === 'tesla' && concealedTesla(battle, b)) continue;
+        if (distance2D(dx, dy) > limit) continue;
+        if (drillWalls && b.kind === 'wall') {
+          ctx.damageBuilding(b, b.maxHp, at, true);
+          continue;
+        }
+        if (buildingSpellImmune(row, b)) continue;
+        if (damage > 0)
+          ctx.damageBuilding(
+            b,
+            damage * (flameWallPulse && b.kind === 'wall' ? info.preferredTargetDamageMod : 1),
+            at,
+            true,
+          );
+        if (poison > 0) {
+          const tick = cast.interval || 0.4;
+          if (battle.nativeFlameFlingerBurnOverlap && fixedFlamePool(cast))
+            ctx.damageBuilding(b, flameFlingerPoisonDamage(battle, b, row, at, tick), at, true);
+          else {
+            const e = buildingEffects(battle, b),
+              key = `${cast.id}`,
+              exposure = (e.burn ??= {});
+            exposure[key] ??= at;
+            const ramp = info.poisonIncreaseSlowly
+              ? Math.min(1, (at - exposure[key] + tick) / 5)
+              : 1;
+            ctx.damageBuilding(b, poison * tick * ramp, at, true);
+          }
+        }
+        if (quakeBuilding > 0) quake(ctx, cast, row, b, quakeBuilding, at);
+        if (freezeBuildings) {
+          const e = buildingEffects(battle, b);
+          if (freezePercent > 0)
+            e.chill = { until: Math.max(e.chill?.until ?? 0, at + freeze), percent: freezePercent };
+          else {
+            e.frozenUntil = Math.max(e.frozenUntil ?? 0, at + freeze);
+            battle.defenseStuns[b.id] = Math.max(battle.defenseStuns[b.id] ?? 0, e.frozenUntil);
+            delete battle.defenseTargets[b.id];
+          }
+        }
+        if (stun > 0) {
+          const e = buildingEffects(battle, b);
+          e.stunUntil = Math.max(e.stunUntil ?? 0, at + stun);
+          battle.defenseStuns[b.id] = Math.max(battle.defenseStuns[b.id] ?? 0, e.stunUntil);
+          delete battle.defenseTargets[b.id];
+        }
+        if (invisible > 0) {
+          const e = buildingEffects(battle, b);
+          e.invisibleUntil = Math.max(e.invisibleUntil ?? 0, at + invisible);
+        }
+      }
+    } else for (let i = 0; i < bLen; i++) {
       const b = buildings[i];
       if (b.hp <= 0) continue;
       const size = BUILDINGS[b.kind].size;
@@ -795,10 +1063,49 @@ function supportAttackers(
   const extraCutoff = at - 1e-9;
   const extraUntil = extraPermil > 0 ? at + (cast.interval || 0.3) + 1e-6 : 0;
   const extraCapLimit = extraHealthCap > 0 ? extraHealthCap : Infinity;
+  const castKey = extraPermil > 0 ? String(cast.id) : '';
   const heroPassives = !!battle.nativeHeroPassives;
   const needFlying = (damage < 0 && groundOnly) || jump > 0;
-  for (let i = 0; i < units.length; i++) {
-    const u = units[i];
+  // Spatial query over living units when large crowds receive repeated aura pulses.
+  let candCount = -1;
+  if (units.length >= 32 && limit <= 16) {
+    ensureSpellUnitGrid(battle);
+    let minGx = Math.floor((x - limit) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    let maxGx = Math.floor((x + limit) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    let minGy = Math.floor((y - limit) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    let maxGy = Math.floor((y + limit) / SPELL_GRID_CELL) + SPELL_GRID_OFFSET;
+    if (minGx < 0) minGx = 0;
+    if (maxGx >= SPELL_GRID_DIM) maxGx = SPELL_GRID_DIM - 1;
+    if (minGy < 0) minGy = 0;
+    if (maxGy >= SPELL_GRID_DIM) maxGy = SPELL_GRID_DIM - 1;
+    let count = 0;
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      const rowOff = gx * SPELL_GRID_DIM;
+      for (let gy = minGy; gy <= maxGy; gy++) {
+        for (let ui = spellUnitHead[rowOff + gy]; ui !== -1; ui = spellUnitNext[ui]) {
+          if (count >= spellUnitHits.length) {
+            const next = new Int32Array(spellUnitHits.length * 2);
+            next.set(spellUnitHits);
+            spellUnitHits = next;
+          }
+          spellUnitHits[count++] = ui;
+        }
+      }
+    }
+    for (let oi = 0; oi < spellUnitOverflow.length; oi++) {
+      if (count >= spellUnitHits.length) {
+        const next = new Int32Array(spellUnitHits.length * 2);
+        next.set(spellUnitHits);
+        spellUnitHits = next;
+      }
+      spellUnitHits[count++] = spellUnitOverflow[oi];
+    }
+    if (count > 1) sortInt32(spellUnitHits, count);
+    candCount = count;
+  }
+  const loopLimit = candCount >= 0 ? candCount : units.length;
+  for (let idx = 0; idx < loopLimit; idx++) {
+    const u = units[candCount >= 0 ? spellUnitHits[idx] : idx];
     if (u.hp <= 0) continue;
     const dx = u.x - x;
     if (dx > limit || dx < -limit) continue;
@@ -891,8 +1198,7 @@ function supportAttackers(
               delete prevSources[key];
               continue;
             }
-            const id = Number(key);
-            if (id === cast.id) {
+            if (key === castKey) {
               existing = source;
               continue;
             }

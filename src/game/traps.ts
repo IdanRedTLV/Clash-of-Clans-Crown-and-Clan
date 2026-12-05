@@ -94,6 +94,11 @@ interface TrapIndex {
     cy: number;
   }[];
   nearby: (Unit | undefined)[];
+  /** Incremental unit-by-id lookup cached across ticks on the same battle.units array. */
+  unitMap: Map<number, Unit>;
+  unitMapUnits: Unit[] | null;
+  unitMapLen: number;
+  unitMapDup: boolean;
 }
 const TRAP_GRID_CELL = 4;
 const TRAP_GRID_OFFSET = 2; // covers gx/gy in [-2, 13] -> tiles [-8, 56)
@@ -124,6 +129,10 @@ function trapIndex(battle: Battle): TrapIndex {
     length: battle.buildings.length,
     traps,
     nearby: [],
+    unitMap: new Map(),
+    unitMapUnits: null,
+    unitMapLen: 0,
+    unitMapDup: false,
   };
   trapIndexes.set(battle, index);
   return index;
@@ -132,28 +141,51 @@ export function stepTraps(battle: Battle, dt: number, effect: (fx: FX) => void) 
   if (battle.finished) return false;
   let changed = false;
   const index = trapIndex(battle);
-  // Id lookup over the units present when the phase began (built on first use: most ticks
-  // have no armed homing, air or spring trap to resolve).
+  // Incremental id lookup over the units present when the phase began (reuses the map across
+  // ticks instead of rebuilding over all units every tick).
   const unitsAtStart = battle.units,
     unitCount = unitsAtStart.length;
-  let units: Map<number, Unit> | undefined;
+  let unitsSynced = false;
   const unitById = (id: number) => {
-    if (!units) {
-      units = new Map();
-      for (let i = 0; i < unitCount; i++) units.set(unitsAtStart[i].id, unitsAtStart[i]);
+    if (!unitsSynced) {
+      unitsSynced = true;
+      if (index.unitMapUnits !== unitsAtStart || index.unitMapLen > unitCount) {
+        index.unitMap.clear();
+        index.unitMapUnits = unitsAtStart;
+        index.unitMapLen = 0;
+        index.unitMapDup = false;
+      }
+      if (!index.unitMapDup && index.unitMapLen < unitCount) {
+        const map = index.unitMap;
+        for (let i = index.unitMapLen; i < unitCount; i++) {
+          const u = unitsAtStart[i];
+          if (map.has(u.id)) {
+            index.unitMapDup = true;
+            break;
+          }
+          map.set(u.id, u);
+        }
+        index.unitMapLen = unitCount;
+      }
+      if (index.unitMapDup) {
+        index.unitMap.clear();
+        for (let i = 0; i < unitCount; i++) index.unitMap.set(unitsAtStart[i].id, unitsAtStart[i]);
+      }
     }
-    return units.get(id);
+    return index.unitMap.get(id);
   };
   // Flat typed-array spatial hash for trigger searches: every unresolved trap scans for
-  // living units in its trigger circle each tick. In-phase movers (bomb fling, native
-  // tornado pulls) invalidate it so later traps rebuild from live positions.
+  // living, trap-triggering units in its trigger circle each tick. In-phase movers (bomb fling,
+  // native tornado pulls) invalidate it so later traps rebuild from live positions.
   let gridBuilt = false;
+  let gridSkippedDead = false;
   let gridUnits: Unit[] = battle.units;
   let gridHasAir = false;
   let gridHasGround = false;
   const ensureGrid = () => {
     if (gridBuilt) return;
     gridBuilt = true;
+    gridSkippedDead = false;
     gridHasAir = false;
     gridHasGround = false;
     for (let k = 0; k < trapGridTouchedCount; k++) trapGridHead[trapGridTouched[k]] = -1;
@@ -169,6 +201,11 @@ export function stepTraps(battle: Battle, dt: number, effect: (fx: FX) => void) 
     }
     for (let i = 0; i < len; i++) {
       const u = list[i];
+      if (u.hp <= 0) {
+        gridSkippedDead = true;
+        continue;
+      }
+      if (!unitTriggersTraps(u)) continue;
       if (TROOPS[u.kind].flying) gridHasAir = true;
       else gridHasGround = true;
       const gx = Math.floor(u.x / TRAP_GRID_CELL) + TRAP_GRID_OFFSET;
@@ -311,7 +348,7 @@ export function stepTraps(battle: Battle, dt: number, effect: (fx: FX) => void) 
         state.impact = { x: target.x, y: target.y };
       if (d.homingSpeed) state.mine = { trail: [], nextTrail: 0 };
       // Springs resolve immediately and provide their own label and sound below.
-      if (!springCap && trap.npc !== 'santa-trap' && !isShrink)
+      if (!springCap && trap.npc !== 'santa-trap' && !isShrink) {
         effect({
           type: 'trap',
           sourceId: trap.id,
@@ -320,6 +357,9 @@ export function stepTraps(battle: Battle, dt: number, effect: (fx: FX) => void) 
           text: trap.npc ? NPC_BUILDINGS[trap.npc].name : BUILDINGS[trap.kind].name,
           color: modeAir ? 0xff746c : 0xffd175,
         });
+        // A synchronous effect callback may change unit hitpoints mid-phase; invalidate if dead units were omitted.
+        if (gridSkippedDead) gridBuilt = false;
+      }
       changed = true;
     }
     const canHit = (u: Unit) =>

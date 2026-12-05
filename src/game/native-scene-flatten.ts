@@ -112,9 +112,40 @@ function disjoint(leaves: readonly NativeMeshPose[]) {
   }
   return true;
 }
+/** Non-negative leaf colors whose additive contribution can never subtract RGB. */
+function nonNegative(p: { multiply: readonly number[]; add: readonly number[] }) {
+  for (let c = 0; c < 3; c++) {
+    if (!(p.multiply[c] >= 0 && p.add[c] >= 0)) return false;
+  }
+  return true;
+}
 /**
- * Lifts the leaves of screen/additive groups whose leaves never overlap out of their group. With
- * at most one leaf per pixel, compositing the group first changes nothing, so the leaves draw
+ * A colorless unity-alpha additive group whose first child draws onto the cleared buffer
+ * (blend 0 or 8) and whose remaining children are all additive (blend 8) with non-negative
+ * colors sums every child into `clamp(sum C_i, 0, 1)`. Adding that to any `dst >= 0` yields
+ * `clamp(dst + sum C_i, 0, 1)` pixel-for-pixel even when leaves overlap, and the alpha factor
+ * `1 - (1 - Ad) * prod(1 - Ai)` matches identically too.
+ */
+function foldPureAdditive(group: NativeGroupPose, out: NativeMeshPose[]): boolean {
+  if (group.blend !== 8 || !colorless(group) || group.multiply[3] !== 1) return false;
+  const children = group.group;
+  if (!children.length) return false;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if ('group' in child) return false;
+    if (i === 0 ? child.blend !== 0 && child.blend !== 8 : child.blend !== 8) return false;
+    if (!nonNegative(child)) return false;
+  }
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i] as NativeMeshPose;
+    out.push(child.blend === 8 ? child : { ...child, blend: 8 });
+  }
+  return true;
+}
+/**
+ * Lifts the leaves of screen/additive groups whose leaves never overlap out of their group (and
+ * pure-additive unity groups even when they overlap). With at most one leaf per pixel or pure
+ * non-negative addition, compositing the group first changes nothing, so the leaves draw
  * directly with the group's blend, alpha and color folded in (NativeMeshPose.folded). Exact, and
  * it saves an offscreen buffer, its repaints and a framebuffer switch per group per frame. Cached
  * per pose array, so shared samples (nativeScenePosesShared) fold once.
@@ -130,7 +161,9 @@ export function flattenDisjointGroups(
     let lifted: NativeMeshPose[] | undefined;
     if ('group' in pose && pose.blend !== 3 && inUnitRange(pose)) {
       foldScratch.length = 0;
-      if (
+      if (foldPureAdditive(pose, foldScratch)) {
+        lifted = foldScratch.slice();
+      } else if (
         foldLeaves(pose, pose.multiply, pose.add, pose.blend, foldScratch) &&
         foldScratch.length &&
         disjoint(foldScratch)

@@ -1341,7 +1341,6 @@ export class HUD {
     if (this.repeatedClick) setTimeout(() => (this.repeatedClick = false), 0);
   }
   private renderPending = false;
-  private drawerMarkup = '';
   private modalMarkup = '';
   private hudMarkup = '';
   private hudBattle: Battle | null = null;
@@ -1380,9 +1379,13 @@ export class HUD {
   private rafId = 0;
   /** Which drawer the current #drawer markup shows, so an update does not replay its slide-in. */
   private renderedDrawer: Drawer = null;
-  /** The pieces of the latest drawer markup, and those of the markup now in the DOM. */
-  private drawerParts: DrawerParts | null = null;
+  /** The pieces of the drawer markup now in the DOM. */
   private renderedDrawerParts: DrawerParts | null = null;
+  private armyCardCache = new Map<string, { sig: string; html: string }>();
+  private armyFillButtons: { el: HTMLButtonElement; action: string }[] | null = null;
+  private lastLiveBattleRefs: LiveBattleRefs | null = null;
+  private lastLiveBattleRef: Battle | null = null;
+  private lastLiveBattleSig = '';
   /** Every document/window listener is registered against this and removed by destroy(). */
   private readonly listeners = new AbortController();
   /** Element references used by updateLive(); dropped whenever a region is rebuilt. */
@@ -5280,32 +5283,33 @@ export class HUD {
       this.contextMarkup = contextMarkup;
       rebuilt = true;
     }
-    const drawerMarkup = this.drawer();
-    const drawerChanged = drawerMarkup !== this.drawerMarkup;
+    const nextParts = this.buildDrawerParts();
+    const drawerChanged = !this.drawerPartsEqual(this.renderedDrawerParts, nextParts);
     if (drawerChanged) {
       // Updating an open sheet (+ Add, Remove, a shop tab) must not slide it in again.
       const updatingOpenDrawer =
-        !!this.drawerMarkup && !!this.drawerPanel && this.drawerPanel === this.renderedDrawer;
-      const next = drawerMarkup ? this.drawerParts : null;
-      if (!updatingOpenDrawer || !next || !this.patchDrawer(this.renderedDrawerParts, next)) {
+        !!this.renderedDrawerParts && !!this.drawerPanel && this.drawerPanel === this.renderedDrawer;
+      if (!updatingOpenDrawer || !nextParts || !this.patchDrawer(this.renderedDrawerParts, nextParts)) {
         if (armyDrawer && drawerBody) {
           drawerScroll = drawerBody.scrollLeft;
           drawerScrollY = drawerBody.scrollTop;
         }
-        this.drawerEl.innerHTML = drawerMarkup;
+        this.drawerEl.innerHTML = nextParts
+          ? `${nextParts.open}${nextParts.head}${nextParts.body}${nextParts.items.join('')}</div>${nextParts.foot}</section>`
+          : '';
+        this.armyFillButtons = null;
         drawerRebuilt = true;
         if (updatingOpenDrawer)
           this.drawerEl
             .querySelector<HTMLElement>('.drawer-sheet')
             ?.style.setProperty('animation', 'none');
       }
-      this.renderedDrawerParts = next;
-      this.drawerMarkup = drawerMarkup;
-      this.renderedDrawer = drawerMarkup ? this.drawerPanel : null;
+      this.renderedDrawerParts = nextParts;
+      this.renderedDrawer = nextParts ? this.drawerPanel : null;
       rebuilt = true;
     }
-    this.renderedShopTab = drawerMarkup ? nextShopTab : null;
-    if (drawerMarkup && this.drawerParts?.fills) this.updateArmyFill(this.drawerParts.fills);
+    this.renderedShopTab = nextParts ? nextShopTab : null;
+    if (nextParts?.fills) this.updateArmyFill(nextParts.fills);
     this.drawerEl.classList.toggle('dragging', this.dragging);
     // An open sheet owns the bottom of the screen, so the bars beneath it step aside.
     this.root.classList.toggle('drawer-open', !!this.drawerPanel && !b);
@@ -5577,6 +5581,20 @@ export class HUD {
    * their input events run. Returns false when the sheet or body structure differs
    * and the caller must rebuild the whole sheet.
    */
+  private drawerPartsEqual(a: DrawerParts | null, b: DrawerParts | null) {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    if (
+      a.open !== b.open ||
+      a.head !== b.head ||
+      a.body !== b.body ||
+      a.foot !== b.foot ||
+      a.items.length !== b.items.length
+    )
+      return false;
+    for (let i = 0; i < a.items.length; i++) if (a.items[i] !== b.items[i]) return false;
+    return true;
+  }
   private patchDrawer(prev: DrawerParts | null, next: DrawerParts) {
     const sheet = this.drawerEl.firstElementChild;
     if (
@@ -5587,9 +5605,10 @@ export class HUD {
       sheet.children.length !== 3
     )
       return false;
-    const [head, body, foot] = Array.from(sheet.children);
+    const head = sheet.children[0],
+      body = sheet.children[1],
+      foot = sheet.children[2];
     if (body.children.length !== prev.items.length) return false;
-    const tiles = Array.from(body.children);
     if (prev.head !== next.head) {
       if (this.drawerPanel === 'army') {
         // Replacing a select during its input event can stall WebKit's native picker.
@@ -5614,26 +5633,59 @@ export class HUD {
         }
       } else head.outerHTML = next.head;
     }
-    if (prev.items.length !== next.items.length) body.innerHTML = next.items.join('');
-    else
-      next.items.forEach((markup, i) => {
-        if (markup !== prev.items[i]) tiles[i].outerHTML = markup;
-      });
+    if (prev.items.length !== next.items.length) {
+      body.innerHTML = next.items.join('');
+      this.armyFillButtons = null;
+    } else {
+      const children = body.children;
+      for (let i = 0; i < next.items.length; i++) {
+        const markup = next.items[i];
+        if (markup !== prev.items[i]) {
+          children[i].outerHTML = markup;
+          if (this.armyFillButtons) {
+            const freshBtn = children[i].querySelector<HTMLButtonElement>('[data-army-fill]');
+            const freshAction = freshBtn?.dataset.action;
+            if (freshBtn && freshAction) {
+              let updated = false;
+              for (let j = 0; j < this.armyFillButtons.length; j++) {
+                if (this.armyFillButtons[j].action === freshAction) {
+                  this.armyFillButtons[j].el = freshBtn;
+                  updated = true;
+                  break;
+                }
+              }
+              if (!updated) this.armyFillButtons = null;
+            }
+          }
+        }
+      }
+    }
     if (prev.foot !== next.foot) foot.outerHTML = next.foot;
     return true;
   }
   /** Fill availability changes on almost every Army edit. Keep the cards and buttons mounted. */
   private updateArmyFill(fills: ReadonlyMap<string, ArmyFill>) {
-    this.drawerEl.querySelectorAll<HTMLButtonElement>('[data-army-fill]').forEach((control) => {
-      const action = control.dataset.action;
-      const fill = action && fills.get(action);
-      if (!fill) return;
+    let controls = this.armyFillButtons;
+    if (!controls) {
+      const nodes = this.drawerEl.querySelectorAll<HTMLButtonElement>('[data-army-fill]');
+      controls = [];
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        const action = el.dataset.action;
+        if (action) controls.push({ el, action });
+      }
+      this.armyFillButtons = controls;
+    }
+    for (let i = 0; i < controls.length; i++) {
+      const { el: control, action } = controls[i];
+      const fill = fills.get(action);
+      if (!fill) continue;
       const label = fill.room ? `Fill +${fill.room}` : 'Fill';
       if (control.textContent !== label) control.textContent = label;
       if (control.disabled !== !fill.room) control.disabled = !fill.room;
       if (control.getAttribute('aria-label') !== fill.description)
         control.setAttribute('aria-label', fill.description);
-    });
+    }
   }
   /**
    * Looping decorations (full storage glow) are restarted whenever #hud is rebuilt.
@@ -7357,7 +7409,20 @@ export class HUD {
   }
   private patchLiveBattle(live: LiveBattleRefs | null) {
     if (!live) return;
-    const view = battleLiveView(this.model);
+    const m = this.model;
+    const b = m.battle;
+    if (!b) return;
+    const sig = `${b.elapsed}|${b.prep}|${b.started ? 1 : 0}|${b.finished ? 1 : 0}|${b.destruction}|${b.stars}|${b.units.length}|${m.revision}|${m.activeTroop ?? ''}|${m.activeSpell ?? ''}|${m.activeHero ?? ''}|${m.replay ? `${m.replay.time}:${m.replay.paused ? 1 : 0}:${m.replay.speed}` : ''}`;
+    if (
+      this.lastLiveBattleRefs === live &&
+      this.lastLiveBattleRef === b &&
+      this.lastLiveBattleSig === sig
+    )
+      return;
+    this.lastLiveBattleRefs = live;
+    this.lastLiveBattleRef = b;
+    this.lastLiveBattleSig = sig;
+    const view = battleLiveView(m);
     if (!view) return;
     const clockNote = this.liveClockNote(view);
     if (live.lastClockNote !== clockNote) {
@@ -9653,38 +9718,54 @@ export class HUD {
     return `<div class="army-filters" role="search"><input id="army-search" type="search" placeholder="Search" aria-label="Search troops and spells" maxlength="40" autocomplete="off" value="${html(f.query)}"><select id="army-show" aria-label="Army availability">${option('all', 'All', f.show)}${option('unlocked', 'Unlocked', f.show)}${option('ready', 'Prepared', f.show)}</select><select id="army-family" aria-label="Army family">${option('all', 'Any family', f.family)}${option('elixir', 'Elixir', f.family)}${option('dark', 'Dark', f.family)}${option('super', 'Super', f.family)}${option('siege', 'Siege', f.family)}${option('spells', 'Spells', f.family)}</select></div>`;
   }
   /** Whether a catalog tile passes the Army drawer's search and filters. */
-  private armyShown(kind: TroopKind | SpellKind, spell: boolean) {
+  private armyShown(kind: TroopKind | SpellKind, spell: boolean, queryNorm?: string, unlockedOverride?: boolean) {
     const m = this.model,
       f = this.armyFilter;
-    const name = (spell ? SPELLS[kind as SpellKind] : TROOPS[kind as TroopKind]).name;
-    const query = f.query.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-    if (
-      query &&
-      !name
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]/gu, '')
-        .includes(query)
-    )
-      return false;
-    const unlocked = spell
-      ? m.spellUnlocked(kind as SpellKind)
-      : m.troopUnlocked(kind as TroopKind);
-    const ready = spell
-      ? m.state.spells[kind as SpellKind] > 0
-      : m.state.army[kind as TroopKind] > 0;
-    if ((f.show === 'unlocked' && !unlocked) || (f.show === 'ready' && !ready)) return false;
-    if (f.family === 'all') return true;
-    if (spell) return f.family === 'spells';
-    return troopFamily(kind as TroopKind) === f.family;
+    if (f.family !== 'all') {
+      if (spell ? f.family !== 'spells' : troopFamily(kind as TroopKind) !== f.family)
+        return false;
+    }
+    const query =
+      queryNorm !== undefined
+        ? queryNorm
+        : f.query
+          ? f.query.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+          : '';
+    if (query) {
+      const name = (spell ? SPELLS[kind as SpellKind] : TROOPS[kind as TroopKind]).name;
+      if (
+        !name
+          .toLowerCase()
+          .replace(/[^\p{L}\p{N}]/gu, '')
+          .includes(query)
+      )
+        return false;
+    }
+    if (f.show === 'ready') {
+      const ready = spell
+        ? m.state.spells[kind as SpellKind] > 0
+        : m.state.army[kind as TroopKind] > 0;
+      if (!ready) return false;
+    } else if (f.show === 'unlocked') {
+      const unlocked =
+        unlockedOverride !== undefined
+          ? unlockedOverride
+          : spell
+            ? m.spellUnlocked(kind as SpellKind)
+            : m.troopUnlocked(kind as TroopKind);
+      if (!unlocked) return false;
+    }
+    return true;
   }
   private resetArmyScroll() {
     this.drawerEl.querySelector('.army-strip')?.scrollTo(0, 0);
   }
-  private armyCapacityView(kind: 'troops' | 'spells') {
+  private armyCapacityView(kind: 'troops' | 'spells', limitOverride?: number) {
     const m = this.model;
     const amount =
       kind === 'troops' ? m.armySize + m.queuedSize : m.spellHousing + m.queuedSpellHousing;
-    const limit = kind === 'troops' ? m.capacity : m.spellCapacity;
+    const limit =
+      limitOverride !== undefined ? limitOverride : kind === 'troops' ? m.capacity : m.spellCapacity;
     const meter = capacityPresentation(amount, limit);
     const spaces = (count: number) => `${count} ${count === 1 ? 'space' : 'spaces'}`;
     const description =
@@ -9705,8 +9786,8 @@ export class HUD {
       label: `Show ${kind}, ${amount} of ${limit} housing spaces`,
     };
   }
-  private armyCapacityButton(kind: 'troops' | 'spells') {
-    const { amount, limit, meter, description, label } = this.armyCapacityView(kind);
+  private armyCapacityButton(kind: 'troops' | 'spells', limitOverride?: number) {
+    const { amount, limit, meter, description, label } = this.armyCapacityView(kind, limitOverride);
     const name = kind === 'troops' ? 'Troops' : 'Spells';
     return button(
       `army-jump:${kind}`,
@@ -9715,15 +9796,21 @@ export class HUD {
       `data-army-capacity="${kind}" aria-label="${label}" aria-description="${description}" title="${description}" data-capacity-state="${meter.state}" style="--capacity-used:${pct(meter.percent)}"`,
     );
   }
-  private drawer() {
-    if (!this.drawerPanel || this.model.battle) return '';
+  private buildDrawerParts(): DrawerParts | null {
+    if (!this.drawerPanel || this.model.battle) return null;
     const titles = { shop: 'Shop', army: 'Army' };
-    const body: Pick<DrawerParts, 'body' | 'items' | 'foot' | 'fills'> =
-      this.drawerPanel === 'shop' ? this.shop() : this.army();
-    if (this.drawerPanel === 'shop') body.body = body.body.replace('>', ` id="shop-category-panel" role="tabpanel" aria-labelledby="shop-tab-${this.tab.toLowerCase()}">`);
-    const head = `<header class="drawer-head${this.drawerPanel === 'army' ? ' army-head' : ''}"><h2 tabindex="-1">${titles[this.drawerPanel]}</h2>${this.drawerPanel === 'shop' ? `<div class="shop-tabs" role="tablist" aria-label="Building category">${['All', 'Resources', 'Army', 'Defenses', 'Traps', DECORATION_TEXTS.shopTab, GEM_TEXTS.treasureTab].map((t) => button(`tab:${t}`, t, `tab ${this.tab === t ? 'active' : ''}`, `id="shop-tab-${t.toLowerCase()}" role="tab" aria-selected="${this.tab === t}" tabindex="${this.tab === t ? 0 : -1}" aria-controls="shop-category-panel"`)).join('')}</div>` : `<nav class="army-categories" aria-label="Army catalog">${this.armyCapacityButton('troops')}${this.armyCapacityButton('spells')}</nav>${this.armyFilters()}`}<button class="square-btn small close-btn" data-action="close-drawer" aria-label="Close">${icon('X', 22)}</button></header>`;
+    const body: Pick<DrawerParts, 'body' | 'items' | 'foot' | 'fills'> & {
+      capTroops?: number;
+      capSpells?: number;
+    } = this.drawerPanel === 'shop' ? this.shop() : this.army();
+    if (this.drawerPanel === 'shop')
+      body.body = body.body.replace(
+        '>',
+        ` id="shop-category-panel" role="tabpanel" aria-labelledby="shop-tab-${this.tab.toLowerCase()}">`,
+      );
+    const head = `<header class="drawer-head${this.drawerPanel === 'army' ? ' army-head' : ''}"><h2 tabindex="-1">${titles[this.drawerPanel]}</h2>${this.drawerPanel === 'shop' ? `<div class="shop-tabs" role="tablist" aria-label="Building category">${['All', 'Resources', 'Army', 'Defenses', 'Traps', DECORATION_TEXTS.shopTab, GEM_TEXTS.treasureTab].map((t) => button(`tab:${t}`, t, `tab ${this.tab === t ? 'active' : ''}`, `id="shop-tab-${t.toLowerCase()}" role="tab" aria-selected="${this.tab === t}" tabindex="${this.tab === t ? 0 : -1}" aria-controls="shop-category-panel"`)).join('')}</div>` : `<nav class="army-categories" aria-label="Army catalog">${this.armyCapacityButton('troops', body.capTroops)}${this.armyCapacityButton('spells', body.capSpells)}</nav>${this.armyFilters()}`}<button class="square-btn small close-btn" data-action="close-drawer" aria-label="Close">${icon('X', 22)}</button></header>`;
     const open = `<section class="drawer-sheet" data-drawer="${this.drawerPanel}" aria-label="${titles[this.drawerPanel]}">`;
-    this.drawerParts = {
+    return {
       open,
       head,
       body: body.body,
@@ -9731,7 +9818,6 @@ export class HUD {
       foot: body.foot,
       fills: body.fills,
     };
-    return `${open}${head}${body.body}${body.items.join('')}</div>${body.foot}</section>`;
   }
   /** Resource and builder shortcuts reveal the matching card, not the previous category offset. */
   private revealShopTile(selector: string) {
@@ -9903,15 +9989,46 @@ export class HUD {
       fills.set(action, { room, description });
       return button(action, 'Fill', 'game-btn stone shop-buy tiny', 'data-army-fill');
     };
-    const upgradingFacilities = (['barracks', 'spellfactory'] as const)
-      .filter((kind) =>
-        m.state.buildings.some((b) => b.kind === kind && !b.constructing && !!b.upgradeEnd),
-      )
-      .map((kind) => BUILDINGS[kind].name);
+    // Single pass over village buildings for all facility levels and upgrade flags
+    // instead of rescanning hundreds of buildings inside every troop and spell card.
+    const facilityLevels: Record<string, number> = {
+      barracks: 0,
+      darkbarracks: 0,
+      workshop: 0,
+      spellfactory: 0,
+      darkspellfactory: 0,
+    };
+    let thLevel = 1;
+    let campCap = 0;
+    let barracksUpgrading = false;
+    let spellFactoryUpgrading = false;
+    const buildings = m.state.buildings;
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      if (b.kind === 'townhall') {
+        thLevel = b.level;
+        continue;
+      }
+      if (b.constructing) continue;
+      if (b.kind === 'camp') {
+        campCap += campCapacity(b.level);
+        continue;
+      }
+      if (b.kind in facilityLevels) {
+        if (b.level > facilityLevels[b.kind]) facilityLevels[b.kind] = b.level;
+        if (b.upgradeEnd) {
+          if (b.kind === 'barracks') barracksUpgrading = true;
+          else if (b.kind === 'spellfactory') spellFactoryUpgrading = true;
+        }
+      }
+    }
+    const upgradingFacilities: string[] = [];
+    if (barracksUpgrading) upgradingFacilities.push(BUILDINGS.barracks.name);
+    if (spellFactoryUpgrading) upgradingFacilities.push(BUILDINGS.spellfactory.name);
     const preparationLabel = upgradingFacilities.length
       ? 'Free &amp; instant during upgrades'
       : 'Free &amp; instant preparation';
-    const troopSpace = m.capacity - m.armySize - m.queuedSize;
+    const troopSpace = campCap - m.armySize - m.queuedSize;
     const spellCapacity = m.spellCapacity;
     const spellSpaceLeft = spellCapacity - m.spellHousing;
     const spellRoomSpace = spellSpaceLeft - m.queuedSpellHousing;
@@ -9933,6 +10050,9 @@ export class HUD {
         )
       : '';
     const power = m.boostLeft('army');
+    const powerActive = power > 0;
+    const superPotionCount = m.magicItemCount('super-potion');
+    const darkBalance = m.state.dark;
     const preparationNote = overCapacity
       ? overTroops && overSpells
         ? 'Your army is kept. Deploy or remove troops and spells to make room.'
@@ -9951,9 +10071,101 @@ export class HUD {
         : '';
     const readyCount = (category: 'troop' | 'spell', k: TroopKind | SpellKind, count: number) =>
       `<span class="army-prepared-count"><b data-army-count="${category}:${k}">${count}</b> ready</span>`;
+    const queryNorm = this.armyFilter.query
+      ? this.armyFilter.query.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+      : '';
+    const troopIssueFast = (k: TroopKind): { label: string; message: string } | null => {
+      const original = superOriginal(k),
+        name = TROOPS[k].name;
+      if (original) {
+        const townHall = m.superMinimumTownHall(k);
+        if (thLevel < townHall)
+          return {
+            label: `TH${townHall} required`,
+            message: `${name} requires Town Hall ${townHall}.`,
+          };
+        const minimum = superMinimum(k),
+          baseName = TROOPS[original].name;
+        if (m.troopLevel(original) < minimum)
+          return {
+            label: `${baseName} level ${minimum}`,
+            message: `${name} requires ${baseName} level ${minimum}.`,
+          };
+        if ((m.state.superBoosts?.[k] ?? 0) <= m.clock)
+          return { label: 'Boost to train', message: `Activate the ${name} boost before training.` };
+      }
+      const facility = troopFacility(k),
+        req = TROOP_UNLOCK[k];
+      if ((facilityLevels[facility] ?? 0) < req)
+        return {
+          label: `${BUILDINGS[facility].name} ${req}`,
+          message: `${name} requires a completed level ${req} ${BUILDINGS[facility].name}.`,
+        };
+      return null;
+    };
+    const spellIssueFast = (k: SpellKind): { label: string; message: string } | null => {
+      const facility = spellFactory(k),
+        req = SPELL_UNLOCK[k];
+      if ((facilityLevels[facility] ?? 0) >= req) return null;
+      const name = BUILDINGS[facility].name;
+      return {
+        label: `${name} ${req}`,
+        message: `${SPELLS[k].name} requires a completed level ${req} ${name}.`,
+      };
+    };
+    const cardCache = this.armyCardCache;
     const troopTile = (k: TroopKind) => {
-      const level = m.armyLevel(k);
       const researchLevel = m.troopLevel(k);
+      const level = powerActive ? m.armyLevel(k) : researchLevel;
+      const issue = troopIssueFast(k);
+      const unlocked = !issue;
+      const superBase = superOriginal(k);
+      const boostEnd = superBase ? (m.state.superBoosts?.[k] ?? 0) : 0;
+      const activeBoost = boostEnd > m.clock && !!superBase;
+      const siege = isSiege(k);
+      const space = TROOPS[k].space;
+      const room =
+        m.battle || !unlocked
+          ? 0
+          : siege
+            ? Math.max(0, siegeCapacity - siegeCount)
+            : unitsThatFit(troopSpace, space);
+      const blocked = room === 0;
+      const prepared = m.state.army[k] ?? 0;
+      const missingSpace = space - troopSpace;
+      const capacityLabel = siege
+        ? siegeCount >= siegeCapacity
+          ? 'Reserve full'
+          : null
+        : missingSpace > 0
+          ? `${missingSpace} more space${missingSpace === 1 ? '' : 's'}`
+          : null;
+      const fillDesc = `Fill: add ${room} ${TROOPS[k].name}${siege ? '' : `, ${room * space} housing space${room * space === 1 ? '' : 's'}`}`;
+      const fillMarkup = fill(`train-fill:${k}`, room, fillDesc);
+      const cancelKey =
+        activeBoost && this.superCancelConfirm?.kind === k && this.superCancelConfirm.end === boostEnd
+          ? '1'
+          : '0';
+      // Active super boosts show a live countdown timer; all other cards (including unboosted
+      // super troops) depend only on their static tuple and cache cleanly across edits.
+      const canCache = !activeBoost && !m.battle;
+      const offerBoost = !!superBase && boostEnd <= m.clock;
+      const boostTownHall = superBase ? m.superMinimumTownHall(k) : 0;
+      const boostRequirementsMet =
+        !!superBase && thLevel >= boostTownHall && m.troopLevel(superBase) >= superMinimum(k);
+      const boostCapacity =
+        boostRequirementsMet && offerBoost ? m.superBoostCapacityIssue(k) : null;
+      const boostPrice = offerBoost ? Number(superLicence(k)?.ResourceCost ?? 0) : 0;
+      const boostShort = offerBoost && darkBalance < boostPrice;
+      const boostStorage = boostShort && boostPrice > darkCapacity;
+      const cacheKey = `t:${k}`;
+      const sig = canCache
+        ? `${level}|${researchLevel}|${prepared}|${blocked ? 1 : 0}|${room >= 5 ? 1 : 0}|${capacityLabel ?? ''}|${issue?.label ?? ''}|${siege ? `${siegeCount}/${siegeCapacity}` : ''}|${offerBoost ? `${boostRequirementsMet ? 1 : 0}:${boostShort ? 1 : 0}:${boostStorage ? 1 : 0}:${boostCapacity ?? ''}:${superPotionCount}` : ''}`
+        : '';
+      if (canCache) {
+        const hit = cardCache.get(cacheKey);
+        if (hit && hit.sig === sig) return hit.html;
+      }
       const d = m.troopStats(k, level),
         direct = !troopSummonsOnly(nativeUnitStats(k, level)),
         launcher =
@@ -9966,41 +10178,14 @@ export class HUD {
             : k === 'flameflinger' && (!m.battle || m.battle.nativeFlameFlingerBursts)
               ? damageNumber(flameFlingerBurstStats(level).damage)
               : d.damage;
-      const boostEnd = m.state.superBoosts?.[k] ?? 0;
-      const activeBoost = boostEnd > m.clock && !!superOriginal(k);
       const boostStatus = activeBoost
         ? `<small class="boost-left">${icon('Clock3', 11)} Boosted · <b data-boost-end="${boostEnd}">${time((boostEnd - m.clock) / 1000)}</b> left</small>`
         : '';
       const cancelBoost = activeBoost
-        ? this.superCancelConfirm?.kind === k && this.superCancelConfirm.end === boostEnd
+        ? cancelKey === '1'
           ? `<small class="army-boost-requirement">Remove all prepared ${d.name} troops and end the boost without a refund?</small>${button('super-cancel-keep', 'Keep boost', 'game-btn stone shop-buy')}${button(`super-cancel-confirm:${k}`, 'Confirm cancellation', 'game-btn red shop-buy')}`
           : button(`super-cancel-request:${k}`, 'Cancel boost', 'game-btn stone shop-buy')
         : '';
-      const issue = m.troopTrainingIssue(k);
-      const unlocked = !issue;
-      const superBase = superOriginal(k);
-      const boostTownHall = m.superMinimumTownHall(k);
-      const boostRequirementsMet =
-        superBase && m.townhallLevel >= boostTownHall && m.troopLevel(superBase) >= superMinimum(k);
-      const boostCapacity =
-        boostRequirementsMet && boostEnd <= m.clock ? m.superBoostCapacityIssue(k) : null;
-      const siege = isSiege(k);
-      const room =
-        m.battle || !unlocked
-          ? 0
-          : siege
-            ? Math.max(0, siegeCapacity - siegeCount)
-            : unitsThatFit(troopSpace, TROOPS[k].space);
-      const blocked = room === 0;
-      const prepared = m.state.army[k] ?? 0;
-      const missingSpace = d.space - troopSpace;
-      const capacityLabel = siege
-        ? siegeCount >= siegeCapacity
-          ? 'Reserve full'
-          : null
-        : missingSpace > 0
-          ? `${missingSpace} more space${missingSpace === 1 ? '' : 's'}`
-          : null;
       const addHint =
         issue?.message ??
         (capacityLabel
@@ -10008,10 +10193,6 @@ export class HUD {
             ? 'Remove a Siege Machine or upgrade the Workshop to make room.'
             : 'Remove troops or upgrade an Army Camp to make room.'
           : 'Hold to keep adding');
-      const offerBoost = !!superBase && boostEnd <= m.clock;
-      const boostPrice = Number(superLicence(k)?.ResourceCost ?? 0);
-      const boostShort = m.state.dark < boostPrice;
-      const boostStorage = boostShort && boostPrice > darkCapacity;
       const boostRestriction = !boostRequirementsMet
         ? (issue?.message ?? 'Research the original troop first')
         : (boostCapacity ??
@@ -10020,7 +10201,7 @@ export class HUD {
             : boostShort
               ? 'Need Dark Elixir — review a gem offer'
               : 'Activate for 3 days'));
-      const potionCount = offerBoost ? m.magicItemCount('super-potion') : 0;
+      const potionCount = offerBoost ? superPotionCount : 0;
       const boostActions = offerBoost
         ? button(
             `boost-super:${k}`,
@@ -10040,31 +10221,58 @@ export class HUD {
       const boostDetails = offerBoost
         ? `<small class="army-boost-requirement">3 days · TH${boostTownHall} · ${TROOPS[superBase!].name} level ${superMinimum(k)}</small>${boostCapacity ? `<small class="army-boost-requirement">${html(boostCapacity)}</small>` : boostStorage && boostRequirementsMet ? '<small class="army-boost-requirement">Upgrade storage</small>' : boostShort && boostRequirementsMet ? '<small class="army-boost-requirement">Need Dark Elixir</small>' : ''}`
         : '';
-      return `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="troops" data-army-super="${!!superBase}" data-army-prepared="${prepared > 0}" data-army-state="${issue ? 'locked' : blocked ? 'capacity' : m.state.army[k] ? 'prepared' : 'ready'}"><div class="shop-tile-art"${blocked ? '' : ` data-add="train:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false">${d.flying ? '<span class="air-tag">AIR</span>' : ''}${readyCount('troop', k, prepared)}</div><h3>${d.name} ${level > researchLevel ? `<small class="potion-level" title="Power Potion">★${m.troopDisplayLevel(k) + level - researchLevel}</small>` : `<small>★${m.troopDisplayLevel(k)}</small>`}</h3>${button(`troop-info:${k}`, `${icon('Info', 13)} ${direct ? d.role : 'SUMMONER'}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count army-stats"><span title="Hitpoints">${icon('Heart', 11)} ${d.hp}</span><span title="${launcher ? 'Barrels' : direct ? 'Damage' : 'Summons'}">${launcher ? `${icon('Sparkles', 11)} ${launcher.count} barrels` : direct ? `${icon('Swords', 11)} ${hit}` : `${icon('Sparkles', 11)} Summons`}</span><span title="${siege ? 'Siege reserve space' : 'Housing space'}">${icon('Users', 11)} ${d.space}</span></small>${boostStatus}${boostActions}${button(`train:${k}`, issue ? `${icon('LockKeyhole', 13)} <span>${html(issue.label)}</span>` : (capacityLabel ?? '+ Add'), `game-btn ${blocked ? 'stone' : 'green'} shop-buy catalog-wrap`, `${blocked ? 'disabled' : ''} data-repeat title="${html(addHint)}" aria-description="${html(addHint)}" aria-label="${html(issue ? `${d.name}: ${issue.label}` : capacityLabel ? `${d.name}: ${capacityLabel}` : `Add one ${d.name}`)}"`)}<span class="army-bulk">${button(`train-five:${k}`, `×5`, 'game-btn stone shop-buy tiny', `${room < 5 ? 'disabled' : ''} aria-label="Add five ${html(d.name)}"`)}${fill(`train-fill:${k}`, room, `Fill: add ${room} ${d.name}${siege ? '' : `, ${room * d.space} housing space${room * d.space === 1 ? '' : 's'}`}`)}</span><span class="army-bulk">${button(`remove-troop:${k}`, `${icon('Minus', 12)} 1`, 'army-remove', `aria-label="Remove one ${d.name}" title="Remove one ${d.name}" data-repeat ${m.state.army[k] ? '' : 'disabled'}`)}${button(`remove-all-troop:${k}`, `${icon('Minus', 12)} All`, 'army-remove', `aria-label="Remove every ${d.name}" title="Remove every ${d.name}" ${m.state.army[k] > 1 ? '' : 'disabled'}`)}</span><small class="shop-note">${siege ? `Reserve ${siegeCount}/${siegeCapacity} · one per battle` : `${d.space} housing space${d.space === 1 ? '' : 's'}`}</small>${boostDetails}${cancelBoost}</article>`;
+      const markup = `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="troops" data-army-super="${!!superBase}" data-army-prepared="${prepared > 0}" data-army-state="${issue ? 'locked' : blocked ? 'capacity' : prepared ? 'prepared' : 'ready'}"><div class="shop-tile-art"${blocked ? '' : ` data-add="train:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false">${d.flying ? '<span class="air-tag">AIR</span>' : ''}${readyCount('troop', k, prepared)}</div><h3>${d.name} ${level > researchLevel ? `<small class="potion-level" title="Power Potion">★${m.troopDisplayLevel(k) + level - researchLevel}</small>` : `<small>★${m.troopDisplayLevel(k)}</small>`}</h3>${button(`troop-info:${k}`, `${icon('Info', 13)} ${direct ? d.role : 'SUMMONER'}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count army-stats"><span title="Hitpoints">${icon('Heart', 11)} ${d.hp}</span><span title="${launcher ? 'Barrels' : direct ? 'Damage' : 'Summons'}">${launcher ? `${icon('Sparkles', 11)} ${launcher.count} barrels` : direct ? `${icon('Swords', 11)} ${hit}` : `${icon('Sparkles', 11)} Summons`}</span><span title="${siege ? 'Siege reserve space' : 'Housing space'}">${icon('Users', 11)} ${d.space}</span></small>${boostStatus}${boostActions}${button(`train:${k}`, issue ? `${icon('LockKeyhole', 13)} <span>${html(issue.label)}</span>` : (capacityLabel ?? '+ Add'), `game-btn ${blocked ? 'stone' : 'green'} shop-buy catalog-wrap`, `${blocked ? 'disabled' : ''} data-repeat title="${html(addHint)}" aria-description="${html(addHint)}" aria-label="${html(issue ? `${d.name}: ${issue.label}` : capacityLabel ? `${d.name}: ${capacityLabel}` : `Add one ${d.name}`)}"`)}<span class="army-bulk">${button(`train-five:${k}`, `×5`, 'game-btn stone shop-buy tiny', `${room < 5 ? 'disabled' : ''} aria-label="Add five ${html(d.name)}"`)}${fillMarkup}</span><span class="army-bulk">${button(`remove-troop:${k}`, `${icon('Minus', 12)} 1`, 'army-remove', `aria-label="Remove one ${d.name}" title="Remove one ${d.name}" data-repeat ${prepared ? '' : 'disabled'}`)}${button(`remove-all-troop:${k}`, `${icon('Minus', 12)} All`, 'army-remove', `aria-label="Remove every ${d.name}" title="Remove every ${d.name}" ${prepared > 1 ? '' : 'disabled'}`)}</span><small class="shop-note">${siege ? `Reserve ${siegeCount}/${siegeCapacity} · one per battle` : `${d.space} housing space${d.space === 1 ? '' : 's'}`}</small>${boostDetails}${cancelBoost}</article>`;
+      if (canCache) cardCache.set(cacheKey, { sig, html: markup });
+      return markup;
     };
     const spellTile = (k: SpellKind) => {
-      const level = m.armySpellLevel(k),
-        d = m.spellStats(k, level);
-      const issue = m.spellTrainingIssue(k);
+      const researchLevel = m.spellLevel(k);
+      const level = powerActive ? m.armySpellLevel(k) : researchLevel;
+      const issue = spellIssueFast(k);
       const unlocked = !issue;
-      const room = m.battle || !unlocked ? 0 : unitsThatFit(spellRoomSpace, SPELLS[k].space);
-      const missingSpace = d.space - spellRoomSpace;
+      const space = SPELLS[k].space;
+      const room = m.battle || !unlocked ? 0 : unitsThatFit(spellRoomSpace, space);
+      const missingSpace = space - spellRoomSpace;
       const blocked = room === 0;
       const prepared = m.state.spells[k] ?? 0;
       const capacityLabel =
         missingSpace > 0 ? `${missingSpace} more space${missingSpace === 1 ? '' : 's'}` : null;
+      const fillMarkup = fill(
+        `brew-fill:${k}`,
+        room,
+        `Fill: add ${room} ${SPELLS[k].name}, ${room * space} spell space${room * space === 1 ? '' : 's'}`,
+      );
+      const cacheKey = `s:${k}`;
+      const sig = `${level}|${researchLevel}|${prepared}|${blocked ? 1 : 0}|${spellCapacity ? 1 : 0}|${capacityLabel ?? ''}|${issue?.label ?? ''}`;
+      const hit = cardCache.get(cacheKey);
+      if (hit && hit.sig === sig) return hit.html;
+      const d = m.spellStats(k, level);
       const addHint =
         issue?.message ??
         (capacityLabel
           ? 'Remove spells or upgrade a Spell Factory to make room.'
           : 'Hold to keep adding');
-      return `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="spells" data-army-prepared="${prepared > 0}" data-army-state="${issue ? 'locked' : blocked ? 'capacity' : m.state.spells[k] ? 'prepared' : 'ready'}"><div class="shop-tile-art"${blocked || !spellCapacity ? '' : ` data-add="brew:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false">${readyCount('spell', k, prepared)}</div><h3>${d.name.replace(' Spell', '')} ${level > m.spellLevel(k) ? `<small class="potion-level" title="Power Potion">★${level}</small>` : `<small>★${level}</small>`}</h3>${button(`spell-info:${k}`, `${icon('Info', 13)} ${d.role}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count">${d.effect}</small>${button(`brew:${k}`, issue ? `${icon('LockKeyhole', 13)} <span>${html(issue.label)}</span>` : (capacityLabel ?? '+ Add'), `game-btn ${blocked || !spellCapacity ? 'stone' : 'green'} shop-buy catalog-wrap`, `${blocked || !spellCapacity ? 'disabled' : ''} data-repeat title="${html(addHint)}" aria-description="${html(addHint)}" aria-label="${html(issue ? `${d.name}: ${issue.label}` : capacityLabel ? `${d.name}: ${capacityLabel}` : `Add one ${d.name}`)}"`)}${fill(`brew-fill:${k}`, room, `Fill: add ${room} ${d.name}, ${room * d.space} spell space${room * d.space === 1 ? '' : 's'}`)}<span class="army-bulk">${button(`remove-spell:${k}`, `${icon('Minus', 12)} 1`, 'army-remove', `aria-label="Remove one ${d.name}" title="Remove one ${d.name}" data-repeat ${m.state.spells[k] ? '' : 'disabled'}`)}${button(`remove-all-spell:${k}`, `${icon('Minus', 12)} All`, 'army-remove', `aria-label="Remove every ${d.name}" title="Remove every ${d.name}" ${m.state.spells[k] > 1 ? '' : 'disabled'}`)}</span><small class="shop-note">${d.space} spell space${d.space === 1 ? '' : 's'}</small></article>`;
+      const markup = `<article class="shop-tile army-tile ${unlocked ? '' : 'army-locked'}" data-army-category="spells" data-army-prepared="${prepared > 0}" data-army-state="${issue ? 'locked' : blocked ? 'capacity' : prepared ? 'prepared' : 'ready'}"><div class="shop-tile-art"${blocked || !spellCapacity ? '' : ` data-add="brew:${k}" data-repeat`}><img src="${hudAsset(k)}" alt="" draggable="false">${readyCount('spell', k, prepared)}</div><h3>${d.name.replace(' Spell', '')} ${level > researchLevel ? `<small class="potion-level" title="Power Potion">★${level}</small>` : `<small>★${level}</small>`}</h3>${button(`spell-info:${k}`, `${icon('Info', 13)} ${d.role}`, 'troop-info-button', `aria-label="About ${d.name}"`)}<small class="shop-count">${d.effect}</small>${button(`brew:${k}`, issue ? `${icon('LockKeyhole', 13)} <span>${html(issue.label)}</span>` : (capacityLabel ?? '+ Add'), `game-btn ${blocked || !spellCapacity ? 'stone' : 'green'} shop-buy catalog-wrap`, `${blocked || !spellCapacity ? 'disabled' : ''} data-repeat title="${html(addHint)}" aria-description="${html(addHint)}" aria-label="${html(issue ? `${d.name}: ${issue.label}` : capacityLabel ? `${d.name}: ${capacityLabel}` : `Add one ${d.name}`)}"`)}${fillMarkup}<span class="army-bulk">${button(`remove-spell:${k}`, `${icon('Minus', 12)} 1`, 'army-remove', `aria-label="Remove one ${d.name}" title="Remove one ${d.name}" data-repeat ${prepared ? '' : 'disabled'}`)}${button(`remove-all-spell:${k}`, `${icon('Minus', 12)} All`, 'army-remove', `aria-label="Remove every ${d.name}" title="Remove every ${d.name}" ${prepared > 1 ? '' : 'disabled'}`)}</span><small class="shop-note">${d.space} spell space${d.space === 1 ? '' : 's'}</small></article>`;
+      cardCache.set(cacheKey, { sig, html: markup });
+      return markup;
     };
-    const troopTiles = TROOP_ORDER.filter((k) => this.armyShown(k, false)).map(troopTile);
-    const spellTiles = SPELL_ORDER.filter((k) => this.armyShown(k, true)).map(spellTile);
+    const troopTiles: string[] = [];
+    for (let i = 0; i < TROOP_ORDER.length; i++) {
+      const k = TROOP_ORDER[i];
+      if (this.armyShown(k, false, queryNorm, this.armyFilter.show === 'unlocked' ? !troopIssueFast(k) : undefined))
+        troopTiles.push(troopTile(k));
+    }
+    const spellTiles: string[] = [];
+    for (let i = 0; i < SPELL_ORDER.length; i++) {
+      const k = SPELL_ORDER[i];
+      if (this.armyShown(k, true, queryNorm, this.armyFilter.show === 'unlocked' ? !spellIssueFast(k) : undefined))
+        spellTiles.push(spellTile(k));
+    }
     return {
       body: '<div class="drawer-body army-strip">',
       fills,
+      capTroops: campCap,
+      capSpells: spellCapacity,
       items: [
         `<div class="army-actions modern-army-actions" role="toolbar" aria-label="Army actions"><span class="army-ready-label">ARMY TOOLS</span>${armyAction('heroes', 'ShieldCheck', 'Heroes', 'blue')}${armyAction('progression', 'Layers', 'Progression', 'stone')}${armyAction('army-presets', 'Save', 'Quick armies', 'green')}${armyAction('retrain', 'RotateCcw', 'Last army', 'stone', !m.state.lastArmy)}${armyAction('research', 'FlaskConical', 'Research', 'blue')}${armyAction('practice', 'Swords', 'Practice', 'blue', !m.armyReady)}${armyAction('clear-army', 'X', 'Clear army', 'stone', !(m.armySize || m.siegeCount || m.spellCount))}</div>`,
         ...troopTiles,

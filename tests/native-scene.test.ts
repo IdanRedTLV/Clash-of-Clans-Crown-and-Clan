@@ -6,8 +6,10 @@ import {
   nativeScenePoses,
   type NativeMatrix,
   type NativeMeshGraph,
+  type NativeMeshPose,
   type NativeScenePose,
 } from '../src/game/native-mesh';
+import { flattenDisjointGroups } from '../src/game/native-scene-flatten';
 
 const graph = raw as unknown as NativeMeshGraph;
 function compare(actual: NativeScenePose[], expected: NativeScenePose[]) {
@@ -127,4 +129,64 @@ it('isolates all commands of a multiply shape before destination composition', (
   expect(group.multiply[3]).toBe(0.4);
   expect('group' in group && group.group.map((p) => p.blend)).toEqual([0, 0]);
   expect(() => nativeMeshPoses(source, 'test', 0)).toThrow('isolated compositing');
+});
+
+it('flattens overlapping pure-additive unity groups while keeping non-additive or faded groups isolated', () => {
+  const makeLeaf = (key: string, blend: 0 | 8, add0 = 0): NativeMeshPose => ({
+    key,
+    texture: 0,
+    vertices: [0, 0, 0, 0, 0, 10, 0, 1, 10, 0, 1, 0, 10, 10, 1, 1],
+    matrix: [1, 0, 0, 0, 1, 0],
+    multiply: [1, 1, 1, 1],
+    add: [add0, 0, 0, 0],
+    blend,
+  });
+  // Overlapping leaf 0 (blend 0 on cleared buffer) + leaf 1 (blend 8): exact additive identity.
+  const pure = flattenDisjointGroups([
+    {
+      key: 'g-pure',
+      blend: 8,
+      multiply: [1, 1, 1, 1],
+      add: [0, 0, 0, 0],
+      group: [makeLeaf('a', 0), makeLeaf('b', 8)],
+    },
+  ]);
+  expect(pure).toHaveLength(2);
+  expect(pure.every((p) => !('group' in p) && p.blend === 8)).toBe(true);
+  // Overlapping second child with blend 0 must stay isolated (source-over covers child 0).
+  const sourceOver = flattenDisjointGroups([
+    {
+      key: 'g-over',
+      blend: 8,
+      multiply: [1, 1, 1, 1],
+      add: [0, 0, 0, 0],
+      group: [makeLeaf('a', 0), makeLeaf('b', 0)],
+    },
+  ]);
+  expect(sourceOver).toHaveLength(1);
+  expect('group' in sourceOver[0]).toBe(true);
+  // Faded additive group (alpha < 1) with overlapping leaves must stay isolated (clamp before alpha).
+  const faded = flattenDisjointGroups([
+    {
+      key: 'g-faded',
+      blend: 8,
+      multiply: [1, 1, 1, 0.65],
+      add: [0, 0, 0, 0],
+      group: [makeLeaf('a', 0), makeLeaf('b', 8)],
+    },
+  ]);
+  expect(faded).toHaveLength(1);
+  expect('group' in faded[0]).toBe(true);
+  // Negative additive leaf color must stay isolated.
+  const negative = flattenDisjointGroups([
+    {
+      key: 'g-neg',
+      blend: 8,
+      multiply: [1, 1, 1, 1],
+      add: [0, 0, 0, 0],
+      group: [makeLeaf('a', 0), makeLeaf('b', 8, -0.2)],
+    },
+  ]);
+  expect(negative).toHaveLength(1);
+  expect('group' in negative[0]).toBe(true);
 });
