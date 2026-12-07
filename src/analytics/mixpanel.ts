@@ -6,9 +6,12 @@ import mixpanel from 'mixpanel-browser';
  * "Crown & Clan"); event and property names here must match it exactly.
  *
  * The project token is a public client-side identifier, not a secret. Builds can
- * point at another Mixpanel project with VITE_MIXPANEL_TOKEN.
+ * point at another Mixpanel project with VITE_MIXPANEL_TOKEN, and at another
+ * data region with VITE_MIXPANEL_API_HOST (e.g. https://api-js.mixpanel.com for US).
  */
 const DEFAULT_TOKEN = '2f279258fb50b794bc158622da0ca81b';
+/** The project stores its data in the EU, and Mixpanel drops EU-project events sent to the US endpoint. */
+const DEFAULT_API_HOST = 'https://api-eu.mixpanel.com';
 
 export type EventProperties = Record<string, string | number | boolean | string[] | undefined>;
 
@@ -26,8 +29,11 @@ function shouldEnable() {
 export function initAnalytics() {
   if (enabled || !shouldEnable()) return;
   const token = (import.meta.env.VITE_MIXPANEL_TOKEN as string | undefined) || DEFAULT_TOKEN;
+  const apiHost =
+    (import.meta.env.VITE_MIXPANEL_API_HOST as string | undefined) || DEFAULT_API_HOST;
   try {
     mixpanel.init(token, {
+      api_host: apiHost,
       persistence: 'localStorage',
       track_pageview: false,
       ip: false,
