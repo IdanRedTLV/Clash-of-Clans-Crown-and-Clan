@@ -29,8 +29,10 @@ import { onFirstAudioGesture } from './ui/first-audio-gesture';
 import { visibleInterval } from './ui/visible-interval';
 import { setStartupState, startupActions, startupReloadButton, sameRecoveryCopies, allRecoveryCopiesRequested } from './ui/startup-view';
 import { downloadFile } from './ui/share-file';
+import { initAnalytics } from './analytics/mixpanel';
 recordBootResources();
 decodeLoadedImages();
+initAnalytics();
 /** A 1×1 fully transparent PNG. */
 const TRANSPARENT_PIXEL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNgYGBgAAAABQABh6FO1AAAAABJRU5ErkJggg==';

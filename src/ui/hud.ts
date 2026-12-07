@@ -372,6 +372,7 @@ import {
   type StarterGrant,
 } from '../game/starter-challenges';
 import { starterPassView, starterRewardName, starterChallengeScope } from './starter-pass-view';
+import { GameAnalytics, type HudContext } from '../analytics/game-analytics';
 type Panel =
   | 'magic-items'
   | 'trader'
@@ -1400,6 +1401,9 @@ export class HUD {
   private fullscreenPending = false;
   private settingsRenderedState?: Save;
   private settingsRollbackAt?: number;
+  /** The tracking plan (Eleanor product "Crown & Clan"); see src/analytics/game-analytics.ts. */
+  private readonly analytics: GameAnalytics;
+  private actionDepth = 0;
   private readonly hudEl: HTMLElement;
   private readonly contextEl: HTMLElement;
   private readonly drawerEl: HTMLElement;
@@ -1417,6 +1421,8 @@ export class HUD {
     private audio: AudioManager,
   ) {
     this.root = document.querySelector('#ui')!;
+    this.analytics = new GameAnalytics(model);
+    this.analytics.instrumentDeployments();
     this.root.innerHTML =
       `<div id="hud"></div><div id="star-callout" class="star-callout" aria-hidden="true" hidden></div><div id="canvas-place-actions" class="canvas-place-actions" hidden><button class="canvas-place-btn confirm" data-action="confirm-place" aria-label="Place here">${icon('Check', 20)}</button><button class="canvas-place-btn cancel" data-action="cancel" aria-label="Discard placement">${icon('X', 20)}</button></div><div id="coach-ring" aria-hidden="true" hidden></div><div id="coach-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div><div id="context"></div><div id="drawer"></div><div id="modal-root"></div><div id="toast" role="status" aria-live="polite"></div><div id="save-state" role="status" aria-live="polite" aria-atomic="true"></div><div id="map-announcer" class="visually-hidden" aria-live="polite"></div><button class="skip-link" data-action="buildings" aria-label="Open Buildings list (B)" aria-description="Press M separately to enter map cursor mode">Building list (B) · Map cursor: M</button><div id="safe-probe" aria-hidden="true"></div><input id="import-file" type="file" accept="application/json,.json" hidden><input id="import-replay-file" type="file" accept="application/json,.json" hidden>`;
     this.hudEl = this.root.querySelector<HTMLElement>('#hud')!;
@@ -1622,7 +1628,12 @@ export class HUD {
             this.model.seekReplay(Number(t.value));
           }
         }
-        if ((t.id === 'effects-volume' || t.id === 'music-volume') && this.settingsInputCurrent(t)) this.model.changed();
+        if ((t.id === 'effects-volume' || t.id === 'music-volume') && this.settingsInputCurrent(t)) {
+          this.model.changed();
+          this.analytics.volumeChanged(t.id, Number(t.value));
+        }
+        if (t.id === 'army-search' && this.drawerPanel === 'army')
+          this.analytics.armySearched(t.value, this.drawerEl.querySelectorAll('.army-tile').length);
       },
       { signal },
     );
@@ -1710,8 +1721,10 @@ export class HUD {
         }
         if (t.id === 'campaign-section' && t.value) {
           const index = Number(t.value);
-          if (Number.isInteger(index) && index >= 0 && index < NATIVE_CAMPAIGN.length)
+          if (Number.isInteger(index) && index >= 0 && index < NATIVE_CAMPAIGN.length) {
             this.revealCampaignStage(index);
+            this.analytics.campaignJumped(index);
+          }
           const picker = this.modalEl.querySelector<HTMLSelectElement>('#campaign-section');
           if (picker) picker.value = '';
         }
@@ -1721,6 +1734,8 @@ export class HUD {
           else this.armyFilter.family = t.value as ArmyFamily;
           this.render();
           this.resetArmyScroll();
+          if (t instanceof HTMLSelectElement)
+            this.analytics.armyFiltered(t.id, t.value, t.selectedOptions[0]?.textContent?.trim() ?? '');
         }
       },
       { signal },
@@ -2582,6 +2597,7 @@ export class HUD {
       }
       dragged ||= movedFromPress(e);
       finish();
+      this.analytics.buildingPickedUp(kind, dragged);
       if (dragged && this.scene.isMapScreenPoint(e.clientX, e.clientY)) {
         const g = this.scene.gridAtScreen(e.clientX, e.clientY);
         if (this.scene.placeBuilding(Math.floor(g.x), Math.floor(g.y))) {
@@ -2605,7 +2621,39 @@ export class HUD {
     window.addEventListener('pointercancel', up);
     this.render();
   }
+  /** What analytics needs from the HUD's own state, read fresh for each event. */
+  private analyticsContext(): HudContext {
+    return {
+      panel: this.panel,
+      drawer: this.drawerPanel,
+      shopTab: this.tab,
+      scoutedStage: this.scoutedStage,
+      resultShown: this.resultShown,
+      coachStep: this.coachStep,
+      coachTitles: TUTORIAL.map((step) => step.title),
+      awardsReady: this.awardsReady,
+      source: this.actionSource,
+    };
+  }
+  /** Runs one top-level player action through `action`, with analytics before and after it. */
+  private trackedAction(a: string) {
+    this.actionDepth++;
+    let before;
+    try {
+      before = this.analytics.beforeAction(a, this.analyticsContext());
+    } catch {
+      before = undefined;
+    }
+    try {
+      this.action(a);
+    } finally {
+      this.actionDepth--;
+      if (before) this.analytics.afterAction(a, before, this.analyticsContext());
+    }
+  }
   private action(a: string) {
+    // Every player action is tracked once; actions it runs in turn are not tracked again.
+    if (this.actionDepth === 0) return this.trackedAction(a);
     const [verb, arg] = a.split(':');
     const m = this.model;
     if (
@@ -5507,6 +5555,11 @@ export class HUD {
       this.modalEl.querySelector<HTMLElement>('#result-title')?.focus({ preventScroll: true });
     }
     this.updateLive();
+    try {
+      this.analytics.observe(this.analyticsContext());
+    } catch {
+      // Analytics must never break the game.
+    }
   }
   /** Keep native campaign pickers mounted while their input events refresh the list. */
   private patchCampaign(markup: string) {
