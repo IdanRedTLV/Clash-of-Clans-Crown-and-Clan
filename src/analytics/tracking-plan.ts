@@ -416,6 +416,15 @@ export class TrackingPlan {
       case 'campaign':
         if (source?.closest('.left-tools'))
           track('View Map', { 'Has Notification Badge': !!source.querySelector('.notification') });
+        else if (source?.closest('.attack-btn')) {
+          // The plan's second Start Attack definition: the home "Attack!" (Battle Modes) button.
+          track('Start Attack', {
+            'Soldier count': m.armySize,
+            'Army Capacity': m.capacity,
+            'Trophy Count': m.state.trophies,
+          });
+          this.attackStarted();
+        }
         return;
       case 'army':
         if (label.startsWith('Manage Army'))
@@ -701,11 +710,16 @@ export class TrackingPlan {
         'Troop Housing Used': before.housing,
         ...(view ? { 'Has Excess Loot': view.overflow } : {}),
       });
-      const now = new Date().toISOString();
-      setUserPropertiesOnce({ 'First Time Start Attack': now });
-      setUserProperties({ 'Last Time Start Attack': now });
-      incrementUserProperty('Total Times Start Attack');
+      this.attackStarted();
     }
+  }
+
+  /** Start Attack's user properties (Eleanor: First/Last/Total Times Start Attack). */
+  private attackStarted() {
+    const now = new Date().toISOString();
+    setUserPropertiesOnce({ 'First Time Start Attack': now });
+    setUserProperties({ 'Last Time Start Attack': now });
+    incrementUserProperty('Total Times Start Attack');
   }
 
   private buildersAction(verb: string, arg: string, source: HTMLElement | null) {
