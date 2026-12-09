@@ -372,6 +372,7 @@ import {
   type StarterGrant,
 } from '../game/starter-challenges';
 import { starterPassView, starterRewardName, starterChallengeScope } from './starter-pass-view';
+import { TrackingPlan, type HudView } from '../analytics/tracking-plan';
 type Panel =
   | 'magic-items'
   | 'trader'
@@ -1411,12 +1412,16 @@ export class HUD {
   private starCalloutTimer: number | null = null;
   private lastCountdownSec = -1;
   private hasRendered = false;
+  /** Product analytics (Eleanor's "Crown & Clan" plan); see src/analytics/tracking-plan.ts. */
+  private readonly tracking: TrackingPlan;
+  private trackedActions = 0;
   constructor(
     private model: GameModel,
     private scene: VillageScene,
     private audio: AudioManager,
   ) {
     this.root = document.querySelector('#ui')!;
+    this.tracking = new TrackingPlan(model, () => this.trackingView());
     this.root.innerHTML =
       `<div id="hud"></div><div id="star-callout" class="star-callout" aria-hidden="true" hidden></div><div id="canvas-place-actions" class="canvas-place-actions" hidden><button class="canvas-place-btn confirm" data-action="confirm-place" aria-label="Place here">${icon('Check', 20)}</button><button class="canvas-place-btn cancel" data-action="cancel" aria-label="Discard placement">${icon('X', 20)}</button></div><div id="coach-ring" aria-hidden="true" hidden></div><div id="coach-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div><div id="context"></div><div id="drawer"></div><div id="modal-root"></div><div id="toast" role="status" aria-live="polite"></div><div id="save-state" role="status" aria-live="polite" aria-atomic="true"></div><div id="map-announcer" class="visually-hidden" aria-live="polite"></div><button class="skip-link" data-action="buildings" aria-label="Open Buildings list (B)" aria-description="Press M separately to enter map cursor mode">Building list (B) · Map cursor: M</button><div id="safe-probe" aria-hidden="true"></div><input id="import-file" type="file" accept="application/json,.json" hidden><input id="import-replay-file" type="file" accept="application/json,.json" hidden>`;
     this.hudEl = this.root.querySelector<HTMLElement>('#hud')!;
@@ -1740,6 +1745,7 @@ export class HUD {
     }, signal);
     model.onToast = (m) => this.toast(m);
     model.onBattlePlacement = (spell) => {
+      this.tracking.unitDeployed(spell);
       const warning = this.root.querySelector('#toast.show')?.textContent;
       if (
         warning === DEPLOYMENT_BOUNDARY_WARNING ||
@@ -2605,7 +2611,17 @@ export class HUD {
     window.addEventListener('pointercancel', up);
     this.render();
   }
-  private action(a: string) {
+  private action(a: string): void {
+    if (!this.trackedActions) {
+      this.trackedActions++;
+      this.tracking.beginAction(a);
+      try {
+        return this.action(a);
+      } finally {
+        this.trackedActions--;
+        this.tracking.endAction(a);
+      }
+    }
     const [verb, arg] = a.split(':');
     const m = this.model;
     if (
@@ -12600,7 +12616,20 @@ export class HUD {
       lootBars,
     };
   }
+  private trackingView(): HudView {
+    const coach = this.coachStep;
+    return {
+      panel: this.panel,
+      drawer: this.drawerPanel,
+      shopTab: this.tab,
+      scoutedStage: this.scoutedStage,
+      resultShown: this.resultShown,
+      coach: coach >= 0 ? { index: coach, title: TUTORIAL[coach].title, total: TUTORIAL.length } : null,
+      source: this.actionSource,
+    };
+  }
   private updateLive() {
+    this.tracking.observe();
     const m = this.model;
     this.audio.musicScene(musicScene(m.battle));
     let refs = (this.liveRefs ??= this.collectLiveRefs());

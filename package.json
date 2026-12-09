@@ -57,10 +57,12 @@
   },
   "dependencies": {
     "lucide": "^0.468.0",
+    "mixpanel-browser": "^2.87.0",
     "phaser": "4.2.1"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
+    "@types/mixpanel-browser": "^2.60.0",
     "@types/node": "^26.5.1",
     "fake-indexeddb": "^6.2.5",
     "prettier": "^3.9.6",
