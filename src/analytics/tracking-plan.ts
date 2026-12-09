@@ -742,7 +742,7 @@ export class TrackingPlan {
       track('Select Suggested Upgrade', {
         'Building Name': BUILDINGS[kind].name,
         'Upgrade Type': fresh ? 'New Construction' : 'Level Upgrade',
-        'Building Level': fresh ? 1 : level,
+        'Building Level': fresh ? undefined : level,
         'Cost Amount': fresh ? buildPrice(kind, m.countOf(kind)).cost : upgradeCost(kind, level),
         'Currency Type': RESOURCE_NAMES[resource],
         'Upgrade Duration (m)': minutes(fresh ? BUILDINGS[kind].build : upgradeSeconds(kind, level)),
